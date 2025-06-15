@@ -306,37 +306,38 @@ set_location_assignment PIN_F16 -to ARDUINO_RESET_N
 set_global_assignment -name PARTITION_NETLIST_TYPE SOURCE -section_id Top
 set_global_assignment -name PARTITION_FITTER_PRESERVATION_LEVEL PLACEMENT_AND_ROUTING -section_id Top
 set_global_assignment -name PARTITION_COLOR 16764057 -section_id Top
+set_global_assignment -name QSYS_FILE adc_qsys.qsys
+set_global_assignment -name SDC_FILE hss_vehicular.sdc
+set_global_assignment -name VERILOG_FILE uart_tx.v
+set_global_assignment -name VERILOG_FILE uart_rx.v
+set_global_assignment -name VERILOG_FILE start_tx.v
+set_global_assignment -name VERILOG_FILE selector.v
+set_global_assignment -name VERILOG_FILE SEG7_LUT.v
+set_global_assignment -name VERILOG_FILE Rx_decoder.v
+set_global_assignment -name VERILOG_FILE Ref_generator_matlab.v
+set_global_assignment -name VERILOG_FILE PWM_CLK.v
+set_global_assignment -name VERILOG_FILE PWM.v
+set_global_assignment -name VERILOG_FILE pi_tension_GS.v
+set_global_assignment -name VERILOG_FILE pi_tension.v
+set_global_assignment -name VERILOG_FILE pi_corriente.v
+set_global_assignment -name VERILOG_FILE Kp.v
+set_global_assignment -name VERILOG_FILE KLV_tx.v
+set_global_assignment -name VERILOG_FILE KLV_package.v
+set_global_assignment -name VERILOG_FILE Ki.v
+set_global_assignment -name VERILOG_FILE hss_vehicular.v
+set_global_assignment -name VERILOG_FILE filtro.v
+set_global_assignment -name VERILOG_FILE feedforward_Tension.v
+set_global_assignment -name VERILOG_FILE D_builder.v
+set_global_assignment -name VERILOG_FILE debounce_explicit.v
+set_global_assignment -name VERILOG_FILE conversion_tension_sc.v
+set_global_assignment -name VERILOG_FILE conversion_tension_carga.v
+set_global_assignment -name VERILOG_FILE conversion_tension_bat.v
+set_global_assignment -name VERILOG_FILE conversion_corriente_sc.v
+set_global_assignment -name VERILOG_FILE conversion_corriente_fp.v
+set_global_assignment -name VERILOG_FILE abs_sign.v
+set_global_assignment -name SDC_FILE hss_vehicular.SDC
 set_global_assignment -name MIN_CORE_JUNCTION_TEMP 0
 set_global_assignment -name MAX_CORE_JUNCTION_TEMP 85
 set_global_assignment -name POWER_PRESET_COOLING_SOLUTION "23 MM HEAT SINK WITH 200 LFPM AIRFLOW"
 set_global_assignment -name POWER_BOARD_THERMAL_MODEL "NONE (CONSERVATIVE)"
-set_global_assignment -name VERILOG_FILE src/top/hss_vehicular.v
-set_global_assignment -name VERILOG_FILE src/rtl/filtro.v
-set_global_assignment -name VERILOG_FILE src/rtl/feedforward_Tension.v
-set_global_assignment -name VERILOG_FILE src/rtl/debounce_explicit.v
-set_global_assignment -name VERILOG_FILE src/rtl/D_builder.v
-set_global_assignment -name VERILOG_FILE src/rtl/conversion_tension_sc.v
-set_global_assignment -name VERILOG_FILE src/rtl/conversion_tension_carga.v
-set_global_assignment -name VERILOG_FILE src/rtl/conversion_tension_bat.v
-set_global_assignment -name VERILOG_FILE src/rtl/conversion_corriente_sc.v
-set_global_assignment -name VERILOG_FILE src/rtl/conversion_corriente_fp.v
-set_global_assignment -name VERILOG_FILE src/rtl/abs_sign.v
-set_global_assignment -name VERILOG_FILE src/rtl/uart_tx.v
-set_global_assignment -name VERILOG_FILE src/rtl/uart_rx.v
-set_global_assignment -name VERILOG_FILE src/rtl/start_tx.v
-set_global_assignment -name VERILOG_FILE src/rtl/selector.v
-set_global_assignment -name VERILOG_FILE src/rtl/SEG7_LUT.v
-set_global_assignment -name VERILOG_FILE src/rtl/Rx_decoder.v
-set_global_assignment -name VERILOG_FILE src/rtl/Ref_generator_matlab.v
-set_global_assignment -name VERILOG_FILE src/rtl/PWM_CLK.v
-set_global_assignment -name VERILOG_FILE src/rtl/PWM.v
-set_global_assignment -name VERILOG_FILE src/rtl/Prueba_bloques.v
-set_global_assignment -name VERILOG_FILE src/rtl/pi_tension_GS.v
-set_global_assignment -name VERILOG_FILE src/rtl/pi_tension.v
-set_global_assignment -name VERILOG_FILE src/rtl/pi_corriente.v
-set_global_assignment -name VERILOG_FILE src/rtl/Kp.v
-set_global_assignment -name VERILOG_FILE src/rtl/KLV_tx.v
-set_global_assignment -name VERILOG_FILE src/rtl/KLV_package.v
-set_global_assignment -name VERILOG_FILE src/rtl/Ki.v
-set_global_assignment -name QSYS_FILE ip/adc_qsys/adc_qsys.qsys
 set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_id Top
