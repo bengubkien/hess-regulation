@@ -54,7 +54,10 @@
 !*.tbd
 !*.sof
 !*.sdc
-!/Testbenchs
+!/sim/
+!/src/
+!/constraints/
+!/ip/
 ## tbd
 
 !*.tcl
