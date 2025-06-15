@@ -175,7 +175,7 @@ set_location_assignment PIN_F16 -to ARDUINO_RESET_N
 
 
 set_global_assignment -name QSYS_FILE ip/adc_qsys.qsys
-set_global_assignment -name SDC_FILE constraints/hss_vehicular.sdc
+set_global_assignment -name SDC_FILE constraints/control_system.sdc
 set_global_assignment -name VERILOG_FILE src/rtl/uart_tx.v
 set_global_assignment -name VERILOG_FILE src/rtl/uart_rx.v
 set_global_assignment -name VERILOG_FILE src/rtl/start_tx.v

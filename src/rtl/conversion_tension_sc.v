@@ -25,13 +25,14 @@
 
 `timescale 1 ns / 1 ns
 
-module conversion_tension_sc
-          (i_conv_Vsc,
-           o_conv_Vsc);
+module conversion_tension_sc (
+    i_conv_Vsc,
+    o_conv_Vsc
+);
 
 
-  input   [11:0] i_conv_Vsc;  // ufix12
-  output  signed [31:0] o_conv_Vsc;  // sfix32_En20
+  input [11:0] i_conv_Vsc;  // ufix12
+  output signed [31:0] o_conv_Vsc;  // sfix32_En20
 
 
   wire [23:0] Gain1_mul_temp;  // ufix24_En19

@@ -25,13 +25,14 @@
 
 `timescale 1 ns / 1 ns
 
-module conversion_corriente_fp
-          (i_conv_i,
-           o_conv_i);
+module conversion_corriente_fp (
+    i_conv_i,
+    o_conv_i
+);
 
 
-  input   [11:0] i_conv_i;  // ufix12
-  output  signed [31:0] o_conv_i;  // sfix32_En20
+  input [11:0] i_conv_i;  // ufix12
+  output signed [31:0] o_conv_i;  // sfix32_En20
 
 
   wire signed [12:0] Gain1_cast;  // sfix13

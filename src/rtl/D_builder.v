@@ -25,15 +25,16 @@
 
 `timescale 1 ns / 1 ns
 
-module D_builder
-          (i_D_feedforward,
-           i_D_feedback,
-           o_D);
+module D_builder (
+    i_D_feedforward,
+    i_D_feedback,
+    o_D
+);
 
 
-  input   [11:0] i_D_feedforward;  // ufix12_En12
-  input   signed [20:0] i_D_feedback;  // sfix21_En20
-  output  [11:0] o_D;  // ufix12
+  input [11:0] i_D_feedforward;  // ufix12_En12
+  input signed [20:0] i_D_feedback;  // sfix21_En20
+  output [11:0] o_D;  // ufix12
 
 
   wire signed [31:0] Sum8_add_cast;  // sfix32_En20
@@ -60,8 +61,7 @@ module D_builder
 
 
 
-  assign Saturation2_out1 = (dtc_out > 12'b111001100110 ? 12'b111001100110 :
-              dtc_out);
+  assign Saturation2_out1 = (dtc_out > 12'b111001100110 ? 12'b111001100110 : dtc_out);
 
 
 

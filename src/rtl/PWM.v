@@ -38,15 +38,14 @@
 
 `timescale 1 ns / 1 ns
 
-module PWM
-          (
-            input   clk,
-            input   SW,
-            input   [11:0] D,  // ufix12
-            output  on,
-            output  PWMA,
-            output  PWMB
-          );
+module PWM (
+    input clk,
+    input SW,
+    input [11:0] D,  // ufix12
+    output on,
+    output PWMA,
+    output PWMB
+);
 
 
   // input   clk;
@@ -78,32 +77,27 @@ module PWM
   //  initial value   = 0
   //  step value      = 1
   //  count to value  = 4095
-  always @(posedge clk)
-    begin : HDL_Counter_step_process
-      if (SW == 1'b0) begin
+  always @(posedge clk) begin : HDL_Counter_step_process
+    if (SW == 1'b0) begin
+      HDL_Counter_stepreg <= 16'b0000000000000001;
+    end else begin
+      if (HDL_Counter_out1 == 16'b0000111111111110) begin
+        HDL_Counter_stepreg <= 16'b1111000000000001;
+      end else begin
         HDL_Counter_stepreg <= 16'b0000000000000001;
       end
-      else begin
-            if (HDL_Counter_out1 == 16'b0000111111111110) begin
-              HDL_Counter_stepreg <= 16'b1111000000000001;
-            end
-            else begin
-              HDL_Counter_stepreg <= 16'b0000000000000001;
-            end
-      end
     end
+  end
 
 
 
-  always @(posedge clk)
-    begin : HDL_Counter_process
-      if (SW == 1'b0) begin
-        HDL_Counter_out1 <= 16'b0000000000000000;
-      end
-      else begin
-            HDL_Counter_out1 <= HDL_Counter_out1 + HDL_Counter_stepreg;
-      end
+  always @(posedge clk) begin : HDL_Counter_process
+    if (SW == 1'b0) begin
+      HDL_Counter_out1 <= 16'b0000000000000000;
+    end else begin
+      HDL_Counter_out1 <= HDL_Counter_out1 + HDL_Counter_stepreg;
     end
+  end
 
 
 
@@ -120,14 +114,13 @@ module PWM
 
 
 
-  assign Switch_out1 = (switch_compare_1 == 1'b0 ? Constant1_out1 :
-              Comparator_A_relop1);
+  assign Switch_out1 = (switch_compare_1 == 1'b0 ? Constant1_out1 : Comparator_A_relop1);
 
 
 
   assign PWMA = Switch_out1;
 
-  assign Constant_out1 = 12'b000000000001; // Dead time 1 ciclo de clock PWM (~12ns)
+  assign Constant_out1 = 12'b000000000001;  // Dead time 1 ciclo de clock PWM (~12ns)
 
 
 

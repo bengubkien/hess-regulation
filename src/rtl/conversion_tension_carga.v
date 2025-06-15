@@ -25,13 +25,14 @@
 
 `timescale 1 ns / 1 ns
 
-module conversion_tension_carga
-          (i_conv_Vbus,
-           o_conv_Vbus);
+module conversion_tension_carga (
+    i_conv_Vbus,
+    o_conv_Vbus
+);
 
 
-  input   [11:0] i_conv_Vbus;  // ufix12
-  output  signed [31:0] o_conv_Vbus;  // sfix32_En20
+  input [11:0] i_conv_Vbus;  // ufix12
+  output signed [31:0] o_conv_Vbus;  // sfix32_En20
 
 
   wire [23:0] Gain1_mul_temp;  // ufix24_En17

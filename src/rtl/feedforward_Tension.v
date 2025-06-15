@@ -25,12 +25,12 @@
 
 `timescale 1 ns / 1 ns
 
-module feedforward_Tension
-          (input   signed [31:0] i_Vsc,  // sfix32_En20
-           input   signed [31:0] i_Vbus_ref,  // sfix32_En20
-           input                 enable,
-           output  [11:0] o_D_feedforward  // ufix12_En12
-           );
+module feedforward_Tension (
+    input  signed [31:0] i_Vsc,           // sfix32_En20
+    input  signed [31:0] i_Vbus_ref,      // sfix32_En20
+    input                enable,
+    output        [11:0] o_D_feedforward  // ufix12_En12
+);
 
 
   wire signed [31:0] Data_Type_Conversion1_out1;  // sfix32_En5
@@ -61,22 +61,18 @@ module feedforward_Tension
     if (Data_Type_Conversion1_out1 == 32'sb00000000000000000000000000000000) begin
       if (Sum1_out1_dtc < 33'sh000000000) begin
         Divide2_c = 33'sh100000000;
-      end
-      else begin
+      end else begin
         Divide2_c = 33'sh0FFFFFFFF;
       end
-    end
-    else begin
+    end else begin
       Divide2_div_temp = Sum1_out1_dtc / Data_Type_Conversion1_out1;
       Divide2_c = Divide2_div_temp;
     end
     if ((Divide2_c[32] == 1'b0) && (Divide2_c[31] != 1'b0)) begin
       Divide2_out1 = 32'sb01111111111111111111111111111111;
-    end
-    else if ((Divide2_c[32] == 1'b1) && (Divide2_c[31] != 1'b1)) begin
+    end else if ((Divide2_c[32] == 1'b1) && (Divide2_c[31] != 1'b1)) begin
       Divide2_out1 = 32'sb10000000000000000000000000000000;
-    end
-    else begin
+    end else begin
       Divide2_out1 = Divide2_c[31:0];
     end
   end

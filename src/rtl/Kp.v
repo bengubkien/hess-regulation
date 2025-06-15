@@ -18,13 +18,14 @@
 
 `timescale 1 ns / 1 ns
 
-module Kp
-          (i_iL_GS,
-           o_kp);
+module Kp (
+    i_iL_GS,
+    o_kp
+);
 
 
-  input   signed [31:0] i_iL_GS;  // sfix32_En20
-  output  signed [31:0] o_kp;  // sfix32_En20
+  input signed [31:0] i_iL_GS;  // sfix32_En20
+  output signed [31:0] o_kp;  // sfix32_En20
 
 
   wire signed [63:0] multiplier_mul_temp;  // sfix64_En40
@@ -46,7 +47,9 @@ module Kp
   assign multiplier_mul_temp = i_iL_GS * i_iL_GS;
   assign Exp_out1 = ((multiplier_mul_temp[63] == 1'b0) && (multiplier_mul_temp[62:51] != 12'b000000000000) ? 32'sb01111111111111111111111111111111 :
               ((multiplier_mul_temp[63] == 1'b1) && (multiplier_mul_temp[62:51] != 12'b111111111111) ? 32'sb10000000000000000000000000000000 :
-              $signed(multiplier_mul_temp[51:20])));
+              $signed(
+      multiplier_mul_temp[51:20]
+  )));
 
 
 

@@ -37,74 +37,67 @@
 
 `timescale 1 ns / 1 ns
 
-module Count_up_down #(parameter signed UP_LIM = 32'sb0000_0000_0000_1010_0000_0000_0000_0000,
-			parameter signed DN_LIM = 32'sb1111_1111_1111_0110_0000_0000_0000_0000,
-			parameter signed STEP = 32'sb0000_0000_0000_0000_0010_0000_0000_0000,
-			parameter signed INIT_VAL = 32'sb0000_0000_0000_0000_0000_0000_0000_0000) 
-			(
-				clk,
-				btn_up,
-				btn_down,
-				step_mult,
-				enb,
-				ref_i_out
-				);
+module Count_up_down #(
+    parameter signed UP_LIM = 32'sb0000_0000_0000_1010_0000_0000_0000_0000,
+    parameter signed DN_LIM = 32'sb1111_1111_1111_0110_0000_0000_0000_0000,
+    parameter signed STEP = 32'sb0000_0000_0000_0000_0010_0000_0000_0000,
+    parameter signed INIT_VAL = 32'sb0000_0000_0000_0000_0000_0000_0000_0000
+) (
+    clk,
+    btn_up,
+    btn_down,
+    step_mult,
+    enb,
+    ref_i_out
+);
 
-input clk;				
-input btn_up;
-input btn_down;
-input [4:0] step_mult;
-input enb;
-output signed [31:0] ref_i_out;
+  input clk;
+  input btn_up;
+  input btn_down;
+  input [4:0] step_mult;
+  input enb;
+  output signed [31:0] ref_i_out;
 
-reg signed [31:0] ref_i;
-reg signed [1:0] btns_reg = 2'b11;
-reg init = 1'b0;
-wire signed [36:0] step_size_temp ;
-wire signed [31:0] step_size ;
+  reg signed [31:0] ref_i;
+  reg signed [1:0] btns_reg = 2'b11;
+  reg init = 1'b0;
+  wire signed [36:0] step_size_temp;
+  wire signed [31:0] step_size;
 
-assign step_size_temp = STEP * step_mult;
+  assign step_size_temp = STEP * step_mult;
 
-assign step_size = step_size_temp[31:0];
+  assign step_size = step_size_temp[31:0];
 
-  
-  always @(posedge clk)
-  begin
-		if (enb)
-		begin
-			btns_reg[0] <= btn_up;
-			btns_reg[1] <= btn_down;
-		end
-  end
-  
-  always @(posedge clk)
-  begin
-	 if (init)
-	 begin
-	  if (enb)
-	  begin
-		if ((btn_up && ~btns_reg[0]))
-		begin
-			if (ref_i <= UP_LIM - step_size)//32'sb00000000000010011110000000000000) // 9,875
-			begin
-				ref_i <= ref_i + step_size;//32'sb0000_0000_0000_0000_0010_0000_0000_0000;
-			end
-		end else if ((btn_down && ~btns_reg[1]))
-		begin
-			if (ref_i >= DN_LIM + step_size)//32'sb11111111111101100010000000000000) // -9,875
-			begin
-			ref_i <= ref_i - step_size;//32'sb0000_0000_0000_0000_0010_0000_0000_0000;
-			end
-		end
-	  end	
-	 end else
-	 begin
-		init <= 1'b1;
-		ref_i <= INIT_VAL;
-	 end
+
+  always @(posedge clk) begin
+    if (enb) begin
+      btns_reg[0] <= btn_up;
+      btns_reg[1] <= btn_down;
+    end
   end
 
-assign ref_i_out = ref_i;
+  always @(posedge clk) begin
+    if (init) begin
+      if (enb) begin
+        if ((btn_up && ~btns_reg[0])) begin
+          if (ref_i <= UP_LIM - step_size)//32'sb00000000000010011110000000000000) // 9,875
+			begin
+            ref_i <= ref_i + step_size;  //32'sb0000_0000_0000_0000_0010_0000_0000_0000;
+          end
+        end else if ((btn_down && ~btns_reg[1])) begin
+          if (ref_i >= DN_LIM + step_size)//32'sb11111111111101100010000000000000) // -9,875
+			begin
+            ref_i <= ref_i - step_size;  //32'sb0000_0000_0000_0000_0010_0000_0000_0000;
+          end
+        end
+      end
+    end else begin
+      init  <= 1'b1;
+      ref_i <= INIT_VAL;
+    end
+  end
+
+  assign ref_i_out = ref_i;
 
 endmodule
 

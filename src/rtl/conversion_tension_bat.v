@@ -25,13 +25,14 @@
 
 `timescale 1 ns / 1 ns
 
-module conversion_tension_bat
-          (i_conv_bat,
-           o_conv_bat);
+module conversion_tension_bat (
+    i_conv_bat,
+    o_conv_bat
+);
 
 
-  input   [11:0] i_conv_bat;  // ufix12
-  output  signed [31:0] o_conv_bat;  // sfix32_En20
+  input [11:0] i_conv_bat;  // ufix12
+  output signed [31:0] o_conv_bat;  // sfix32_En20
 
 
   wire [23:0] Gain1_mul_temp;  // ufix24_En19
