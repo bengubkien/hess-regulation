@@ -4,7 +4,7 @@
 
 set_global_assignment -name FAMILY "MAX 10 FPGA"
 set_global_assignment -name DEVICE 10M50DAF484C7G
-set_global_assignment -name TOP_LEVEL_ENTITY control_system
+set_global_assignment -name TOP_LEVEL_ENTITY boost
 set_global_assignment -name ORIGINAL_QUARTUS_VERSION 16.0.0
 set_global_assignment -name LAST_QUARTUS_VERSION "23.1std.1 Lite Edition"
 set_global_assignment -name PROJECT_CREATION_TIME_DATE "16:04:31 MARCH 07,2024"
@@ -173,36 +173,35 @@ set_location_assignment PIN_F16 -to ARDUINO_RESET_N
 # End of pin assignments by Terasic System Builder
 #============================================================
 
-
 set_global_assignment -name QSYS_FILE ip/adc_qsys.qsys
-set_global_assignment -name SDC_FILE constraints/control_system.sdc
-set_global_assignment -name VERILOG_FILE src/rtl/uart_tx.v
-set_global_assignment -name VERILOG_FILE src/rtl/uart_rx.v
-set_global_assignment -name VERILOG_FILE src/rtl/start_tx.v
-set_global_assignment -name VERILOG_FILE src/rtl/selector.v
-set_global_assignment -name VERILOG_FILE src/rtl/SEG7_LUT.v
-set_global_assignment -name VERILOG_FILE src/rtl/Rx_decoder.v
-set_global_assignment -name VERILOG_FILE src/rtl/Ref_generator_matlab.v
-set_global_assignment -name VERILOG_FILE src/rtl/PWM_CLK.v
-set_global_assignment -name VERILOG_FILE src/rtl/PWM.v
-set_global_assignment -name VERILOG_FILE src/rtl/pi_tension_GS.v
-set_global_assignment -name VERILOG_FILE src/rtl/pi_tension.v
-set_global_assignment -name VERILOG_FILE src/rtl/pi_corriente.v
-set_global_assignment -name VERILOG_FILE src/rtl/Kp.v
-set_global_assignment -name VERILOG_FILE src/rtl/KLV_tx.v
-set_global_assignment -name VERILOG_FILE src/rtl/KLV_package.v
-set_global_assignment -name VERILOG_FILE src/rtl/Ki.v
-set_global_assignment -name VERILOG_FILE src/top/control_system.v
-set_global_assignment -name VERILOG_FILE src/rtl/filtro.v
-set_global_assignment -name VERILOG_FILE src/rtl/feedforward_Tension.v
-set_global_assignment -name VERILOG_FILE src/rtl/D_builder.v
-set_global_assignment -name VERILOG_FILE src/rtl/debounce_explicit.v
-set_global_assignment -name VERILOG_FILE src/rtl/conversion_tension_sc.v
-set_global_assignment -name VERILOG_FILE src/rtl/conversion_tension_carga.v
-set_global_assignment -name VERILOG_FILE src/rtl/conversion_tension_bat.v
-set_global_assignment -name VERILOG_FILE src/rtl/conversion_corriente_sc.v
-set_global_assignment -name VERILOG_FILE src/rtl/conversion_corriente_fp.v
-set_global_assignment -name VERILOG_FILE src/rtl/abs_sign.v
+set_global_assignment -name VERILOG_FILE src/top/boost.v
+set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_tx.v
+set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_rx.v
+set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_start_tx.v
+set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_rx_decoder.v
+set_global_assignment -name VERILOG_FILE src/rtl/communication/klv/klv_tx.v
+set_global_assignment -name VERILOG_FILE src/rtl/communication/klv/klv_packer.v
+set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/seg7_decoder.v
+set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm.v
+set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm_clk.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/reference_generator.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/duty_cycle_calculator.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/pi/pi_voltage_gain_scheduling.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/pi/pi_voltage.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/pi/pi_current.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/pi/k_p.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/pi/k_i.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/pi/filter.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/feedforward_voltage.v
+set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_sc_voltage.v
+set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_load_voltage.v
+set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_bat_current.v
+set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_sc_current.v
+set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_fp_current.v
+set_global_assignment -name VERILOG_FILE src/rtl/utils/abs_sign.v
+set_global_assignment -name VERILOG_FILE src/rtl/utils/selector.v
+set_global_assignment -name VERILOG_FILE src/rtl/utils/debouncer.v
+set_global_assignment -name SDC_FILE constraints/boost.sdc
 set_global_assignment -name MIN_CORE_JUNCTION_TEMP 0
 set_global_assignment -name MAX_CORE_JUNCTION_TEMP 85
 set_global_assignment -name POWER_PRESET_COOLING_SOLUTION "23 MM HEAT SINK WITH 200 LFPM AIRFLOW"
