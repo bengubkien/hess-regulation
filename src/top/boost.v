@@ -104,13 +104,13 @@ module boost (
 
     // Entradas de pulsadores
     input [1:0] KEY,
-    
+
     // Salidas a LEDs
     output [9:0] LEDR,
 
     // Entradas de switches
     input [9:0] SW,
-	 
+
     // Arduino
     inout [15:0] ARDUINO_IO,
     inout        ARDUINO_RESET_N
@@ -119,64 +119,66 @@ module boost (
   //=======================================================
   //  Declaraciones de señales internas (WIRE/REG)
   //=======================================================
-  
+
   // Señales de reloj y reset
-  wire               pwm_clk;		// Reloj para contadores PWM.
-  wire               loop_clk;	// Reloj del lazo de control.
-  wire               sys_clk;  // Reloj de salida del ADC.
-  wire               reset_n;  // Reset del ADC.
-  
+  wire pwm_clk;  // Reloj para contadores PWM.
+  wire loop_clk;  // Reloj del lazo de control.
+  wire sys_clk;  // Reloj de salida del ADC.
+  wire reset_n;  // Reset del ADC.
+
   // Señales PWM
-  wire               pwm1A, pwm1B;  // Salidas PWM complementarias (D y 1-D) para el convertidor 1.
-  wire               pwm2A, pwm2B;  // Salidas PWM complementarias (D y 1-D) para el convertidor 2.
+  wire pwm1A, pwm1B;  // Salidas PWM complementarias (D y 1-D) para el convertidor 1.
+  wire pwm2A, pwm2B;  // Salidas PWM complementarias (D y 1-D) para el convertidor 2.
 
   // Señales medidas y filtradas
-wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
- wire signed [31:0] I_sc_filt;     // Corriente filtrada del supercapacitor.
- wire signed [31:0] I_bat;         // Corriente medida de la batería.
- wire signed [31:0] I_bat_filt;    // Corriente filtrada de la batería.
- wire signed [31:0] V_sc;          // Tensión medida del supercapacitor.
- wire signed [31:0] V_sc_filt;     // Tensión filtrada del supercapacitor.
- wire signed [31:0] V_bat;         // Tensión medida de la batería.
- wire signed [31:0] V_bat_filt;    // Tensión filtrada de la batería.
- wire signed [31:0] V_bus;         // Tensión medida del bus DC.
- wire signed [31:0] V_bus_filt;    // Tensión filtrada del bus DC.
- 
- // Señales de referencia
- wire signed [31:0] I_sc_ref;      // Referencia de corriente para el convertidor 1 (SC).
- wire signed [31:0] I_bat_ref;     // Referencia de corriente para el convertidor 2 (Batería).
- wire signed [31:0] V_sc_ref;      // Referencia de tensión para el lazo del SC.
- wire signed [31:0] V_bus_ref;     // Referencia de tensión para el bus DC.
-  
+  wire signed [      31:0] I_sc;  // Corriente medida del supercapacitor.
+  wire signed [      31:0] I_sc_filt;  // Corriente filtrada del supercapacitor.
+  wire signed [      31:0] I_bat;  // Corriente medida de la batería.
+  wire signed [      31:0] I_bat_filt;  // Corriente filtrada de la batería.
+  wire signed [      31:0] V_sc;  // Tensión medida del supercapacitor.
+  wire signed [      31:0] V_sc_filt;  // Tensión filtrada del supercapacitor.
+  wire signed [      31:0] V_bat;  // Tensión medida de la batería.
+  wire signed [      31:0] V_bat_filt;  // Tensión filtrada de la batería.
+  wire signed [      31:0] V_bus;  // Tensión medida del bus DC.
+  wire signed [      31:0] V_bus_filt;  // Tensión filtrada del bus DC.
+
+  // Señales de referencia
+  wire signed [      31:0] I_sc_ref;  // Referencia de corriente para el convertidor 1 (SC).
+  wire signed [      31:0] I_bat_ref;  // Referencia de corriente para el convertidor 2 (Batería).
+  wire signed [      31:0] V_sc_ref;  // Referencia de tensión para el lazo del SC.
+  wire signed [      31:0] V_bus_ref;  // Referencia de tensión para el bus DC.
+
   // Señales del lazo de control  
-  wire signed [31:0] I_sc_ref_pi;
-  wire signed [31:0] Isc_ref_input_pi;  
-  wire signed [31:0] I_bat_ref_pi;
-  wire signed [31:0] Ibat_ref_input_pi;
-  wire signed [20:0] w_D_feedback1;
-  wire signed [20:0] w_D_feedback2;
-  wire signed [11:0] w_D_feedforward1;
-  wire signed [11:0] w_D_feedforward2;
+  wire signed [      31:0] I_sc_ref_pi;
+  wire signed [      31:0] Isc_ref_input_pi;
+  wire signed [      31:0] I_bat_ref_pi;
+  wire signed [      31:0] Ibat_ref_input_pi;
+  wire signed [      20:0] w_D_feedback1;
+  wire signed [      20:0] w_D_feedback2;
+  wire signed [      11:0] w_D_feedforward1;
+  wire signed [      11:0] w_D_feedforward2;
+  wire        [      11:0] d1;
+  wire        [      11:0] d2;
 
   // Señales para visualización
-    wire signed [31:0] Var2Disp;      // Variable seleccionada para mostrar en los 7-segmentos.
-    wire [15:0]        V2D_abs;       // Valor absoluto de la variable a visualizar.
-    wire               V2D_sign;      // Signo de la variable a visualizar.
-    wire [3:0]         disp_sign;     // Dígito para mostrar el signo ('-' o nada).
-    wire [3:0]         disp_unit;     // Dígito para mostrar la unidad ('A' o 'U').
-  
+  wire signed [      31:0] Var2Disp;  // Variable seleccionada para mostrar en los 7-segmentos.
+  wire        [      15:0] V2D_abs;  // Valor absoluto de la variable a visualizar.
+  wire                     V2D_sign;  // Signo de la variable a visualizar.
+  wire        [       3:0] disp_sign;  // Dígito para mostrar el signo ('-' o nada).
+  wire        [       3:0] disp_unit;  // Dígito para mostrar la unidad ('A' o 'U').
+
   // Señales para comunicación (UART/KLV)
-    wire               wr;            // Habilitación de escritura para el buffer de transmisión UART.
-    wire [7:0]         wr_data;       // Dato a transmitir por UART.
-    wire [7:0]         rd_data;       // Dato recibido por UART.
-    wire               rxDV;          // Indicador de dato válido recibido por UART.
-    wire               init_tx;       // Señal para iniciar una transmisión KLV.
-    wire               bytes_sent;    // Indicador de que un paquete KLV ha sido enviado.
-    wire [7:0]         Rx_command;    // Comando decodificado desde el paquete KLV recibido.
-    wire [7:0]         tx_ref;        // Comando de referencia a enviar en paquete KLV.
-    wire [(10*8)-1:0]  wr_stream_klv; // Buffer con el paquete KLV a transmitir.
-    wire [7:0]         klv_len;       // Longitud del paquete KLV.
-  
+  wire                     wr;  // Habilitación de escritura para el buffer de transmisión UART.
+  wire        [       7:0] wr_data;  // Dato a transmitir por UART.
+  wire        [       7:0] rd_data;  // Dato recibido por UART.
+  wire                     rxDV;  // Indicador de dato válido recibido por UART.
+  wire                     init_tx;  // Señal para iniciar una transmisión KLV.
+  wire                     bytes_sent;  // Indicador de que un paquete KLV ha sido enviado.
+  wire        [       7:0] Rx_command;  // Comando decodificado desde el paquete KLV recibido.
+  wire        [       7:0] tx_ref;  // Comando de referencia a enviar en paquete KLV.
+  wire        [(10*8)-1:0] wr_stream_klv;  // Buffer con el paquete KLV a transmitir.
+  wire        [       7:0] klv_len;  // Longitud del paquete KLV.
+
 
   //=======================================================
   //  Lógica estructural y conexiones
@@ -184,8 +186,8 @@ wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
 
   // Generación de reset del sistema 
   // Detecta el flanco de subida del pulsador KEY[1] para generar un pulso de reset.
-  reg                sig_dly;
-  wire               pe;
+  reg                      sig_dly;
+  wire                     pe;
 
   always @(posedge MAX10_CLK1_50) begin
     sig_dly <= KEY[1];
@@ -200,7 +202,6 @@ wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
   //=======================================================
 
   // Instanciación del core del ADC
-  
   adc_qsys u0 (
       .clk_clk(MAX10_CLK1_50),
       .reset_reset_n(reset_n),
@@ -217,70 +218,46 @@ wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
       .clock_bridge_sys_out_clk_clk(sys_clk)
   );
 
-    // Lógica de Control del ADC ---
-    // Secuenciador que solicita continuamente la conversión de los canales del ADC.
-    wire      command_valid;
-    wire [4:0]command_channel;
-    wire      command_startofpacket;
-    wire      command_endofpacket;
-    wire      command_ready;
-    reg  [2:0]channel = 3'b000;
+  // Lógica de control del ADC
+  // Secuenciador que solicita continuamente la conversión de los canales del ADC.
+  wire       command_valid;
+  wire [4:0] command_channel;
+  wire       command_startofpacket;
+  wire       command_endofpacket;
+  wire       command_ready;
+  reg  [2:0] channel = 3'b000;
 
-  // continused send command
-  assign command_startofpacket = 1'b1;  // // ignore in altera_adc_control core
-  assign command_endofpacket = 1'b1;  // ignore in altera_adc_control core
-  assign command_valid = 1'b1;  // 
-  assign command_channel = channel + 5'b00001;
+  assign command_startofpacket = 1'b1;
+  assign command_endofpacket   = 1'b1;
+  assign command_valid         = 1'b1;
+  assign command_channel       = channel + 5'b00001;
 
-  ////////////////////////////////////////////
-  // response
-  wire response_valid  /* synthesis keep */;
-  wire [4:0] response_channel;
+  // Lógica de recepción de datos del ADC
+  // Captura los datos de cada canal del ADC a medida que llegan.
+  wire        response_valid;
+  wire [ 4:0] response_channel;
   wire [11:0] response_data;
-  wire response_startofpacket;
-  wire response_endofpacket;
-  reg [4:0] cur_adc_ch  /* synthesis noprune */;
-  reg [11:0] adc_sample_data  /* synthesis noprune */;
-  reg [11:0] ch1  /* synthesis noprune */;
-  reg [11:0] ch2  /* synthesis noprune */;
-  reg [11:0] ch3  /* synthesis noprune */;
-  reg [11:0] ch4  /* synthesis noprune */;
-  reg [11:0] ch5  /* synthesis noprune */;
-  wire [11:0] d1;
-  wire [11:0] d2;
+  wire        response_startofpacket;
+  wire        response_endofpacket;
+  reg  [11:0] ch1  /* synthesis noprune */;
+  reg  [11:0] ch2  /* synthesis noprune */;
+  reg  [11:0] ch3  /* synthesis noprune */;
+  reg  [11:0] ch4  /* synthesis noprune */;
+  reg  [11:0] ch5  /* synthesis noprune */;
 
 
-  always @(posedge sys_clk) begin
-    if (response_valid) begin
-      //adc_sample_data <= response_data;
-      //cur_adc_ch <= response_channel;
-      if (channel == 3'b000) // Channel 1, veo el 5
-			begin
-        ch5 <= response_data;
-        channel <= channel + 3'b001;
-      end
-		else if (channel == 3'b001) // Channel 2, veo el 1
-			begin
-        ch1 <= response_data;  // * 2 * 2500 / 4095;
-        channel <= channel + 3'b001;
-      end
-		else if (channel == 3'b010) // Channel 3, veo el 2
-			begin
-        ch2 <= response_data;  // * 2 * 2500 / 4095;
-        channel <= channel + 3'b001;
-      end
-		else if (channel == 3'b011) // Channel 4, veo el 3
-			begin
-        ch3 <= response_data;  // * 2 * 2500 / 4095;
-        channel <= channel + 3'b001;
-      end
-		else if (channel >= 3'b100) // Channel 5, veo el 4
-			begin
-        ch4 <= response_data;  // * 2 * 2500 / 4095;
-        channel <= 3'b000;
-      end
+
+    always @(posedge sys_clk) begin
+        if (response_valid) begin
+            case (channel)
+                3'b000: begin ch5 <= response_data; channel <= 3'b001; end // Canal 5
+                3'b001: begin ch1 <= response_data; channel <= 3'b010; end // Canal 1
+                3'b010: begin ch2 <= response_data; channel <= 3'b011; end // Canal 2
+                3'b011: begin ch3 <= response_data; channel <= 3'b100; end // Canal 3
+                default: begin ch4 <= response_data; channel <= 3'b000; end // Canal 4
+            endcase
+        end
     end
-  end
 
   // Relojes PWM y Control
   PWM_CLK PWM_CLK_inst (
@@ -290,67 +267,57 @@ wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
       .c1(loop_clk)  // Reloj Loop Cálculo
   );
 
-  //=======================//
-  // ADAPTACIÓN DE SEÑALES //
-  //=======================//
+  //--------------------------------------------------------------------
+  // Acondicionamiento y filtrado de señales
+  //--------------------------------------------------------------------
 
-  conversion_corriente_sc adap_I1 (  // relacionamos el conv 1 con los supercapaciores
+  // Conversión de valores del ADC a punto fijo 
+  conversion_corriente_sc adap_I1 (
       .i_conv_i(ch1),
       .o_conv_i(I_sc)
   );
-
   conversion_tension_carga adap_V1 (
       .i_conv_Vbus(ch2),
       .o_conv_Vbus(V_bus)
   );
-
   conversion_corriente_fp adap_I2 (
       .i_conv_i(ch3),
       .o_conv_i(I_bat)
   );
-
   conversion_tension_sc adap_V2 (
       .i_conv_Vsc(ch4),
       .o_conv_Vsc(V_sc)
   );
-
   conversion_tension_bat adap_Vbat (
       .i_conv_bat(ch5),
       .o_conv_bat(V_bat)
   );
 
-  //==========//
-  // FILTRADO //
-  //==========//
-
+  // Filtrado digital de las señales medidas
   filtro filtro_ch1 (
       .clk(loop_clk),
       .reset(~reset_n),
       .filtro_in(I_sc),
       .filtro_out(I_sc_filt)
   );
-
   filtro filtro_ch2 (
       .clk(loop_clk),
       .reset(~reset_n),
       .filtro_in(V_bus),
       .filtro_out(V_bus_filt)
   );
-
   filtro filtro_ch3 (
       .clk(loop_clk),
       .reset(~reset_n),
       .filtro_in(I_bat),
       .filtro_out(I_bat_filt)
   );
-
   filtro filtro_ch4 (
       .clk(loop_clk),
       .reset(~reset_n),
       .filtro_in(V_sc),
       .filtro_out(V_sc_filt)
   );
-
   filtro filtro_ch5 (
       .clk(loop_clk),
       .reset(~reset_n),
@@ -358,17 +325,15 @@ wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
       .filtro_out(V_bat_filt)
   );
 
-  //=============//
-  // REFERENCIAS //
-  //=============//
+  //--------------------------------------------------------------------
+  // Sistema de control
+  //--------------------------------------------------------------------
 
+  // Selección de la referencia para los lazos de corriente
   assign Isc_ref_input_pi  = (SW[3]) ? I_sc_ref_pi : I_sc_ref;
   assign Ibat_ref_input_pi = (SW[4]) ? I_bat_ref_pi : I_bat_ref;
 
-  //===============//
-  // CONTROLADORES //
-  //===============//
-
+  // Lazo de control de tensión del bus (genera referencia de corriente para convertidor 1)
   pi_tension_GS PI_VBUS (
       .clk(loop_clk),
       .reset_n(SW[3]),
@@ -379,6 +344,7 @@ wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
       .o_pi(I_sc_ref_pi)
   );
 
+  // Lazo de control de corriente del convertidor 1 (SC)
   pi_corriente PI_I1 (
       .clk(loop_clk),
       .reset_n(reset_n),
@@ -388,6 +354,7 @@ wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
       .o_D_feedback(w_D_feedback1)
   );
 
+  // Lazo de control de tensión de SC (genera referencia de corriente para convertidor 2)
   pi_tension PI_GENERAL (
       .clk(loop_clk),
       .reset(SW[4]),
@@ -396,6 +363,7 @@ wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
       .o_pi(I_bat_ref_pi)
   );
 
+  // Lazo de control de corriente del convertidor 2 (BAT)
   pi_corriente PI_I2 (
       .clk(loop_clk),
       .reset_n(reset_n),
@@ -405,13 +373,13 @@ wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
       .o_D_feedback(w_D_feedback2)
   );
 
+  // Prealimentación (feed-forward) para ambos convertidores
   feedforward_Tension ff1 (
       .i_Vsc(V_sc_filt),
       .i_Vbus_ref(V_bus_ref),
       .enable(SW[5]),
       .o_D_feedforward(w_D_feedforward1)
   );
-
   feedforward_Tension ff2 (
       .i_Vsc(V_bat_filt),
       .i_Vbus_ref(V_bus_ref),
@@ -419,23 +387,22 @@ wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
       .o_D_feedforward(w_D_feedforward2)
   );
 
+  // Sumador para construir el ciclo de trabajo final
   D_builder D1 (
       .i_D_feedforward(w_D_feedforward1),
       .i_D_feedback(w_D_feedback1),
       .o_D(d1)
   );
-
   D_builder D2 (
       .i_D_feedforward(w_D_feedforward2),
       .i_D_feedback(w_D_feedback2),
       .o_D(d2)
   );
 
-  //============//
-  // MÓDULO PWM //
-  //============//
+  //--------------------------------------------------------------------
+  // Generación de PWM
+  //--------------------------------------------------------------------
 
-  // BLoque PWM 1
   PWM PWM1_inst (
       .clk(pwm_clk),
       .SW(SW[6]),
@@ -444,8 +411,6 @@ wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
       .PWMA(pwm1A),
       .PWMB(pwm1B)
   );
-
-  // BLoque PWM 2
   PWM PWM2_inst (
       .clk(pwm_clk),
       .SW(SW[7]),
@@ -455,21 +420,22 @@ wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
       .PWMB(pwm2B)
   );
 
-  //==============//
-  // COMUNICACION //
-  //==============//
-  wire rx_Active, tx_done, tx_Active;
 
+  //--------------------------------------------------------------------
+  // Módulo de comunicación (UART/KLV)
+  //--------------------------------------------------------------------
+
+  // Receptor UART
   uart_rx #(
       .CLKS_PER_BIT(54)
   ) rx (
       .i_Clock(MAX10_CLK1_50),
       .i_Rx_Serial(ARDUINO_IO[0]),
       .o_Rx_DV(rxDV),
-      .o_Rx_Byte(),
       .o_Rx_Byte_fixed(rd_data)
   );
 
+  // Decodificador de UART y gestión de referencias ---
   Rx_decoder RX_DECODER_INST (
       .clk(loop_clk),
       .clk_50(MAX10_CLK1_50),
@@ -486,16 +452,17 @@ wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
       .Vbus_ref(V_bus_ref)
   );
 
+  // Empaquetador de datos en formato KLV para transmisión
   KLV_package KLV_PACK_INST (
       .clk(loop_clk),
       .reset_n(SW[8]),
       .i_command(Rx_command),
       .i_ref_command(tx_ref),
       .i_make_klv(bytes_sent),
-      .Isc(ch1),  // Se convierte en software
-      .Vsc(ch2),  // Se convierte en software
-      .Ibat(ch3),  // Se convierte en software
-      .Vbus(ch4),  // Se convierte en software
+      .Isc(ch1),
+      .Vsc(ch2),
+      .Ibat(ch3),
+      .Vbus(ch4),
       .Isc_ref(I_sc_ref),
       .Vsc_ref(V_sc_ref),
       .Ibat_ref(I_bat_ref),
@@ -505,12 +472,13 @@ wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
       .init_klv_sending(init_tx)
   );
 
+  // Gestor de transmisión del paquete KLV
   KLV_tx KLV_TX_INST (
       .clk(MAX10_CLK1_50),
       .reset_n(SW[8]),
       .init_tx(init_tx),
-      .tx_Active(tx_Active),
-      .tx_Done(tx_done),
+      .tx_Active(),
+      .tx_Done(),
       .tx_stream(wr_stream_klv),
       .tx_stream_len(klv_len),
       .wr(wr),
@@ -518,20 +486,21 @@ wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
       .o_KLV_tx_byte(wr_data)
   );
 
+  // Transmisor UART
   uart_tx #(
       .CLKS_PER_BIT(54)
   ) tx (
       .i_Clock(MAX10_CLK1_50),
       .i_Tx_DV(wr),
       .i_Tx_Byte(wr_data),
-      .o_Tx_Active(tx_Active),
+      .o_Tx_Active(),
       .o_Tx_Serial(ARDUINO_IO[1]),
-      .o_Tx_Done(tx_done)
+      .o_Tx_Done()
   );
 
-  //=========//
-  // SALIDAS //
-  //=========//
+  //--------------------------------------------------------------------
+  // Lógica de salidas y visualización
+  //--------------------------------------------------------------------
 
   assign HEX5[7] = 1'b1;  // low active
   assign HEX4[7] = 1'b1;  // low active
@@ -544,13 +513,13 @@ wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
   assign HEX1[7] = 1'b1;  // low active
   assign HEX0[7] = ~SW[0];  // low active
 
-  assign ARDUINO_IO[13] = (SW[6]) ? pwm1B : 1'b0;  // Salida PWM 1-D1
-  assign ARDUINO_IO[12] = (SW[6]) ? pwm1A : 1'b0;  // Salida PWM D1
+  // Asignación de salidas PWM a los pines físicos
+  assign ARDUINO_IO[13] = (SW[6]) ? pwm1B : 1'b0;  // 1-D_1
+  assign ARDUINO_IO[12] = (SW[6]) ? pwm1A : 1'b0;  // D_1
+  assign ARDUINO_IO[11] = (SW[7]) ? pwm2B : 1'b0;  // 1-D_2
+  assign ARDUINO_IO[10] = (SW[7]) ? pwm2A : 1'b0;  // D_2
 
-  assign ARDUINO_IO[11] = (SW[7]) ? pwm2B : 1'b0;  // Salida PWM 1-D2
-  assign ARDUINO_IO[10] = (SW[7]) ? pwm2A : 1'b0;  // Salida PWM D2
-
-  // Selección  de visualización
+  // Multiplexor para seleccionar la variable a visualizar
   selector_display selector_Med_Ref (
       .clk(loop_clk),
       .sw (SW[2:0]),
@@ -565,6 +534,7 @@ wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
       .out(Var2Disp)
   );
 
+	// Lógica para separar el valor absoluto y el signo
   abs_sign modulo_signo_I1 (
       .clk(loop_clk),
       .signed_in(Var2Disp),
@@ -572,16 +542,18 @@ wire signed [31:0] I_sc;          // Corriente medida del supercapacitor.
       .sign_out(V2D_sign)
   );
 
+  // Generación de los dígitos para signo y unidad
   assign disp_sign = (V2D_sign) ? 4'he : 4'hf;
   assign disp_unit = (SW[1]) ? 4'hb : 4'ha;
 
-  // Visualización en LED
+  // Visualización en LED de depuración
   reloj reloj_ins (
       .clk_in (loop_clk),
       .clk_out(LEDR[9])
   );
 
-  // Visualización en 7 segmentos
+  // Lógica para los displays de 7 segmentos
+  // Decodifica el valor numérico (V2D_abs) en dígitos BCD y los muestra.
   SEG7_LUT SEG7_LUT_v (
       .clk (loop_clk),
       .oSEG(HEX4),

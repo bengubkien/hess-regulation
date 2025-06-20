@@ -191,13 +191,13 @@ set_global_assignment -name VERILOG_FILE src/rtl/control/pi/pi_voltage.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/pi/pi_current.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/pi/k_p.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/pi/k_i.v
-set_global_assignment -name VERILOG_FILE src/rtl/control/pi/filter.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/feedforward_voltage.v
 set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_sc_voltage.v
 set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_load_voltage.v
-set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_bat_current.v
+set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_bat_voltage.v
 set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_sc_current.v
 set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_fp_current.v
+set_global_assignment -name VERILOG_FILE src/rtl/processing/filter.v
 set_global_assignment -name VERILOG_FILE src/rtl/utils/abs_sign.v
 set_global_assignment -name VERILOG_FILE src/rtl/utils/selector.v
 set_global_assignment -name VERILOG_FILE src/rtl/utils/debouncer.v
