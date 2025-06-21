@@ -15,7 +15,7 @@
 
 
 //======================================================================
-// @module    filtro
+// @module    iir_filter
 // @brief     Implementa un filtro digital IIR de primer orden.
 //
 // @details
@@ -25,8 +25,8 @@
 //   y[n] = b0 * x[n] + a1 * y[n-1]
 //
 // Donde:
-// - y[n] es la salida actual (`filtro_out`)
-// - x[n] es la entrada actual (`filtro_in`)
+// - y[n] es la salida actual (`o_filter`)
+// - x[n] es la entrada actual (`i_filter`)
 // - y[n-1] es la salida anterior (almacenada en el registro `z1_a`)
 // - b0 y a1 son los coeficientes del filtro.
 //
@@ -43,18 +43,18 @@
 // fraccionario. El módulo incluye lógica de saturación para evitar
 // desbordamientos si el resultado de la suma excede el rango representable.
 //
-// @port      clk        - Entrada, 1-bit, Señal de reloj síncrona.
-// @port      reset      - Entrada, 1-bit, Reset síncrono activo en alto.
-// @port      filtro_in  - Entrada, 32-bit, Muestra de entrada en punto fijo (sfix32_En20).
-// @port      filtro_out - Salida,  32-bit, Muestra de salida filtrada en punto fijo (sfix32_En20).
+// @port      clk    		   - Entrada, 1-bit, Señal de reloj síncrona.
+// @port      reset  		   - Entrada, 1-bit, Reset síncrono activo en alto.
+// @port      signal    		- Entrada, 32-bit, Muestra de entrada en punto fijo (sfix32_En20).
+// @port      filtered_signal	- Salida,  32-bit, Muestra de salida filtrada en punto fijo (sfix32_En20).
 //======================================================================
 `timescale 1 ns / 1 ns
 
-module filtro (
-    input               clk,
-    input               reset,
-    input  signed [31:0] filtro_in,
-    output signed [31:0] filtro_out
+module iir_filter ( 
+    input                clk,
+    input                reset,
+    input  signed [31:0] signal,
+    output signed [31:0] filtered_signal
 );
 
     //------------------------------------------------------------------
@@ -101,10 +101,10 @@ module filtro (
     //------------------------------------------------------------------
 
     // Multiplicación de la ruta feed-forward: sfix64_En50 = sfix32_En20 * sfix32_En30
-    assign b_out = filtro_in * b0;
+    assign b_out = signal * b0;
 
     // Suma con la ruta de feedback: sfix65_En50 = (b0*x[n]) + (a1*y[n-1])
-    assign a_out = b_out + filtro_out * a1;
+    assign a_out = b_out + filtered_signal * a1;
 
     // Lógica de Saturación:
     // Comprueba si el resultado 'a_out' se ha desbordado.
@@ -115,7 +115,7 @@ module filtro (
                        (a_out[NB_ADD-1]) ? {{1'b1},{NB_OUTPUT-1{1'b0}}} : {{1'b0},{NB_OUTPUT-1{1'b1}}};
 
     // La salida del filtro es el valor almacenado en el registro de estado.
-    assign filtro_out = z1_a;
+    assign filtered_signal = z1_a;
 
     // Registro de estado del filtro (implementa el retardo z^-1).
     always @(posedge clk or posedge reset) begin

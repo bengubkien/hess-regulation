@@ -21,27 +21,27 @@
 // - Sin bit de paridad (No Parity)
 // - 1 bit de parada (Stop Bit)
 //
-// La recepción se inicia al detectar un flanco de bajada en `i_Rx_Serial`. Para
+// La recepción se inicia al detectar un flanco de bajada en `serial_data`. Para
 // asegurar una lectura robusta, el módulo realiza dos acciones clave:
-// 1.  Sincronización de entrada: La señal `i_Rx_Serial` se pasa a través de
+// 1.  Sincronización de entrada: La señal `serial_data` se pasa a través de
 //     un sincronizador de doble flip-flop para prevenir problemas de metaestabilidad.
 // 2.  Muestreo en el centro del bit: En lugar de muestrear en los flancos,
 //     el módulo espera hasta el centro de cada período de bit para leer su valor,
 //     minimizando errores por ruido o desfase.
 //
 // Cuando se ha recibido un byte completo y válido, el dato se presenta en
-// `o_Rx_Byte_fixed` y se emite un pulso de un ciclo de reloj en `o_Rx_DV`.
+// `received_byte` y se emite un pulso de un ciclo de reloj en `data_valid`.
 //
-// @param     CLKS_PER_BIT - Define cuántos ciclos del reloj del sistema (`i_Clock`)
+// @param     CLKS_PER_BIT - Define cuántos ciclos del reloj del sistema (`clk`)
 //            dura un bit de la UART. Se calcula como:
-//            Frecuencia(i_Clock) / Baud_Rate.
+//            Frecuencia(clk) / Baud_Rate.
 //            Ejemplo: Para un reloj de 50 MHz y 115200 baudios,
 //            CLKS_PER_BIT = 50,000,000 / 115200 ≈ 434.
 //
-// @port      i_Clock         - Entrada, 1-bit,  Reloj del sistema.
-// @port      i_Rx_Serial     - Entrada, 1-bit,  La línea de entrada serie física. Debe estar en '1' en estado de reposo.
-// @port      o_Rx_DV         - Salida,  1-bit,  "Data Valid". Un pulso de un ciclo indica que un nuevo byte válido está disponible en `o_Rx_Byte_fixed`.
-// @port      o_Rx_Byte_fixed - Salida,  8-bit,  El byte de 8 bits recibido. Su valor es válido únicamente durante el pulso de `o_Rx_DV`.
+// @port      clk        	 	- Entrada, 1-bit,  Reloj del sistema.
+// @port      serial_data     - Entrada, 1-bit,  La línea de entrada serie física. Debe estar en '1' en estado de reposo.
+// @port      data_valid      - Salida,  1-bit,  "Data Valid". Un pulso de un ciclo indica que un nuevo byte válido está disponible en `received_byte`.
+// @port      received_byte	- Salida,  8-bit,  El byte de 8 bits recibido. Su valor es válido únicamente durante el pulso de `data_valid`.
 //======================================================================
 
 `timescale 1ns / 1ps
@@ -49,10 +49,10 @@
 module uart_rx #(
     parameter CLKS_PER_BIT
 ) (
-    input            i_Clock,
-    input            i_Rx_Serial,
-    output           o_Rx_DV,
-    output reg [7:0] o_Rx_Byte_fixed
+    input            clk,
+    input            serial_data,
+    output           data_valid,
+    output reg [7:0] received_byte
 );
 
     //------------------------------------------------------------------
@@ -78,17 +78,17 @@ module uart_rx #(
     //------------------------------------------------------------------
     // Sincronizador de doble flip-flop para la entrada serie
     //------------------------------------------------------------------
-    // Esto previene la metaestabilidad al pasar la señal asíncrona i_Rx_Serial
-    // al dominio de reloj del sistema i_Clock.
-    always @(posedge i_Clock) begin
-        r_Rx_Data_R <= i_Rx_Serial;
+    // Esto previene la metaestabilidad al pasar la señal asíncrona serial_data
+    // al dominio de reloj del sistema clk.
+    always @(posedge clk) begin
+        r_Rx_Data_R <= serial_data;
         r_Rx_Data   <= r_Rx_Data_R;
     end
 
     //------------------------------------------------------------------
     // Máquina de estados principal que controla el proceso de recepción
     //------------------------------------------------------------------
-    always @(posedge i_Clock) begin
+    always @(posedge clk) begin
         case (r_SM_Main)
             // Espera la detección de un flanco de bajada (bit de inicio).
             s_IDLE: begin
@@ -153,11 +153,11 @@ module uart_rx #(
                 end
             end
 
-            // Presenta el byte recibido en la salida y genera el pulso de o_Rx_DV.
+            // Presenta el byte recibido en la salida y genera el pulso de data_valid.
             s_CLEANUP: begin
                 r_SM_Main       <= s_IDLE;
                 r_Rx_DV         <= 1'b0;
-                o_Rx_Byte_fixed <= r_Rx_Byte;
+                received_byte <= r_Rx_Byte;
             end
 
             default: begin
@@ -169,6 +169,6 @@ module uart_rx #(
     //------------------------------------------------------------------
     // Asignación de la salida de dato válido
     //------------------------------------------------------------------
-    assign o_Rx_DV = r_Rx_DV;
+    assign data_valid = r_Rx_DV;
 
 endmodule

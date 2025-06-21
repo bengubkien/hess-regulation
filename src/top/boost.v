@@ -292,35 +292,35 @@ module boost (
   );
 
   // Filtrado digital de las señales medidas
-  filtro filtro_ch1 (
+  iir_filter filtro_ch1 (
       .clk(loop_clk),
       .reset(~reset_n),
-      .filtro_in(I_sc),
-      .filtro_out(I_sc_filt)
+      .signal(I_sc),
+      .filtered_signal(I_sc_filt)
   );
-  filtro filtro_ch2 (
+  iir_filter filtro_ch2 (
       .clk(loop_clk),
       .reset(~reset_n),
-      .filtro_in(V_bus),
-      .filtro_out(V_bus_filt)
+      .signal(V_bus),
+      .filtered_signal(V_bus_filt)
   );
-  filtro filtro_ch3 (
+  iir_filter filtro_ch3 (
       .clk(loop_clk),
       .reset(~reset_n),
-      .filtro_in(I_bat),
-      .filtro_out(I_bat_filt)
+      .signal(I_bat),
+      .filtered_signal(I_bat_filt)
   );
-  filtro filtro_ch4 (
+  iir_filter filtro_ch4 (
       .clk(loop_clk),
       .reset(~reset_n),
-      .filtro_in(V_sc),
-      .filtro_out(V_sc_filt)
+      .signal(V_sc),
+      .filtered_signal(V_sc_filt)
   );
-  filtro filtro_ch5 (
+  iir_filter filtro_ch5 (
       .clk(loop_clk),
       .reset(~reset_n),
-      .filtro_in(V_bat),
-      .filtro_out(V_bat_filt)
+      .signal(V_bat),
+      .filtered_signal(V_bat_filt)
   );
 
   //--------------------------------------------------------------------
@@ -427,10 +427,10 @@ module boost (
   uart_rx #(
       .CLKS_PER_BIT(54)
   ) rx (
-      .i_Clock(MAX10_CLK1_50),
-      .i_Rx_Serial(ARDUINO_IO[0]),
-      .o_Rx_DV(rxDV),
-      .o_Rx_Byte_fixed(rd_data)
+      .clk(MAX10_CLK1_50),
+      .serial_data(ARDUINO_IO[0]),
+      .data_valid(rxDV),
+      .received_byte(rd_data)
   );
 
   // Decodificador de UART y gestión de referencias ---
@@ -488,12 +488,12 @@ module boost (
   uart_tx #(
       .CLKS_PER_BIT(54)
   ) tx (
-      .i_Clock(MAX10_CLK1_50),
-      .i_Tx_DV(wr),
-      .i_Tx_Byte(wr_data),
-      .o_Tx_Active(),
-      .o_Tx_Serial(ARDUINO_IO[1]),
-      .o_Tx_Done()
+      .clk(MAX10_CLK1_50),
+      .data_valid(wr),
+      .byte_to_send(wr_data),
+      .tx_active(),
+      .serial_data(ARDUINO_IO[1]),
+      .tx_done()
   );
 
   //--------------------------------------------------------------------
