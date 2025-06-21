@@ -245,8 +245,6 @@ module boost (
   reg  [11:0] ch4  /* synthesis noprune */;
   reg  [11:0] ch5  /* synthesis noprune */;
 
-
-
     always @(posedge sys_clk) begin
         if (response_valid) begin
             case (channel)

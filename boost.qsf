@@ -177,7 +177,6 @@ set_global_assignment -name QSYS_FILE ip/adc_qsys.qsys
 set_global_assignment -name VERILOG_FILE src/top/boost.v
 set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_tx.v
 set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_rx.v
-set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_start_tx.v
 set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_rx_decoder.v
 set_global_assignment -name VERILOG_FILE src/rtl/communication/klv/klv_tx.v
 set_global_assignment -name VERILOG_FILE src/rtl/communication/klv/klv_packer.v
@@ -200,7 +199,6 @@ set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_fp_current.v
 set_global_assignment -name VERILOG_FILE src/rtl/processing/filter.v
 set_global_assignment -name VERILOG_FILE src/rtl/utils/abs_sign.v
 set_global_assignment -name VERILOG_FILE src/rtl/utils/selector.v
-set_global_assignment -name VERILOG_FILE src/rtl/utils/debouncer.v
 set_global_assignment -name SDC_FILE constraints/boost.sdc
 set_global_assignment -name MIN_CORE_JUNCTION_TEMP 0
 set_global_assignment -name MAX_CORE_JUNCTION_TEMP 85
