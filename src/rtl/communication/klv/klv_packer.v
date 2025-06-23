@@ -54,49 +54,50 @@
 `timescale 1ns / 1ps
 
 module klv_packer (
-    input clk,
-    input reset_n,
-    input [7:0] data_command,
-    input [7:0] ref_command,
-    input pack_trigger,
-    input [2*8-1:0] i_sc,
-    input [2*8-1:0] v_sc,
-    input [2*8-1:0] i_bat,
-    input [2*8-1:0] v_bus,
-    input [4*8-1:0] i_sc_ref,
-    input [4*8-1:0] v_sc_ref,
-    input [4*8-1:0] i_bat_ref,
-    input [4*8-1:0] v_bus_ref,
-    output [10*8-1:0] klv_packet,
-    output [7:0] klv_packet_len,
-    output reg send_trigger
+    input                 clk           ,
+    input                 reset_n       ,
+    input      [7     :0] data_command  ,
+    input      [7     :0] ref_command   ,
+    input                 pack_trigger  ,
+    input      [2*8-1 :0] i_sc          ,
+    input      [2*8-1 :0] v_sc          ,
+    input      [2*8-1 :0] i_bat         ,
+    input      [2*8-1 :0] v_bus         ,
+    input      [4*8-1 :0] i_sc_ref      ,
+    input      [4*8-1 :0] v_sc_ref      ,
+    input      [4*8-1 :0] i_bat_ref     ,
+    input      [4*8-1 :0] v_bus_ref     ,
+
+    output     [10*8-1:0] klv_packet    ,
+    output     [7     :0] klv_packet_len,
+    output reg            send_trigger
 );
   //------------------------------------------------------------------
   // Definición de los comandos (claves KLV)
   //------------------------------------------------------------------
-  localparam IDLE = 8'h00;  // 0: Sin operación
-  localparam KLV_i_sc = 8'h01;  // 1: Enviar i_sc
-  localparam KLV_i_bat = 8'h02;  // 2: Enviar i_bat
-  localparam KLV_v_sc = 8'h03;  // 3: Enviar v_sc
-  localparam KLV_v_bus = 8'h04;  // 4: Enviar v_bus
-  localparam KLV_i_sc_v_sc = 8'h05;  // 5: Enviar i_sc y v_sc
+  localparam IDLE            = 8'h00;  // 0: Sin operación
+  localparam KLV_i_sc        = 8'h01;  // 1: Enviar i_sc
+  localparam KLV_i_bat       = 8'h02;  // 2: Enviar i_bat
+  localparam KLV_v_sc        = 8'h03;  // 3: Enviar v_sc
+  localparam KLV_v_bus       = 8'h04;  // 4: Enviar v_bus
+  localparam KLV_i_sc_v_sc   = 8'h05;  // 5: Enviar i_sc y v_sc
   localparam KLV_i_bat_v_bus = 8'h06;  // 6: Enviar i_bat y v_bus
-  localparam KLV_all = 8'h07;  // 7: Enviar todas las mediciones
-  localparam KLV_i_sc_ref = 8'h0C;  // 12: Enviar referencia de i_sc
-  localparam KLV_i_bat_ref = 8'h0D;  // 13: Enviar referencia de i_bat
-  localparam KLV_v_sc_ref = 8'h0E;  // 14: Enviar referencia de v_bus
-  localparam KLV_v_bus_ref = 8'h0F;  // 15: Enviar referencia de v_bus
+  localparam KLV_all         = 8'h07;  // 7: Enviar todas las mediciones
+  localparam KLV_i_sc_ref    = 8'h0C;  // 12: Enviar referencia de i_sc
+  localparam KLV_i_bat_ref   = 8'h0D;  // 13: Enviar referencia de i_bat
+  localparam KLV_v_sc_ref    = 8'h0E;  // 14: Enviar referencia de v_bus
+  localparam KLV_v_bus_ref   = 8'h0F;  // 15: Enviar referencia de v_bus
 
   //------------------------------------------------------------------
   // Registros y señales internas
   //------------------------------------------------------------------
-  reg  [ 7:0] command_case;  // Almacena el comando a procesar
+  reg  [ 7:0] command_case    ;  // Almacena el comando a procesar
   reg  [ 7:0] klv_packet_len_r;  // Registro interno para la longitud del paquete
-  reg  [79:0] klv_packet_r;  // Registro interno para el paquete de datos
+  reg  [79:0] klv_packet_r    ;  // Registro interno para el paquete de datos
 
   // Wires intermedios para pasar las entradas a la lógica de empaquetado.
-  wire [15:0] i_sc_wr;
-  wire [15:0] v_sc_wr;
+  wire [15:0] i_sc_wr ;
+  wire [15:0] v_sc_wr ;
   wire [15:0] i_bat_wr;
   wire [15:0] v_bus_wr;
 
@@ -105,13 +106,12 @@ module klv_packer (
   assign i_bat_wr       = i_bat;
   assign v_bus_wr       = v_bus;
 
-
   //------------------------------------------------------------------
   // Asignación de salidas desde los registros internos
   //------------------------------------------------------------------
-  assign klv_packet_len = klv_packet_len_r;
-  assign klv_packet     = klv_packet_r;
 
+  assign klv_packet_len = klv_packet_len_r;
+  assign klv_packet     = klv_packet_r    ;
 
   //------------------------------------------------------------------
   // Lógica principal de empaquetado KLV
@@ -134,11 +134,11 @@ module klv_packer (
         case (command_case)
           IDLE: begin
             klv_packet_len_r <= 8'b0;
-            send_trigger <= 1'b0;
+            send_trigger     <= 1'b0;
           end
           KLV_i_sc: begin
             klv_packet_len_r <= 8'b00000100;
-            klv_packet_r <= {
+            klv_packet_r     <= {
               8'b1111_1111,
               8'b0001_0010,
               i_sc_wr[2*8-1:0],

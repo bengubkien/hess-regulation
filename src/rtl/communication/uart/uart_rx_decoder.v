@@ -62,19 +62,19 @@
 `timescale 1ns / 1ps
 
 module uart_rx_decoder (
-    input wire clk,
-    input wire clk_50,
-    input wire reset_n,
-    input wire ref_load,
-    input wire data_valid,
-    input wire [7:0] received_byte,
-    input wire ref_sent,
-    output reg [7:0] rx_command,
-    output reg [7:0] tx_ref,
-    output reg [31:0] i_sc_ref = 32'b0,
-    output reg [31:0] i_bat_ref = 32'b0,
-    output reg [31:0] v_sc_ref = 32'b0,
-    output reg [31:0] v_bus_ref = 32'b0
+    input  wire        clk                  ,
+    input  wire        clk_50               ,
+    input  wire        reset_n              ,
+    input  wire        ref_load             ,
+    input  wire        data_valid           ,
+    input  wire [ 7:0] received_byte        ,
+    input  wire        ref_sent             ,
+    output reg  [ 7:0] rx_command           ,
+    output reg  [ 7:0] tx_ref               ,
+    output reg  [31:0] i_sc_ref      = 32'b0,
+    output reg  [31:0] i_bat_ref     = 32'b0,
+    output reg  [31:0] v_sc_ref      = 32'b0,
+    output reg  [31:0] v_bus_ref     = 32'b0
 );
 
   //------------------------------------------------------------------
@@ -82,42 +82,42 @@ module uart_rx_decoder (
   //------------------------------------------------------------------
 
   // Estados de la FSM de recepción
-  localparam IDLE = 8'b1000_0000;  // Esperando un nuevo byte
+  localparam IDLE          = 8'b1000_0000;  // Esperando un nuevo byte
   localparam WAIT_NEW_DATA = 8'b1000_0001;  // Procesando el byte recibido
-  localparam READ_REF0 = 8'b1000_0010;  // Esperando el siguiente byte de una referencia
-  localparam READ_REF1 = 8'b1000_0011;  // Capturando el byte de la referencia
-  localparam ASSIGN_REF0 = 8'b1000_0100;  // Esperando el último byte de la referencia
-  localparam ASSIGN_REF1 = 8'b1000_0101;  // Asignando el valor completo de 32 bits
-  localparam REF = 8'b1000_1111;  // Estado de handshake para transmisión
+  localparam READ_REF0     = 8'b1000_0010;  // Esperando el siguiente byte de una referencia
+  localparam READ_REF1     = 8'b1000_0011;  // Capturando el byte de la referencia
+  localparam ASSIGN_REF0   = 8'b1000_0100;  // Esperando el último byte de la referencia
+  localparam ASSIGN_REF1   = 8'b1000_0101;  // Asignando el valor completo de 32 bits
+  localparam REF           = 8'b1000_1111;  // Estado de handshake para transmisión
 
   // Códigos de comando para actualizar referencias
-  localparam i_sc_ref_case = 8'b0000_1000;  // Comando 8
+  localparam i_sc_ref_case  = 8'b0000_1000;  // Comando 8
   localparam i_bat_ref_case = 8'b0000_1001;  // Comando 9
-  localparam v_sc_ref_case = 8'b0000_1010;  // Comando 10
+  localparam v_sc_ref_case  = 8'b0000_1010;  // Comando 10
   localparam v_bus_ref_case = 8'b0000_1011;  // Comando 11
 
   //------------------------------------------------------------------
   // Registros internos
   //------------------------------------------------------------------
   // FSM y búferes de datos (dominio clk_50)
-  reg  [ 7:0] case_command_aux;  // Almacena el tipo de referencia que se está actualizando
-  reg  [ 7:0] case_command = IDLE;
-  reg  [ 1:0] data_counter;  // Contador para los 4 bytes de una referencia
-  reg  [23:0] data_temp;  // Búfer para los 3 primeros bytes de una referencia
-  reg         sent;
+  reg  [ 7:0] case_command_aux       ;  // Almacena el tipo de referencia que se está actualizando
+  reg  [ 7:0] case_command     = IDLE;
+  reg  [ 1:0] data_counter           ;  // Contador para los 4 bytes de una referencia
+  reg  [23:0] data_temp              ;  // Búfer para los 3 primeros bytes de una referencia
+  reg         sent                   ;
 
   // Búferes temporales para las nuevas referencias (dominio clk_50)
-  reg  [31:0] I_sc_ref = 32'b0;
+  reg  [31:0] I_sc_ref  = 32'b0;
   reg  [31:0] I_bat_ref = 32'b0;
-  reg  [31:0] V_sc_ref = 32'b0;
+  reg  [31:0] V_sc_ref  = 32'b0;
   reg  [31:0] V_bus_ref = 32'b0;
 
   // Lógica de actualización y rampa (dominio clk)
-  reg         sig_dly;
-  wire        pe;
-  reg         change_ref = 1'b0;  // Bandera para activar la rampa de v_bus_ref
-  reg  [ 7:0] count = 0;
-  reg  [31:0] step = 0.001 * (2 ** 20);  // 200*0.000005
+  reg         sig_dly                       ;
+  wire        pe                            ;
+  reg         change_ref = 1'b0             ;  // Bandera para activar la rampa de v_bus_ref
+  reg  [ 7:0] count      = 0                ; 
+  reg  [31:0] step       = 0.001 * (2 ** 20);  // 200*0.000005
 
   //------------------------------------------------------------------
   // FSM de decodificación de protocolo (Sincronizada con clk_50)
@@ -134,19 +134,19 @@ module uart_rx_decoder (
       WAIT_NEW_DATA: begin
         if (data_valid == 0) begin
           if (received_byte <= 8'b0000_0111) begin
-            rx_command <= received_byte;
-            tx_ref <= 8'b0000_0000;
-            case_command <= IDLE;
+            rx_command   <= received_byte;
+            tx_ref       <= 8'b0000_0000 ;
+            case_command <= IDLE         ;
           end else if (received_byte <= 8'b0000_1011) begin
-            tx_ref <= 8'b0000_0000;
-            case_command_aux <= received_byte;
-            case_command <= READ_REF0;
-            data_counter <= 2'b00;
-            data_temp <= 24'b0000_0000_0000_0000_0000_0000;
+            tx_ref           <= 8'b0000_0000                     ;
+            case_command_aux <= received_byte                    ;
+            case_command     <= READ_REF0                        ;
+            data_counter     <= 2'b00                            ;
+            data_temp        <= 24'b0000_0000_0000_0000_0000_0000;
           end else begin
-            tx_ref <= received_byte;
-            sent <= 1'b0;
-            case_command <= REF;
+            tx_ref       <= received_byte;
+            sent         <= 1'b0         ;
+            case_command <= REF          ;
           end
         end else case_command <= WAIT_NEW_DATA;
       end
@@ -155,10 +155,10 @@ module uart_rx_decoder (
         if (ref_sent == 1) begin
           sent <= 1'b1;
         end else if (sent == 1'b1 && ref_sent == 0) begin
-          tx_ref <= 8'b0000_0000;
-          case_command <= IDLE;
+          tx_ref       <= 8'b0000_0000;
+          case_command <= IDLE        ;
         end else if (ref_sent == 0) begin
-          case_command <= REF;
+          case_command <= REF         ;
         end
       end
 
@@ -169,10 +169,10 @@ module uart_rx_decoder (
 
       READ_REF1: begin
         if (data_valid == 0) begin
-          data_temp[23-8*data_counter-:8] <= received_byte;
-          data_counter <= data_counter + 2'b01;
+          data_temp[23-8*data_counter-:8] <= received_byte       ;
+          data_counter                    <= data_counter + 2'b01;
           if (data_counter == 2'b10) case_command <= ASSIGN_REF0;
-          else case_command <= READ_REF0;
+          else case_command   <= READ_REF0;
         end else case_command <= READ_REF1;
       end
 
@@ -186,9 +186,9 @@ module uart_rx_decoder (
       ASSIGN_REF1: begin
         if (data_valid == 0) begin
           case (case_command_aux)
-            i_sc_ref_case:  I_sc_ref <= {data_temp, received_byte};
+            i_sc_ref_case :  I_sc_ref <= {data_temp, received_byte};
             i_bat_ref_case: I_bat_ref <= {data_temp, received_byte};
-            v_sc_ref_case:  V_sc_ref <= {data_temp, received_byte};
+            v_sc_ref_case :  V_sc_ref <= {data_temp, received_byte};
             v_bus_ref_case: V_bus_ref <= {data_temp, received_byte};
           endcase
           case_command <= IDLE;
@@ -201,7 +201,6 @@ module uart_rx_decoder (
 
   always @(posedge clk) begin
     if (~reset_n) sig_dly <= 0;
-
     sig_dly <= ref_load;
   end
 
@@ -214,21 +213,21 @@ module uart_rx_decoder (
       v_sc_ref  <= 32'b0;
       v_bus_ref <= 32'b0;
     end else if (pe) begin
-      i_sc_ref <= I_sc_ref;
-      i_bat_ref <= I_bat_ref;
-      v_sc_ref <= V_sc_ref;
-      change_ref <= 1'b1;
-      count <= 8'b0;
+      i_sc_ref   <= I_sc_ref ;
+      i_bat_ref  <= I_bat_ref;
+      v_sc_ref   <= V_sc_ref ;
+      change_ref <= 1'b1     ;
+      count      <= 8'b0     ;
     end else if (change_ref) begin
       if (v_bus_ref - V_bus_ref < step || V_bus_ref - v_bus_ref < step) begin
         v_bus_ref  <= V_bus_ref;
-        change_ref <= 1'b0;
+        change_ref <= 1'b0     ;
       end else if ((V_bus_ref - v_bus_ref > step) && (v_bus_ref < V_bus_ref)) begin
         v_bus_ref <= v_bus_ref + step;
-        count <= count + 8'b1;
+        count     <= count     + 8'b1;
       end else if ((v_bus_ref - V_bus_ref > step) && (v_bus_ref > V_bus_ref)) begin
         v_bus_ref <= v_bus_ref - step;
-        count <= count + 8'b1;
+        count     <= count     + 8'b1;
       end else begin
         change_ref <= 1'b0;
       end

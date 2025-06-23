@@ -46,22 +46,22 @@
 `timescale 1ns / 1ps
 
 module klv_tx (
-    input clk,
-    input reset_n,
-    input start_packet_tx,
-    input uart_tx_active,
-    input uart_tx_done,
-    input [10*8-1:0] klv_packet,
-    input [7:0] klv_packet_len,
-    output reg data_valid,
-    output reg packet_tx_done,
-    output [7:0] klv_tx_byte
+    input                 clk            ,
+    input                 reset_n        ,
+    input                 start_packet_tx,
+    input                 uart_tx_active ,
+    input                 uart_tx_done   ,
+    input      [10*8-1:0] klv_packet     ,
+    input      [     7:0] klv_packet_len ,
+    output reg            data_valid     ,
+    output reg            packet_tx_done ,
+    output     [     7:0] klv_tx_byte
 );
 
   //------------------------------------------------------------------
   // Definición de los estados de la máquina de estados
   //------------------------------------------------------------------
-  localparam IDLE = 2'b00;  // Estado de reposo, esperando un nuevo paquete.
+  localparam IDLE    = 2'b00;  // Estado de reposo, esperando un nuevo paquete.
   localparam TX_BYTE = 2'b01;  // Presenta el siguiente byte en la salida.
   localparam TX_WAIT = 2'b10;  // Espera a que el UART termine de enviar el byte actual.
 
@@ -69,20 +69,21 @@ module klv_tx (
   //------------------------------------------------------------------
   // Registros y señales internas
   //------------------------------------------------------------------
-  reg  [ 4:0] byte_index = 0;  // Índice del byte actual a transmitir.
-  reg  [ 2:0] state = IDLE;  // Estado actual de la FSM.
-  reg  [79:0] klv_packet_r;  // Registro para almacenar el paquete a transmitir.
-  reg  [ 7:0] klv_packet_len_r;  // Registro para almacenar la longitud del paquete.
-  reg  [ 7:0] klv_tx_byte_r;  // Registro para el byte de salida.
+  reg  [ 4:0] byte_index       = 0   ;  // Índice del byte actual a transmitir.
+  reg  [ 2:0] state            = IDLE;  // Estado actual de la FSM.
+  reg  [79:0] klv_packet_r           ;  // Registro para almacenar el paquete a transmitir.
+  reg  [ 7:0] klv_packet_len_r       ;  // Registro para almacenar la longitud del paquete.
+  reg  [ 7:0] klv_tx_byte_r          ;  // Registro para el byte de salida.
 
   // Wires intermedios
   wire [79:0] klv_packet_data_valid;
   wire [ 7:0] klv_packet_len_data_valid;
-  assign klv_packet_data_valid = klv_packet;
+  
+  assign klv_packet_data_valid     = klv_packet    ;
   assign klv_packet_len_data_valid = klv_packet_len;
 
   // Asignación de la salida desde el registro interno.
-  assign klv_tx_byte = klv_tx_byte_r;
+  assign klv_tx_byte               = klv_tx_byte_r ;
 
 
   //------------------------------------------------------------------
@@ -95,37 +96,37 @@ module klv_tx (
     end else begin
       case (state)
         IDLE: begin
-          data_valid <= 1'b0;
-          byte_index <= 0;
+          data_valid <= 1'b0    ;
+          byte_index <= 0       ;
           packet_tx_done <= 1'b1;
           if (start_packet_tx) begin
             //data_valid = 1'b1;
             //byte_index = 0;
-            klv_packet_r <= klv_packet_data_valid;//{8'b0100_0100,in1[3:0],in0[3:0],milis[7:0],6'b010100,milis[9:8]};
+            klv_packet_r     <= klv_packet_data_valid    ;//{8'b0100_0100,in1[3:0],in0[3:0],milis[7:0],6'b010100,milis[9:8]};
             klv_packet_len_r <= klv_packet_len_data_valid;
-            packet_tx_done <= 1'b0;
-            state <= TX_BYTE;
+            packet_tx_done   <= 1'b0                     ;
+            state            <= TX_BYTE                  ;
           end
         end
 
         TX_BYTE: begin
           //data_valid = 1'b1;
           klv_tx_byte_r <= klv_packet_r[10*8-1-8*byte_index-:8];
-          state <= TX_WAIT;
+          state         <= TX_WAIT                             ;
         end
 
         TX_WAIT: begin
           if (uart_tx_active || uart_tx_done) data_valid <= 1'b0;
-          else data_valid <= 1'b1;
+          else data_valid                                <= 1'b1;
 
           if (uart_tx_done) begin
             if (byte_index == klv_packet_len_r - 1) begin
               packet_tx_done <= 1'b1;
-              klv_tx_byte_r <= 8'b0;
-              state <= IDLE;
+              klv_tx_byte_r  <= 8'b0;
+              state          <= IDLE;
             end else begin
               byte_index <= byte_index + 5'd1;
-              state <= TX_BYTE;
+              state      <= TX_BYTE          ;
             end
           end else begin
             state <= TX_WAIT;

@@ -47,32 +47,32 @@
 module uart_tx #(
     parameter CLKS_PER_BIT
 ) (
-    input            clk,
-    input            data_valid,
+    input            clk         ,
+    input            data_valid  ,
     input      [7:0] byte_to_send,
-    output           tx_active,
-    output reg       serial_data,
+    output           tx_active   ,
+    output reg       serial_data ,
     output           tx_done
 );
 
   //------------------------------------------------------------------
   // Definición de los estados de la máquina de estados principal (FSM)
   //------------------------------------------------------------------
-  localparam s_IDLE = 3'b000;  // Estado de reposo, línea en alto, esperando datos.
+  localparam s_IDLE         = 3'b000;  // Estado de reposo, línea en alto, esperando datos.
   localparam s_TX_START_BIT = 3'b001;  // Transmisión del bit de inicio (Start).
   localparam s_TX_DATA_BITS = 3'b010;  // Transmisión secuencial de los 8 bits de datos.
-  localparam s_TX_STOP_BIT = 3'b011;  // Transmisión del bit de parada (Stop).
-  localparam s_CLEANUP = 3'b100;  // Estado de limpieza para generar el pulso tx_done.
+  localparam s_TX_STOP_BIT  = 3'b011;  // Transmisión del bit de parada (Stop).
+  localparam s_CLEANUP      = 3'b100;  // Estado de limpieza para generar el pulso tx_done.
 
   //------------------------------------------------------------------
   // Registros internos para el estado, contadores y datos
   //------------------------------------------------------------------
-  reg [2:0] r_SM_Main = s_IDLE;  // Estado actual de la FSM.
-  reg [8:0] r_Clock_Count = 0;  // Contador de ciclos de reloj para temporizar cada bit.
-  reg [2:0] r_Bit_Index = 0;  // Índice del bit de datos que se está transmitiendo (0 a 7).
-  reg [7:0] r_Tx_Data = 0;  // Buffer para almacenar el byte a transmitir.
-  reg       r_Tx_Done = 0;  // Registro interno para el pulso de finalización.
-  reg       r_Tx_Active = 0;  // Registro interno para la señal de ocupado.
+  reg [2:0] r_SM_Main     = s_IDLE;  // Estado actual de la FSM.
+  reg [8:0] r_Clock_Count = 0     ;  // Contador de ciclos de reloj para temporizar cada bit.
+  reg [2:0] r_Bit_Index   = 0     ;  // Índice del bit de datos que se está transmitiendo (0 a 7).
+  reg [7:0] r_Tx_Data     = 0     ;  // Buffer para almacenar el byte a transmitir.
+  reg       r_Tx_Done     = 0     ;  // Registro interno para el pulso de finalización.
+  reg       r_Tx_Active   = 0     ;  // Registro interno para la señal de ocupado.
 
   //------------------------------------------------------------------
   // Máquina de estados principal que controla el proceso de transmisión
@@ -82,12 +82,12 @@ module uart_tx #(
       s_IDLE: begin
         serial_data   <= 1'b1;  // La línea se mantiene en alto en estado de reposo.
         r_Tx_Done     <= 1'b0;
-        r_Clock_Count <= 0;
-        r_Bit_Index   <= 0;
+        r_Clock_Count <= 0   ;
+        r_Bit_Index   <= 0   ;
 
         if (data_valid == 1'b1) begin
-          r_Tx_Active <= 1'b1;
-          r_Tx_Data   <= byte_to_send;
+          r_Tx_Active <= 1'b1          ;
+          r_Tx_Data   <= byte_to_send  ;
           r_SM_Main   <= s_TX_START_BIT;
         end else begin
           r_SM_Main <= s_IDLE;
@@ -100,11 +100,11 @@ module uart_tx #(
 
         // Espera CLKS_PER_BIT ciclos para completar la duración del bit.
         if (r_Clock_Count < CLKS_PER_BIT - 1) begin
-          r_Clock_Count <= r_Clock_Count + 1;
-          r_SM_Main     <= s_TX_START_BIT;
+          r_Clock_Count <= r_Clock_Count  + 1;
+          r_SM_Main     <= s_TX_START_BIT    ;
         end else begin
-          r_Clock_Count <= 0;
-          r_SM_Main     <= s_TX_DATA_BITS;
+          r_Clock_Count <= 0                 ;
+          r_SM_Main     <= s_TX_DATA_BITS    ;
         end
       end
 
@@ -113,17 +113,17 @@ module uart_tx #(
         serial_data <= r_Tx_Data[r_Bit_Index];
 
         if (r_Clock_Count < CLKS_PER_BIT - 1) begin
-          r_Clock_Count <= r_Clock_Count + 1;
-          r_SM_Main     <= s_TX_DATA_BITS;
+          r_Clock_Count <= r_Clock_Count  + 1;
+          r_SM_Main     <= s_TX_DATA_BITS    ;
         end else begin
           r_Clock_Count <= 0;
 
           // Comprueba si ya se han enviado todos los bits.
           if (r_Bit_Index < 7) begin
-            r_Bit_Index <= r_Bit_Index + 1;
-            r_SM_Main   <= s_TX_DATA_BITS;
+            r_Bit_Index <= r_Bit_Index    + 1;
+            r_SM_Main   <= s_TX_DATA_BITS    ;
           end else begin
-            r_Bit_Index <= 0;
+            r_Bit_Index <= 0            ;
             r_SM_Main   <= s_TX_STOP_BIT;
           end
         end
@@ -135,18 +135,18 @@ module uart_tx #(
 
         if (r_Clock_Count < CLKS_PER_BIT - 1) begin
           r_Clock_Count <= r_Clock_Count + 1;
-          r_SM_Main     <= s_TX_STOP_BIT;
+          r_SM_Main     <= s_TX_STOP_BIT    ;
         end else begin
-          r_Tx_Done     <= 1'b1;
-          r_Clock_Count <= 0;
+          r_Tx_Done     <= 1'b1     ;
+          r_Clock_Count <= 0        ;
           r_SM_Main     <= s_CLEANUP;
-          r_Tx_Active   <= 1'b0;
+          r_Tx_Active   <= 1'b0     ;
         end
       end
 
       // Estado de un ciclo para asegurar que tx_done se mantenga por un pulso.
       s_CLEANUP: begin
-        r_Tx_Done <= 1'b0;  // El pulso de tx_done dura solo un ciclo.
+        r_Tx_Done <= 1'b0  ;  // El pulso de tx_done dura solo un ciclo.
         r_SM_Main <= s_IDLE;
       end
 
@@ -160,6 +160,6 @@ module uart_tx #(
   // Asignación de las salidas
   //------------------------------------------------------------------
   assign tx_active = r_Tx_Active;
-  assign tx_done   = r_Tx_Done;
+  assign tx_done   = r_Tx_Done  ;
 
 endmodule

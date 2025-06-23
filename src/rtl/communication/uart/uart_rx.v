@@ -49,31 +49,31 @@
 module uart_rx #(
     parameter CLKS_PER_BIT
 ) (
-    input            clk,
-    input            serial_data,
-    output           data_valid,
+    input            clk          ,
+    input            serial_data  ,
+    output           data_valid   ,
     output reg [7:0] received_byte
 );
 
   //------------------------------------------------------------------
   // Definición de los estados de la máquina de estados principal (FSM)
   //------------------------------------------------------------------
-  localparam s_IDLE = 3'b000;  // Estado de reposo, esperando un bit de inicio.
+  localparam s_IDLE         = 3'b000;  // Estado de reposo, esperando un bit de inicio.
   localparam s_RX_START_BIT = 3'b001;  // Verificación y temporización del bit de inicio.
   localparam s_RX_DATA_BITS = 3'b010;  // Muestreo secuencial de los 8 bits de datos.
-  localparam s_RX_STOP_BIT = 3'b011;  // Verificación y temporización del bit de parada.
-  localparam s_CLEANUP = 3'b100;  // Estado para presentar los datos y generar el pulso de salida.
+  localparam s_RX_STOP_BIT  = 3'b011;  // Verificación y temporización del bit de parada.
+  localparam s_CLEANUP      = 3'b100;  // Estado para presentar los datos y generar el pulso de salida.
 
   //------------------------------------------------------------------
   // Registros internos para el estado, contadores y datos
   //------------------------------------------------------------------
-  reg       r_Rx_Data_R = 1'b1;  // Primer registro del sincronizador de entrada.
-  reg       r_Rx_Data = 1'b1;  // Segundo registro del sincronizador (señal sincronizada).
-  reg [8:0] r_Clock_Count = 0;  // Contador de ciclos de reloj para temporizar cada bit.
-  reg [2:0] r_Bit_Index = 0;  // Índice del bit de datos que se está recibiendo (0 a 7).
-  reg [7:0] r_Rx_Byte = 0;  // Buffer para ensamblar el byte recibido.
-  reg       r_Rx_DV = 0;  // Registro interno para la señal de dato válido.
-  reg [2:0] r_SM_Main = s_IDLE;  // Estado actual de la FSM.
+  reg       r_Rx_Data_R   = 1'b1  ;  // Primer registro del sincronizador de entrada.
+  reg       r_Rx_Data     = 1'b1  ;  // Segundo registro del sincronizador (señal sincronizada).
+  reg [8:0] r_Clock_Count = 0     ;  // Contador de ciclos de reloj para temporizar cada bit.
+  reg [2:0] r_Bit_Index   = 0     ;  // Índice del bit de datos que se está recibiendo (0 a 7).
+  reg [7:0] r_Rx_Byte     = 0     ;  // Buffer para ensamblar el byte recibido.
+  reg       r_Rx_DV       = 0     ;  // Registro interno para la señal de dato válido.
+  reg [2:0] r_SM_Main     = s_IDLE;  // Estado actual de la FSM.
 
   //------------------------------------------------------------------
   // Sincronizador de doble flip-flop para la entrada serie
@@ -93,8 +93,8 @@ module uart_rx #(
       // Espera la detección de un flanco de bajada (bit de inicio).
       s_IDLE: begin
         r_Rx_DV       <= 1'b0;
-        r_Clock_Count <= 0;
-        r_Bit_Index   <= 0;
+        r_Clock_Count <= 0   ;
+        r_Bit_Index   <= 0   ;
 
         if (r_Rx_Data == 1'b0) begin
           r_SM_Main <= s_RX_START_BIT;
@@ -107,32 +107,32 @@ module uart_rx #(
       s_RX_START_BIT: begin
         if (r_Clock_Count == (CLKS_PER_BIT - 1) / 2) begin
           if (r_Rx_Data == 1'b0) begin
-            r_Clock_Count <= 0;  // Resetea el contador para el próximo bit.
+            r_Clock_Count <= 0             ;  // Resetea el contador para el próximo bit.
             r_SM_Main     <= s_RX_DATA_BITS;
           end else begin
             r_SM_Main <= s_IDLE;  // Falso bit de inicio, vuelve a esperar.
           end
         end else begin
-          r_Clock_Count <= r_Clock_Count + 1;
-          r_SM_Main     <= s_RX_START_BIT;
+          r_Clock_Count <= r_Clock_Count  + 1;
+          r_SM_Main     <= s_RX_START_BIT    ;
         end
       end
 
       // Muestrea cada bit de datos en su punto medio.
       s_RX_DATA_BITS: begin
         if (r_Clock_Count < CLKS_PER_BIT - 1) begin
-          r_Clock_Count <= r_Clock_Count + 1;
-          r_SM_Main     <= s_RX_DATA_BITS;
+          r_Clock_Count <= r_Clock_Count  + 1;
+          r_SM_Main     <= s_RX_DATA_BITS    ;
         end else begin
-          r_Clock_Count          <= 0;
+          r_Clock_Count          <= 0        ;
           r_Rx_Byte[r_Bit_Index] <= r_Rx_Data;
 
           // Comprueba si ya se han recibido todos los bits.
           if (r_Bit_Index < 7) begin
-            r_Bit_Index <= r_Bit_Index + 1;
-            r_SM_Main   <= s_RX_DATA_BITS;
+            r_Bit_Index <= r_Bit_Index    + 1;
+            r_SM_Main   <= s_RX_DATA_BITS    ;
           end else begin
-            r_Bit_Index <= 0;
+            r_Bit_Index <= 0            ;
             r_SM_Main   <= s_RX_STOP_BIT;
           end
         end
@@ -142,21 +142,21 @@ module uart_rx #(
       s_RX_STOP_BIT: begin
         if (r_Clock_Count < CLKS_PER_BIT - 1) begin
           r_Clock_Count <= r_Clock_Count + 1;
-          r_SM_Main     <= s_RX_STOP_BIT;
+          r_SM_Main     <= s_RX_STOP_BIT    ;
         end else begin
           // El bit de parada debe ser '1'. Si no lo es, la trama es inválida,
           // pero este diseño simple la acepta de todos modos.
           // En un diseño más robusto, se podría añadir una bandera de error.
-          r_Rx_DV       <= 1'b1;  // Indica que un byte (potencialmente) válido está listo.
-          r_Clock_Count <= 0;
+          r_Rx_DV       <= 1'b1     ;  // Indica que un byte (potencialmente) válido está listo.
+          r_Clock_Count <= 0        ;
           r_SM_Main     <= s_CLEANUP;
         end
       end
 
       // Presenta el byte recibido en la salida y genera el pulso de data_valid.
       s_CLEANUP: begin
-        r_SM_Main     <= s_IDLE;
-        r_Rx_DV       <= 1'b0;
+        r_SM_Main     <= s_IDLE   ;
+        r_Rx_DV       <= 1'b0     ;
         received_byte <= r_Rx_Byte;
       end
 
