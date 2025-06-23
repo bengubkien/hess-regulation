@@ -332,7 +332,7 @@ module boost (
   assign Ibat_ref_input_pi = (SW[4]) ? I_bat_ref_pi : I_bat_ref;
 
   // Lazo de control de tensión del bus (genera referencia de corriente para convertidor 1)
-  pi_gs_voltage PI_VBUS (
+  pi_gs_voltage PI_V_BUS (
       .clk(loop_clk),
       .reset_n(SW[3]),
       .gain_scheduling_en(SW[9]),
@@ -343,7 +343,7 @@ module boost (
   );
 
   // Lazo de control de corriente del convertidor 1 (SC)
-  pi_current PI_I1 (
+  pi_current PI_I_SC (
       .clk(loop_clk),
       .reset_n(reset_n),
       .integral_action_en(1'b1),
@@ -353,7 +353,7 @@ module boost (
   );
 
   // Lazo de control de tensión de SC (genera referencia de corriente para convertidor 2)
-  pi_voltage PI_GENERAL (
+  pi_voltage PI_V_SC (
       .clk(loop_clk),
       .reset(SW[4]),
       .v_sc_ref(V_sc_ref),
@@ -362,7 +362,7 @@ module boost (
   );
 
   // Lazo de control de corriente del convertidor 2 (BAT)
-  pi_current PI_I2 (
+  pi_current PI_I_BAT (
       .clk(loop_clk),
       .reset_n(reset_n),
       .integral_action_en(SW[8]),
@@ -372,17 +372,17 @@ module boost (
   );
 
   // Prealimentación (feed-forward) para ambos convertidores
-  feedforward_Tension ff1 (
-      .i_Vsc(V_sc_filt),
-      .i_Vbus_ref(V_bus_ref),
+  feedforward_voltage FF_V_SC (
+      .v_sc(V_sc_filt),
+      .v_bus_ref(V_bus_ref),
       .enable(SW[5]),
-      .o_D_feedforward(w_D_feedforward1)
+      .control_action(w_D_feedforward1)
   );
-  feedforward_Tension ff2 (
-      .i_Vsc(V_bat_filt),
-      .i_Vbus_ref(V_bus_ref),
+  feedforward_voltage FF_V_BUS (
+      .v_sc(V_bat_filt),
+      .v_bus_ref(V_bus_ref),
       .enable(SW[5]),
-      .o_D_feedforward(w_D_feedforward2)
+      .control_action(w_D_feedforward2)
   );
 
   // Sumador para construir el ciclo de trabajo final
