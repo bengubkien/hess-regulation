@@ -343,13 +343,13 @@ module boost (
   );
 
   // Lazo de control de corriente del convertidor 1 (SC)
-  pi_corriente PI_I1 (
+  pi_current PI_I1 (
       .clk(loop_clk),
       .reset_n(reset_n),
-      .enable_ki(1'b1),
-      .i_corrienteL_ref(Isc_ref_input_pi),
-      .i_corrienteL(I_sc_filt),
-      .o_D_feedback(w_D_feedback1)
+      .integral_action_en(1'b1),
+      .current_ref(Isc_ref_input_pi),
+      .current(I_sc_filt),
+      .control_action(w_D_feedback1)
   );
 
   // Lazo de control de tensión de SC (genera referencia de corriente para convertidor 2)
@@ -362,13 +362,13 @@ module boost (
   );
 
   // Lazo de control de corriente del convertidor 2 (BAT)
-  pi_corriente PI_I2 (
+  pi_current PI_I2 (
       .clk(loop_clk),
       .reset_n(reset_n),
-      .enable_ki(SW[8]),
-      .i_corrienteL_ref(Ibat_ref_input_pi),
-      .i_corrienteL(I_bat_filt),
-      .o_D_feedback(w_D_feedback2)
+      .integral_action_en(SW[8]),
+      .current_ref(Ibat_ref_input_pi),
+      .current(I_bat_filt),
+      .control_action(w_D_feedback2)
   );
 
   // Prealimentación (feed-forward) para ambos convertidores

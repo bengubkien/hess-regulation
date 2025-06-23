@@ -33,9 +33,9 @@
 //
 //      v_sc_ref --->(-)-----------(Kp)------------> control_action
 //                    ^  |                      |     
-//      v_sc ---------|  |----(-Ki*Ts)-(+)------|
+//      v_sc ---------┘  └----(-Ki*Ts)--(+)-----|
 //                                       ^      |
-//                                       |-(z1)-|
+//                                       └-(z1)-┘
 //
 // Para prevenir el desbordamiento del integrador (efecto "wind-up"), se aplica
 // una lógica de saturación a la salida del integrador y a la salida final.
