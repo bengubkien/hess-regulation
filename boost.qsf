@@ -185,7 +185,7 @@ set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm_clk.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/reference_generator.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/duty_cycle_calculator.v
-set_global_assignment -name VERILOG_FILE src/rtl/control/pi/pi_voltage_gain_scheduling.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/pi/pi_gs_voltage.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/pi/pi_voltage.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/pi/pi_current.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/pi/k_p.v

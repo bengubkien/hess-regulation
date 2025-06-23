@@ -332,14 +332,14 @@ module boost (
   assign Ibat_ref_input_pi = (SW[4]) ? I_bat_ref_pi : I_bat_ref;
 
   // Lazo de control de tensión del bus (genera referencia de corriente para convertidor 1)
-  pi_tension_GS PI_VBUS (
+  pi_gs_voltage PI_VBUS (
       .clk(loop_clk),
       .reset_n(SW[3]),
-      .enable_GS(SW[9]),
-      .i_Vbus_ref(V_bus_ref),
-      .i_Vbus(V_bus_filt),
-      .i_iL_GS(I_sc_filt),
-      .o_pi(I_sc_ref_pi)
+      .gain_scheduling_en(SW[9]),
+      .v_bus_ref(V_bus_ref),
+      .v_bus(V_bus_filt),
+      .i_sc(I_sc_filt),
+      .control_action(I_sc_ref_pi)
   );
 
   // Lazo de control de corriente del convertidor 1 (SC)
@@ -353,12 +353,12 @@ module boost (
   );
 
   // Lazo de control de tensión de SC (genera referencia de corriente para convertidor 2)
-  pi_tension PI_GENERAL (
+  pi_voltage PI_GENERAL (
       .clk(loop_clk),
       .reset(SW[4]),
-      .i_vsc_ref(V_sc_ref),
-      .i_vsc(V_sc_filt),
-      .o_pi(I_bat_ref_pi)
+      .v_sc_ref(V_sc_ref),
+      .v_sc(V_sc_filt),
+      .control_action(I_bat_ref_pi)
   );
 
   // Lazo de control de corriente del convertidor 2 (BAT)
@@ -386,15 +386,15 @@ module boost (
   );
 
   // Sumador para construir el ciclo de trabajo final
-  D_builder D1 (
-      .i_D_feedforward(w_D_feedforward1),
-      .i_D_feedback(w_D_feedback1),
-      .o_D(d1)
+  duty_cycle_calculator D_1 (
+      .duty_cycle_ff(w_D_feedforward1),
+      .duty_cycle_fb(w_D_feedback1),
+      .duty_cycle_final(d1)
   );
-  D_builder D2 (
-      .i_D_feedforward(w_D_feedforward2),
-      .i_D_feedback(w_D_feedback2),
-      .o_D(d2)
+  duty_cycle_calculator D_2 (
+      .duty_cycle_ff(w_D_feedforward2),
+      .duty_cycle_fb(w_D_feedback2),
+      .duty_cycle_final(d2)
   );
 
   //--------------------------------------------------------------------
