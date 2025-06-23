@@ -55,120 +55,120 @@ module uart_rx #(
     output reg [7:0] received_byte
 );
 
-    //------------------------------------------------------------------
-    // Definición de los estados de la máquina de estados principal (FSM)
-    //------------------------------------------------------------------
-    localparam s_IDLE           = 3'b000; // Estado de reposo, esperando un bit de inicio.
-    localparam s_RX_START_BIT   = 3'b001; // Verificación y temporización del bit de inicio.
-    localparam s_RX_DATA_BITS   = 3'b010; // Muestreo secuencial de los 8 bits de datos.
-    localparam s_RX_STOP_BIT    = 3'b011; // Verificación y temporización del bit de parada.
-    localparam s_CLEANUP        = 3'b100; // Estado para presentar los datos y generar el pulso de salida.
+  //------------------------------------------------------------------
+  // Definición de los estados de la máquina de estados principal (FSM)
+  //------------------------------------------------------------------
+  localparam s_IDLE = 3'b000;  // Estado de reposo, esperando un bit de inicio.
+  localparam s_RX_START_BIT = 3'b001;  // Verificación y temporización del bit de inicio.
+  localparam s_RX_DATA_BITS = 3'b010;  // Muestreo secuencial de los 8 bits de datos.
+  localparam s_RX_STOP_BIT = 3'b011;  // Verificación y temporización del bit de parada.
+  localparam s_CLEANUP = 3'b100;  // Estado para presentar los datos y generar el pulso de salida.
 
-    //------------------------------------------------------------------
-    // Registros internos para el estado, contadores y datos
-    //------------------------------------------------------------------
-    reg       r_Rx_Data_R   = 1'b1;   // Primer registro del sincronizador de entrada.
-    reg       r_Rx_Data     = 1'b1;   // Segundo registro del sincronizador (señal sincronizada).
-    reg [8:0] r_Clock_Count = 0;      // Contador de ciclos de reloj para temporizar cada bit.
-    reg [2:0] r_Bit_Index   = 0;      // Índice del bit de datos que se está recibiendo (0 a 7).
-    reg [7:0] r_Rx_Byte     = 0;      // Buffer para ensamblar el byte recibido.
-    reg       r_Rx_DV       = 0;      // Registro interno para la señal de dato válido.
-    reg [2:0] r_SM_Main     = s_IDLE; // Estado actual de la FSM.
+  //------------------------------------------------------------------
+  // Registros internos para el estado, contadores y datos
+  //------------------------------------------------------------------
+  reg       r_Rx_Data_R = 1'b1;  // Primer registro del sincronizador de entrada.
+  reg       r_Rx_Data = 1'b1;  // Segundo registro del sincronizador (señal sincronizada).
+  reg [8:0] r_Clock_Count = 0;  // Contador de ciclos de reloj para temporizar cada bit.
+  reg [2:0] r_Bit_Index = 0;  // Índice del bit de datos que se está recibiendo (0 a 7).
+  reg [7:0] r_Rx_Byte = 0;  // Buffer para ensamblar el byte recibido.
+  reg       r_Rx_DV = 0;  // Registro interno para la señal de dato válido.
+  reg [2:0] r_SM_Main = s_IDLE;  // Estado actual de la FSM.
 
-    //------------------------------------------------------------------
-    // Sincronizador de doble flip-flop para la entrada serie
-    //------------------------------------------------------------------
-    // Esto previene la metaestabilidad al pasar la señal asíncrona serial_data
-    // al dominio de reloj del sistema clk.
-    always @(posedge clk) begin
-        r_Rx_Data_R <= serial_data;
-        r_Rx_Data   <= r_Rx_Data_R;
-    end
+  //------------------------------------------------------------------
+  // Sincronizador de doble flip-flop para la entrada serie
+  //------------------------------------------------------------------
+  // Esto previene la metaestabilidad al pasar la señal asíncrona serial_data
+  // al dominio de reloj del sistema clk.
+  always @(posedge clk) begin
+    r_Rx_Data_R <= serial_data;
+    r_Rx_Data   <= r_Rx_Data_R;
+  end
 
-    //------------------------------------------------------------------
-    // Máquina de estados principal que controla el proceso de recepción
-    //------------------------------------------------------------------
-    always @(posedge clk) begin
-        case (r_SM_Main)
-            // Espera la detección de un flanco de bajada (bit de inicio).
-            s_IDLE: begin
-                r_Rx_DV       <= 1'b0;
-                r_Clock_Count <= 0;
-                r_Bit_Index   <= 0;
+  //------------------------------------------------------------------
+  // Máquina de estados principal que controla el proceso de recepción
+  //------------------------------------------------------------------
+  always @(posedge clk) begin
+    case (r_SM_Main)
+      // Espera la detección de un flanco de bajada (bit de inicio).
+      s_IDLE: begin
+        r_Rx_DV       <= 1'b0;
+        r_Clock_Count <= 0;
+        r_Bit_Index   <= 0;
 
-                if (r_Rx_Data == 1'b0) begin
-                    r_SM_Main <= s_RX_START_BIT;
-                end else begin
-                    r_SM_Main <= s_IDLE;
-                end
-            end
+        if (r_Rx_Data == 1'b0) begin
+          r_SM_Main <= s_RX_START_BIT;
+        end else begin
+          r_SM_Main <= s_IDLE;
+        end
+      end
 
-            // Verifica que el bit de inicio sigue en bajo en el centro del bit.
-            s_RX_START_BIT: begin
-                if (r_Clock_Count == (CLKS_PER_BIT - 1) / 2) begin
-                    if (r_Rx_Data == 1'b0) begin
-                        r_Clock_Count <= 0;  // Resetea el contador para el próximo bit.
-                        r_SM_Main     <= s_RX_DATA_BITS;
-                    end else begin
-                        r_SM_Main <= s_IDLE; // Falso bit de inicio, vuelve a esperar.
-                    end
-                end else begin
-                    r_Clock_Count <= r_Clock_Count + 1;
-                    r_SM_Main     <= s_RX_START_BIT;
-                end
-            end
+      // Verifica que el bit de inicio sigue en bajo en el centro del bit.
+      s_RX_START_BIT: begin
+        if (r_Clock_Count == (CLKS_PER_BIT - 1) / 2) begin
+          if (r_Rx_Data == 1'b0) begin
+            r_Clock_Count <= 0;  // Resetea el contador para el próximo bit.
+            r_SM_Main     <= s_RX_DATA_BITS;
+          end else begin
+            r_SM_Main <= s_IDLE;  // Falso bit de inicio, vuelve a esperar.
+          end
+        end else begin
+          r_Clock_Count <= r_Clock_Count + 1;
+          r_SM_Main     <= s_RX_START_BIT;
+        end
+      end
 
-            // Muestrea cada bit de datos en su punto medio.
-            s_RX_DATA_BITS: begin
-                if (r_Clock_Count < CLKS_PER_BIT - 1) begin
-                    r_Clock_Count <= r_Clock_Count + 1;
-                    r_SM_Main     <= s_RX_DATA_BITS;
-                end else begin
-                    r_Clock_Count          <= 0;
-                    r_Rx_Byte[r_Bit_Index] <= r_Rx_Data;
+      // Muestrea cada bit de datos en su punto medio.
+      s_RX_DATA_BITS: begin
+        if (r_Clock_Count < CLKS_PER_BIT - 1) begin
+          r_Clock_Count <= r_Clock_Count + 1;
+          r_SM_Main     <= s_RX_DATA_BITS;
+        end else begin
+          r_Clock_Count          <= 0;
+          r_Rx_Byte[r_Bit_Index] <= r_Rx_Data;
 
-                    // Comprueba si ya se han recibido todos los bits.
-                    if (r_Bit_Index < 7) begin
-                        r_Bit_Index <= r_Bit_Index + 1;
-                        r_SM_Main   <= s_RX_DATA_BITS;
-                    end else begin
-                        r_Bit_Index <= 0;
-                        r_SM_Main   <= s_RX_STOP_BIT;
-                    end
-                end
-            end
+          // Comprueba si ya se han recibido todos los bits.
+          if (r_Bit_Index < 7) begin
+            r_Bit_Index <= r_Bit_Index + 1;
+            r_SM_Main   <= s_RX_DATA_BITS;
+          end else begin
+            r_Bit_Index <= 0;
+            r_SM_Main   <= s_RX_STOP_BIT;
+          end
+        end
+      end
 
-            // Espera la duración del bit de parada y verifica que la línea esté en alto.
-            s_RX_STOP_BIT: begin
-                if (r_Clock_Count < CLKS_PER_BIT - 1) begin
-                    r_Clock_Count <= r_Clock_Count + 1;
-                    r_SM_Main     <= s_RX_STOP_BIT;
-                end else begin
-                    // El bit de parada debe ser '1'. Si no lo es, la trama es inválida,
-                    // pero este diseño simple la acepta de todos modos.
-                    // En un diseño más robusto, se podría añadir una bandera de error.
-                    r_Rx_DV       <= 1'b1; // Indica que un byte (potencialmente) válido está listo.
-                    r_Clock_Count <= 0;
-                    r_SM_Main     <= s_CLEANUP;
-                end
-            end
+      // Espera la duración del bit de parada y verifica que la línea esté en alto.
+      s_RX_STOP_BIT: begin
+        if (r_Clock_Count < CLKS_PER_BIT - 1) begin
+          r_Clock_Count <= r_Clock_Count + 1;
+          r_SM_Main     <= s_RX_STOP_BIT;
+        end else begin
+          // El bit de parada debe ser '1'. Si no lo es, la trama es inválida,
+          // pero este diseño simple la acepta de todos modos.
+          // En un diseño más robusto, se podría añadir una bandera de error.
+          r_Rx_DV       <= 1'b1;  // Indica que un byte (potencialmente) válido está listo.
+          r_Clock_Count <= 0;
+          r_SM_Main     <= s_CLEANUP;
+        end
+      end
 
-            // Presenta el byte recibido en la salida y genera el pulso de data_valid.
-            s_CLEANUP: begin
-                r_SM_Main       <= s_IDLE;
-                r_Rx_DV         <= 1'b0;
-                received_byte <= r_Rx_Byte;
-            end
+      // Presenta el byte recibido en la salida y genera el pulso de data_valid.
+      s_CLEANUP: begin
+        r_SM_Main     <= s_IDLE;
+        r_Rx_DV       <= 1'b0;
+        received_byte <= r_Rx_Byte;
+      end
 
-            default: begin
-                r_SM_Main <= s_IDLE;
-            end
-        endcase
-    end
+      default: begin
+        r_SM_Main <= s_IDLE;
+      end
+    endcase
+  end
 
-    //------------------------------------------------------------------
-    // Asignación de la salida de dato válido
-    //------------------------------------------------------------------
-    assign data_valid = r_Rx_DV;
+  //------------------------------------------------------------------
+  // Asignación de la salida de dato válido
+  //------------------------------------------------------------------
+  assign data_valid = r_Rx_DV;
 
 endmodule

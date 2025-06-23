@@ -434,54 +434,54 @@ module boost (
   );
 
   // Decodificador de UART y gestión de referencias ---
-  Rx_decoder RX_DECODER_INST (
+  uart_rx_decoder RX_DECODER_INST (
       .clk(loop_clk),
       .clk_50(MAX10_CLK1_50),
       .reset_n(SW[8]),
       .ref_load(KEY[0]),
-      .dvrx(rxDV),
+      .data_valid(rxDV),
       .ref_sent(bytes_sent),
-      .Rx_data(rd_data),
+      .received_byte(rd_data),
       .rx_command(Rx_command),
       .tx_ref(tx_ref),
-      .Isc_ref(I_sc_ref),
-      .Ibat_ref(I_bat_ref),
-      .Vsc_ref(V_sc_ref),
-      .Vbus_ref(V_bus_ref)
+      .i_sc_ref(I_sc_ref),
+      .i_bat_ref(I_bat_ref),
+      .v_sc_ref(V_sc_ref),
+      .v_bus_ref(V_bus_ref)
   );
 
   // Empaquetador de datos en formato KLV para transmisión
-  KLV_package KLV_PACK_INST (
+  klv_packer KLV_PACK_INST (
       .clk(loop_clk),
       .reset_n(SW[8]),
-      .i_command(Rx_command),
-      .i_ref_command(tx_ref),
-      .i_make_klv(bytes_sent),
-      .Isc(ch1),
-      .Vsc(ch2),
-      .Ibat(ch3),
-      .Vbus(ch4),
-      .Isc_ref(I_sc_ref),
-      .Vsc_ref(V_sc_ref),
-      .Ibat_ref(I_bat_ref),
-      .Vbus_ref(V_bus_ref),
-      .klv_data(wr_stream_klv),
-      .klv_data_len(klv_len),
-      .init_klv_sending(init_tx)
+      .data_command(Rx_command),
+      .ref_command(tx_ref),
+      .pack_trigger(bytes_sent),
+      .i_sc(ch1),
+      .v_sc(ch2),
+      .i_bat(ch3),
+      .v_bus(ch4),
+      .i_sc_ref(I_sc_ref),
+      .v_sc_ref(V_sc_ref),
+      .i_bat_ref(I_bat_ref),
+      .v_bus_ref(V_bus_ref),
+      .klv_packet(wr_stream_klv),
+      .klv_packet_len(klv_len),
+      .send_trigger(init_tx)
   );
 
   // Gestor de transmisión del paquete KLV
-  KLV_tx KLV_TX_INST (
+  klv_tx KLV_TX_INST (
       .clk(MAX10_CLK1_50),
       .reset_n(SW[8]),
-      .init_tx(init_tx),
-      .tx_Active(),
-      .tx_Done(),
-      .tx_stream(wr_stream_klv),
-      .tx_stream_len(klv_len),
-      .wr(wr),
-      .o_bytes_sent(bytes_sent),
-      .o_KLV_tx_byte(wr_data)
+      .start_packet_tx(init_tx),
+      .uart_tx_active(),
+      .uart_tx_done(),
+      .klv_packet(wr_stream_klv),
+      .klv_packet_len(klv_len),
+      .data_valid(wr),
+      .packet_tx_done(bytes_sent),
+      .klv_tx_byte(wr_data)
   );
 
   // Transmisor UART
