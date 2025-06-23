@@ -258,7 +258,7 @@ module boost (
     end
 
   // Relojes PWM y Control
-  PWM_CLK PWM_CLK_inst (
+  pwm_clk PWM_CLK (
       .areset(~reset_n),
       .inclk0(MAX10_CLK1_50),
       .c0(pwm_clk),  // Reloj PWM Counter
@@ -401,21 +401,21 @@ module boost (
   // Generación de PWM
   //--------------------------------------------------------------------
 
-  PWM PWM1_inst (
-      .clk(pwm_clk),
-      .SW(SW[6]),
-      .D(d1),
-      .on(LEDR[6]),
-      .PWMA(pwm1A),
-      .PWMB(pwm1B)
+  pwm_generator PMW_1 (
+      .pwm_clk(pwm_clk),
+      .pwm_en(SW[6]),
+      .duty_cycle(d1),
+      .pwm_active(LEDR[6]),
+      .pwm_low(pwm1A),
+      .pwm_high(pwm1B)
   );
-  PWM PWM2_inst (
-      .clk(pwm_clk),
-      .SW(SW[7]),
-      .D(d2),
-      .on(LEDR[7]),
-      .PWMA(pwm2A),
-      .PWMB(pwm2B)
+  pwm_generator PWM_2 (
+      .pwm_clk(pwm_clk),
+      .pwm_en(SW[7]),
+      .duty_cycle(d2),
+      .pwm_active(LEDR[7]),
+      .pwm_low(pwm2A),
+      .pwm_high(pwm2B)
   );
 
 
@@ -552,40 +552,40 @@ module boost (
 
   // Lógica para los displays de 7 segmentos
   // Decodifica el valor numérico (V2D_abs) en dígitos BCD y los muestra.
-  SEG7_LUT SEG7_LUT_v (
+  seg7_decoder seg7_decoder_v (
       .clk (loop_clk),
-      .oSEG(HEX4),
-      .iDIG((V2D_abs >> 4) / 1000)
+      .seg7_digit(HEX4),
+      .hex_digit((V2D_abs >> 4) / 1000)
   );
 
-  SEG7_LUT SEG7_LUT_v_1 (
+  seg7_decoder seg7_decoder_v_1 (
       .clk (loop_clk),
-      .oSEG(HEX3),
-      .iDIG((V2D_abs >> 4) / 100 - ((V2D_abs >> 4) / 1000) * 10)
+      .seg7_digit(HEX3),
+      .hex_digit((V2D_abs >> 4) / 100 - ((V2D_abs >> 4) / 1000) * 10)
   );
 
-  SEG7_LUT SEG7_LUT_v_2 (
+  seg7_decoder seg7_decoder_v_2 (
       .clk (loop_clk),
-      .oSEG(HEX2),
-      .iDIG((V2D_abs >> 4) / 10 - ((V2D_abs >> 4) / 100) * 10)
+      .seg7_digit(HEX2),
+      .hex_digit((V2D_abs >> 4) / 10 - ((V2D_abs >> 4) / 100) * 10)
   );
 
-  SEG7_LUT SEG7_LUT_v_3 (
+  seg7_decoder seg7_decoder_v_3 (
       .clk (loop_clk),
-      .oSEG(HEX1),
-      .iDIG((V2D_abs >> 4) - ((V2D_abs >> 4) / 10) * 10)
+      .seg7_digit(HEX1),
+      .hex_digit((V2D_abs >> 4) - ((V2D_abs >> 4) / 10) * 10)
   );
 
-  SEG7_LUT SEG7_LUT_v_4 (
+  seg7_decoder seg7_decoder_v_4 (
       .clk (loop_clk),
-      .oSEG(HEX5),
-      .iDIG(disp_sign)
+      .seg7_digit(HEX5),
+      .hex_digit(disp_sign)
   );
 
-  SEG7_LUT SEG7_LUT_v_A (
+  seg7_decoder seg7_decoder_v_A (
       .clk (loop_clk),
-      .oSEG(HEX0),
-      .iDIG(disp_unit)
+      .seg7_digit(HEX0),
+      .hex_digit(disp_unit)
   );
 
 endmodule

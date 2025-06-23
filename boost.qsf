@@ -181,7 +181,7 @@ set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_rx_deco
 set_global_assignment -name VERILOG_FILE src/rtl/communication/klv/klv_tx.v
 set_global_assignment -name VERILOG_FILE src/rtl/communication/klv/klv_packer.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/seg7_decoder.v
-set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm.v
+set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm_generator.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm_clk.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/reference_generator.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/duty_cycle_calculator.v
