@@ -500,86 +500,31 @@ module boost (
   // Lógica de salidas y visualización
   //--------------------------------------------------------------------
 
-  assign HEX5[7] = 1'b1;  // low active
-  assign HEX4[7] = 1'b1;  // low active
-  assign HEX3[7] = (Var2Disp < $signed(
-          {16'sd100, 16'sd0}
-      )) ? 1'b0 : 1'b1;  // low active 32'sb0000_0000_0110_0100_0000_0000_0000_0000
-  assign HEX2[7] = (Var2Disp >= $signed(
-          {16'sd100, 16'sd0}
-      )) ? 1'b0 : 1'b1;  // low active 32'sb0000_0000_0110_0100_0000_0000_0000_0000
-  assign HEX1[7] = 1'b1;  // low active
-  assign HEX0[7] = ~SW[0];  // low active
-
   // Asignación de salidas PWM a los pines físicos
   assign ARDUINO_IO[13] = (SW[6]) ? pwm1B : 1'b0;  // 1-D_1
   assign ARDUINO_IO[12] = (SW[6]) ? pwm1A : 1'b0;  // D_1
   assign ARDUINO_IO[11] = (SW[7]) ? pwm2B : 1'b0;  // 1-D_2
   assign ARDUINO_IO[10] = (SW[7]) ? pwm2A : 1'b0;  // D_2
 
-  // Multiplexor para seleccionar la variable a visualizar
-  mux_display MUX_DISPLAY (
-      .clk(loop_clk),
-      .select (SW[2:0]),
-      .data_1(I_sc_filt),
-      .data_2(Isc_ref_input_pi),
-      .data_3(V_bus_filt),
-      .data_4(V_bus_ref),
-      .data_5(I_bat_filt),
-      .data_6(Ibat_ref_input_pi),
-      .data_7(V_sc_filt),
-      .data_8(V_sc_ref),
-      .data_selected(Var2Disp)
-  );
-
-	// Lógica para separar el valor absoluto y el signo
-  abs_sign_extractor modulo_signo_I1 (
-      .clk(loop_clk),
-      .data_signed(Var2Disp),
-      .data_abs(V2D_abs),
-      .data_sign(V2D_sign)
-  );
-
-  // Generación de los dígitos para signo y unidad
-  assign disp_sign = (V2D_sign) ? 4'he : 4'hf;
-  assign disp_unit = (SW[1]) ? 4'hb : 4'ha;
-
-  // Lógica para los displays de 7 segmentos
-  // Decodifica el valor numérico (V2D_abs) en dígitos BCD y los muestra.
-  seg7_decoder seg7_decoder_v (
-      .clk (loop_clk),
-      .seg7_digit(HEX4),
-      .hex_digit((V2D_abs >> 4) / 1000)
-  );
-
-  seg7_decoder seg7_decoder_v_1 (
-      .clk (loop_clk),
-      .seg7_digit(HEX3),
-      .hex_digit((V2D_abs >> 4) / 100 - ((V2D_abs >> 4) / 1000) * 10)
-  );
-
-  seg7_decoder seg7_decoder_v_2 (
-      .clk (loop_clk),
-      .seg7_digit(HEX2),
-      .hex_digit((V2D_abs >> 4) / 10 - ((V2D_abs >> 4) / 100) * 10)
-  );
-
-  seg7_decoder seg7_decoder_v_3 (
-      .clk (loop_clk),
-      .seg7_digit(HEX1),
-      .hex_digit((V2D_abs >> 4) - ((V2D_abs >> 4) / 10) * 10)
-  );
-
-  seg7_decoder seg7_decoder_v_4 (
-      .clk (loop_clk),
-      .seg7_digit(HEX5),
-      .hex_digit(disp_sign)
-  );
-
-  seg7_decoder seg7_decoder_v_A (
-      .clk (loop_clk),
-      .seg7_digit(HEX0),
-      .hex_digit(disp_unit)
-  );
+display_subsystem DISPLAY_INST (
+    .i_clk(loop_clk),
+    .i_display_select(SW[2:0]),
+    .i_unit_select(SW[1]),
+    .i_dp_select(SW[0]),
+    .data_0(I_sc_filt),
+    .data_1(Isc_ref_input_pi),
+    .data_2(V_bus_filt),
+    .data_3(V_bus_ref),
+    .data_4(I_bat_filt),
+    .data_5(Ibat_ref_input_pi),
+    .data_6(V_sc_filt),
+    .data_7(V_sc_ref),
+    .o_hex_display_0(HEX0),
+    .o_hex_display_1(HEX1),
+    .o_hex_display_2(HEX2),
+    .o_hex_display_3(HEX3),
+    .o_hex_display_4(HEX4),
+    .o_hex_display_5(HEX5)
+);
 
 endmodule
