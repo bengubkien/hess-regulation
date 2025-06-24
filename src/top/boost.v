@@ -206,7 +206,7 @@ module boost (
       .clk_clk(MAX10_CLK1_50),
       .reset_reset_n(reset_n),
       .modular_adc_0_command_valid(command_valid),
-      .modular_adc_0_command_channel(command_channel),
+      .modular_adc_0_command_channel(|and_channel),
       .modular_adc_0_command_startofpacket(command_startofpacket),
       .modular_adc_0_command_endofpacket(command_endofpacket),
       .modular_adc_0_command_ready(command_ready),
@@ -518,37 +518,31 @@ module boost (
   assign ARDUINO_IO[10] = (SW[7]) ? pwm2A : 1'b0;  // D_2
 
   // Multiplexor para seleccionar la variable a visualizar
-  selector_display selector_Med_Ref (
+  mux_display MUX_DISPLAY (
       .clk(loop_clk),
-      .sw (SW[2:0]),
-      .in1(I_sc_filt),
-      .in2(Isc_ref_input_pi),
-      .in3(V_bus_filt),
-      .in4(V_bus_ref),
-      .in5(I_bat_filt),
-      .in6(Ibat_ref_input_pi),
-      .in7(V_sc_filt),
-      .in8(V_sc_ref),
-      .out(Var2Disp)
+      .select (SW[2:0]),
+      .data_1(I_sc_filt),
+      .data_2(Isc_ref_input_pi),
+      .data_3(V_bus_filt),
+      .data_4(V_bus_ref),
+      .data_5(I_bat_filt),
+      .data_6(Ibat_ref_input_pi),
+      .data_7(V_sc_filt),
+      .data_8(V_sc_ref),
+      .data_selected(Var2Disp)
   );
 
 	// Lógica para separar el valor absoluto y el signo
-  abs_sign modulo_signo_I1 (
+  abs_sign_extractor modulo_signo_I1 (
       .clk(loop_clk),
-      .signed_in(Var2Disp),
-      .abs_out(V2D_abs),
-      .sign_out(V2D_sign)
+      .data_signed(Var2Disp),
+      .data_abs(V2D_abs),
+      .data_sign(V2D_sign)
   );
 
   // Generación de los dígitos para signo y unidad
   assign disp_sign = (V2D_sign) ? 4'he : 4'hf;
   assign disp_unit = (SW[1]) ? 4'hb : 4'ha;
-
-  // Visualización en LED de depuración
-  reloj reloj_ins (
-      .clk_in (loop_clk),
-      .clk_out(LEDR[9])
-  );
 
   // Lógica para los displays de 7 segmentos
   // Decodifica el valor numérico (V2D_abs) en dígitos BCD y los muestra.

@@ -181,6 +181,7 @@ set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_rx_deco
 set_global_assignment -name VERILOG_FILE src/rtl/communication/klv/klv_tx.v
 set_global_assignment -name VERILOG_FILE src/rtl/communication/klv/klv_packer.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/seg7_decoder.v
+set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/mux_display.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm_generator.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm_clk.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/reference_generator.v
@@ -197,8 +198,7 @@ set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_bat_voltage.v
 set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_sc_current.v
 set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_fp_current.v
 set_global_assignment -name VERILOG_FILE src/rtl/processing/iir_filter.v
-set_global_assignment -name VERILOG_FILE src/rtl/utils/abs_sign.v
-set_global_assignment -name VERILOG_FILE src/rtl/utils/selector.v
+set_global_assignment -name VERILOG_FILE src/rtl/utils/abs_sign_extractor.v
 set_global_assignment -name SDC_FILE constraints/boost.sdc
 set_global_assignment -name MIN_CORE_JUNCTION_TEMP 0
 set_global_assignment -name MAX_CORE_JUNCTION_TEMP 85
