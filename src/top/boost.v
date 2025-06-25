@@ -201,76 +201,24 @@ module boost (
   //  Módulo de adquisición de datos (ADC)
   //=======================================================
 
-  // Instanciación del core del ADC
-  adc_qsys u0 (
-      .clk_clk(MAX10_CLK1_50),
-      .reset_reset_n(reset_n),
-      .modular_adc_0_command_valid(command_valid),
-      .modular_adc_0_command_channel(|and_channel),
-      .modular_adc_0_command_startofpacket(command_startofpacket),
-      .modular_adc_0_command_endofpacket(command_endofpacket),
-      .modular_adc_0_command_ready(command_ready),
-      .modular_adc_0_response_valid(response_valid),
-      .modular_adc_0_response_channel(response_channel),
-      .modular_adc_0_response_data(response_data),
-      .modular_adc_0_response_startofpacket(response_startofpacket),
-      .modular_adc_0_response_endofpacket(response_endofpacket),
-      .clock_bridge_sys_out_clk_clk(sys_clk)
-  );
+  wire  [11:0] ch1  /* synthesis noprune */;
+  wire  [11:0] ch2  /* synthesis noprune */;
+  wire  [11:0] ch3  /* synthesis noprune */;
+  wire  [11:0] ch4  /* synthesis noprune */;
+  wire  [11:0] ch5  /* synthesis noprune */;
 
-  // Lógica de control del ADC
-  // Secuenciador que solicita continuamente la conversión de los canales del ADC.
-  wire       command_valid;
-  wire [4:0] command_channel;
-  wire       command_startofpacket;
-  wire       command_endofpacket;
-  wire       command_ready;
-  reg  [2:0] channel = 3'b000;
-
-  assign command_startofpacket = 1'b1;
-  assign command_endofpacket   = 1'b1;
-  assign command_valid         = 1'b1;
-  assign command_channel       = channel + 5'b00001;
-
-  // Lógica de recepción de datos del ADC
-  // Captura los datos de cada canal del ADC a medida que llegan.
-  wire        response_valid;
-  wire [ 4:0] response_channel;
-  wire [11:0] response_data;
-  wire        response_startofpacket;
-  wire        response_endofpacket;
-  reg  [11:0] ch1  /* synthesis noprune */;
-  reg  [11:0] ch2  /* synthesis noprune */;
-  reg  [11:0] ch3  /* synthesis noprune */;
-  reg  [11:0] ch4  /* synthesis noprune */;
-  reg  [11:0] ch5  /* synthesis noprune */;
-
-  always @(posedge sys_clk) begin
-    if (response_valid) begin
-      case (channel)
-        3'b000: begin
-          ch5 <= response_data;
-          channel <= 3'b001;
-        end  // Canal 5
-        3'b001: begin
-          ch1 <= response_data;
-          channel <= 3'b010;
-        end  // Canal 1
-        3'b010: begin
-          ch2 <= response_data;
-          channel <= 3'b011;
-        end  // Canal 2
-        3'b011: begin
-          ch3 <= response_data;
-          channel <= 3'b100;
-        end  // Canal 3
-        default: begin
-          ch4 <= response_data;
-          channel <= 3'b000;
-        end  // Canal 4
-      endcase
-    end
-  end
+// Este bloque encapsula el IP del ADC y su lógica de control,
+// proporcionando directamente las lecturas de cada canal.
+adc_controller ADC_CONTROLLER_INST (
+    .i_clk_50mhz(MAX10_CLK1_50),
+    .i_reset_n(reset_n),
+    .o_sampling_clk(sys_clk),
+    .o_adc_ch1(ch1),
+    .o_adc_ch2(ch2),
+    .o_adc_ch3(ch3),
+    .o_adc_ch4(ch4),
+    .o_adc_ch5(ch5)
+);
 
   // Relojes PWM y Control
   pwm_clk PWM_CLK (

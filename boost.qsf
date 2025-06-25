@@ -173,35 +173,6 @@ set_location_assignment PIN_F16 -to ARDUINO_RESET_N
 # End of pin assignments by Terasic System Builder
 #============================================================
 
-set_global_assignment -name QSYS_FILE ip/adc_qsys.qsys
-set_global_assignment -name VERILOG_FILE src/top/boost.v
-set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_tx.v
-set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_rx.v
-set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_rx_decoder.v
-set_global_assignment -name VERILOG_FILE src/rtl/communication/klv/klv_tx.v
-set_global_assignment -name VERILOG_FILE src/rtl/communication/klv/klv_packer.v
-set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/display_subsystem.v
-set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/seg7_decoder.v
-set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/mux_display.v
-set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm_generator.v
-set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm_clk.v
-set_global_assignment -name VERILOG_FILE src/rtl/control/reference_generator.v
-set_global_assignment -name VERILOG_FILE src/rtl/control/duty_cycle_calculator.v
-set_global_assignment -name VERILOG_FILE src/rtl/control/pi/pi_gs_voltage.v
-set_global_assignment -name VERILOG_FILE src/rtl/control/pi/pi_voltage.v
-set_global_assignment -name VERILOG_FILE src/rtl/control/pi/pi_current.v
-set_global_assignment -name VERILOG_FILE src/rtl/control/pi/k_p.v
-set_global_assignment -name VERILOG_FILE src/rtl/control/pi/k_i.v
-set_global_assignment -name VERILOG_FILE src/rtl/control/feedforward/feedforward_voltage.v
-set_global_assignment -name VERILOG_FILE src/rtl/processing/processing_subsystem.v
-set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_sc_voltage.v
-set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_load_voltage.v
-set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_bat_voltage.v
-set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_sc_current.v
-set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_fp_current.v
-set_global_assignment -name VERILOG_FILE src/rtl/processing/iir_filter.v
-set_global_assignment -name VERILOG_FILE src/rtl/utils/abs_sign_extractor.v
-set_global_assignment -name SDC_FILE constraints/boost.sdc
 set_global_assignment -name MIN_CORE_JUNCTION_TEMP 0
 set_global_assignment -name MAX_CORE_JUNCTION_TEMP 85
 set_global_assignment -name POWER_PRESET_COOLING_SOLUTION "23 MM HEAT SINK WITH 200 LFPM AIRFLOW"
@@ -338,4 +309,34 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to ARDUINO_IO[13]
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to ARDUINO_IO[14]
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to ARDUINO_IO[15]
 set_instance_assignment -name IO_STANDARD "3.3 V SCHMITT TRIGGER" -to ARDUINO_RESET_N
+set_global_assignment -name VERILOG_FILE src/top/boost.v
+set_global_assignment -name QSYS_FILE ip/adc_qsys.qsys
+set_global_assignment -name VERILOG_FILE src/rtl/acquisition/adc_controller.v
+set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_tx.v
+set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_rx.v
+set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_rx_decoder.v
+set_global_assignment -name VERILOG_FILE src/rtl/communication/klv/klv_tx.v
+set_global_assignment -name VERILOG_FILE src/rtl/communication/klv/klv_packer.v
+set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/display_subsystem.v
+set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/seg7_decoder.v
+set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/mux_display.v
+set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm_generator.v
+set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm_clk.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/reference_generator.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/duty_cycle_calculator.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/pi/pi_gs_voltage.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/pi/pi_voltage.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/pi/pi_current.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/pi/k_p.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/pi/k_i.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/feedforward/feedforward_voltage.v
+set_global_assignment -name VERILOG_FILE src/rtl/processing/processing_subsystem.v
+set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_sc_voltage.v
+set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_load_voltage.v
+set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_bat_voltage.v
+set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_sc_current.v
+set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_fp_current.v
+set_global_assignment -name VERILOG_FILE src/rtl/processing/iir_filter.v
+set_global_assignment -name VERILOG_FILE src/rtl/utils/abs_sign_extractor.v
+set_global_assignment -name SDC_FILE constraints/boost.sdc
 set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_id Top
