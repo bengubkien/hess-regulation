@@ -245,17 +245,32 @@ module boost (
   reg  [11:0] ch4  /* synthesis noprune */;
   reg  [11:0] ch5  /* synthesis noprune */;
 
-    always @(posedge sys_clk) begin
-        if (response_valid) begin
-            case (channel)
-                3'b000: begin ch5 <= response_data; channel <= 3'b001; end // Canal 5
-                3'b001: begin ch1 <= response_data; channel <= 3'b010; end // Canal 1
-                3'b010: begin ch2 <= response_data; channel <= 3'b011; end // Canal 2
-                3'b011: begin ch3 <= response_data; channel <= 3'b100; end // Canal 3
-                default: begin ch4 <= response_data; channel <= 3'b000; end // Canal 4
-            endcase
-        end
+  always @(posedge sys_clk) begin
+    if (response_valid) begin
+      case (channel)
+        3'b000: begin
+          ch5 <= response_data;
+          channel <= 3'b001;
+        end  // Canal 5
+        3'b001: begin
+          ch1 <= response_data;
+          channel <= 3'b010;
+        end  // Canal 1
+        3'b010: begin
+          ch2 <= response_data;
+          channel <= 3'b011;
+        end  // Canal 2
+        3'b011: begin
+          ch3 <= response_data;
+          channel <= 3'b100;
+        end  // Canal 3
+        default: begin
+          ch4 <= response_data;
+          channel <= 3'b000;
+        end  // Canal 4
+      endcase
     end
+  end
 
   // Relojes PWM y Control
   pwm_clk PWM_CLK (
@@ -266,61 +281,24 @@ module boost (
   );
 
   //--------------------------------------------------------------------
-  // Acondicionamiento y filtrado de señales
+  // Subsistema de acondicionamiento y filtrado de señales
   //--------------------------------------------------------------------
 
-  // Conversión de valores del ADC a punto fijo 
-  conversion_corriente_sc adap_I1 (
-      .i_conv_i(ch1),
-      .o_conv_i(I_sc)
-  );
-  conversion_tension_carga adap_V1 (
-      .i_conv_Vbus(ch2),
-      .o_conv_Vbus(V_bus)
-  );
-  conversion_corriente_fp adap_I2 (
-      .i_conv_i(ch3),
-      .o_conv_i(I_bat)
-  );
-  conversion_tension_sc adap_V2 (
-      .i_conv_Vsc(ch4),
-      .o_conv_Vsc(V_sc)
-  );
-  conversion_tension_bat adap_Vbat (
-      .i_conv_bat(ch5),
-      .o_conv_bat(V_bat)
-  );
-
-  // Filtrado digital de las señales medidas
-  iir_filter filtro_ch1 (
-      .clk(loop_clk),
-      .reset(~reset_n),
-      .signal(I_sc),
-      .filtered_signal(I_sc_filt)
-  );
-  iir_filter filtro_ch2 (
-      .clk(loop_clk),
-      .reset(~reset_n),
-      .signal(V_bus),
-      .filtered_signal(V_bus_filt)
-  );
-  iir_filter filtro_ch3 (
-      .clk(loop_clk),
-      .reset(~reset_n),
-      .signal(I_bat),
-      .filtered_signal(I_bat_filt)
-  );
-  iir_filter filtro_ch4 (
-      .clk(loop_clk),
-      .reset(~reset_n),
-      .signal(V_sc),
-      .filtered_signal(V_sc_filt)
-  );
-  iir_filter filtro_ch5 (
-      .clk(loop_clk),
-      .reset(~reset_n),
-      .signal(V_bat),
-      .filtered_signal(V_bat_filt)
+  // Este bloque toma las señales crudas del ADC, las convierte a unidades
+  // físicas en punto fijo y las filtra para eliminar el ruido.
+  processing_subsystem PROCESSING_SUBSYSTEM (
+      .clk           (loop_clk),
+      .reset_n       (reset_n),
+      .adc_ch_1_raw  (ch1),         // Corresponde a i_sc
+      .adc_ch_2_raw  (ch2),         // Corresponde a v_bus
+      .adc_ch_3_raw  (ch3),         // Corresponde a i_bat
+      .adc_ch_4_raw  (ch4),         // Corresponde a v_sc
+      .adc_ch_5_raw  (ch5),         // Corresponde a v_bat
+      .i_sc_filtered (I_sc_filt),
+      .v_bus_filtered(V_bus_filt),
+      .i_bat_filtered(I_bat_filt),
+      .v_sc_filtered (V_sc_filt),
+      .v_bat_filtered(V_bat_filt)
   );
 
   //--------------------------------------------------------------------
@@ -505,32 +483,32 @@ module boost (
   assign ARDUINO_IO[12] = (SW[6]) ? pwm1A : 1'b0;  // D_1
   assign ARDUINO_IO[11] = (SW[7]) ? pwm2B : 1'b0;  // 1-D_2
   assign ARDUINO_IO[10] = (SW[7]) ? pwm2A : 1'b0;  // D_2
-  
-  
-//--------------------------------------------------------------------
-// Subsistema del display
-//--------------------------------------------------------------------
 
-// Este módulo gestiona toda la lógica de los display de 7 segmentos.
-display_subsystem DISPLAY_INST (
-    .clk(loop_clk),
-    .display_select(SW[2:0]),
-    .unit_select(SW[1]),
-    .decimal_point_select(SW[0]),
-    .data_0(I_sc_filt),
-    .data_1(Isc_ref_input_pi),
-    .data_2(V_bus_filt),
-    .data_3(V_bus_ref),
-    .data_4(I_bat_filt),
-    .data_5(Ibat_ref_input_pi),
-    .data_6(V_sc_filt),
-    .data_7(V_sc_ref),
-    .display_hex_0(HEX0),
-    .display_hex_1(HEX1),
-    .display_hex_2(HEX2),
-    .display_hex_3(HEX3),
-    .display_hex_4(HEX4),
-    .display_hex_5(HEX5)
-);
+
+  //--------------------------------------------------------------------
+  // Subsistema del display
+  //--------------------------------------------------------------------
+
+  // Este módulo gestiona toda la lógica de los display de 7 segmentos.
+  display_subsystem DISPLAY_INST (
+      .clk(loop_clk),
+      .display_select(SW[2:0]),
+      .unit_select(SW[1]),
+      .decimal_point_select(SW[0]),
+      .data_0(I_sc_filt),
+      .data_1(Isc_ref_input_pi),
+      .data_2(V_bus_filt),
+      .data_3(V_bus_ref),
+      .data_4(I_bat_filt),
+      .data_5(Ibat_ref_input_pi),
+      .data_6(V_sc_filt),
+      .data_7(V_sc_ref),
+      .display_hex_0(HEX0),
+      .display_hex_1(HEX1),
+      .display_hex_2(HEX2),
+      .display_hex_3(HEX3),
+      .display_hex_4(HEX4),
+      .display_hex_5(HEX5)
+  );
 
 endmodule

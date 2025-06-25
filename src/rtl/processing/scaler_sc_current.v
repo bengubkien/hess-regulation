@@ -14,7 +14,7 @@
 
 
 //======================================================================
-// @module    conversion_corriente_sc
+// @module    scaler_sc_current
 // @brief     Escala la corriente del supercapacitor (SC) a un formato de punto fijo.
 //
 // @details
@@ -30,19 +30,19 @@
 // punto fijo precalculados en el modelo de MATLAB/Simulink y representan
 // la calibración del sensor de corriente.
 //
-// @port      i_conv_i - Entrada, 12-bit, Valor crudo del ADC para la corriente del SC (formato ufix12).
-// @port      o_conv_i - Salida,  32-bit, Corriente del SC escalada en punto fijo (formato sfix32_En20).
+// @port      i_sc_raw	 - Entrada, 12-bit, Valor crudo del ADC para la corriente del SC (formato ufix12).
+// @port      i_sc_scaled - Salida,  32-bit, Corriente del SC escalada en punto fijo (formato sfix32_En20).
 //======================================================================
 
 `timescale 1 ns / 1 ns
 
-module conversion_corriente_sc (
-    i_conv_i,
-    o_conv_i
+module scaler_sc_current (
+    i_sc_raw,
+    i_sc_scaled
 );
 
-    input      [11:0] i_conv_i;  // ufix12
-    output signed [31:0] o_conv_i;  // sfix32_En20
+    input      [11:0] i_sc_raw;
+    output signed [31:0] i_sc_scaled;
 
     wire signed [12:0] Gain1_cast;      // Entrada convertida a formato con signo.
     wire signed [44:0] Gain1_mul_temp;  // Resultado intermedio de la multiplicación (sfix45_En16).
@@ -51,12 +51,12 @@ module conversion_corriente_sc (
     wire signed [31:0] Constant_out1;   // Constante de offset.
     wire signed [31:0] Sum1_out1;       // Resultado final de la suma.
 
-    assign Gain1_cast = {1'b0, i_conv_i};
+    assign Gain1_cast = {1'b0, i_sc_raw};
     assign Gain1_mul_temp = 32'sb11111111111111111111110110101011 * Gain1_cast;
     assign Gain1_cast_1 = Gain1_mul_temp[43:0];
     assign Gain1_out1 = {Gain1_cast_1[27:0], 4'b0000};
     assign Constant_out1 = 32'sb00000001001100101110110111100101;
     assign Sum1_out1 = Gain1_out1 + Constant_out1;
-    assign o_conv_i = Sum1_out1;
+    assign i_sc_scaled = Sum1_out1;
 
 endmodule
