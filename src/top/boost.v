@@ -409,7 +409,7 @@ module boost (
   // Módulo de comunicación (UART/KLV)
   //--------------------------------------------------------------------
 
-  communication COMMUNICATION_INST (
+  communication_subsystem COMMUNICATION_INST (
     .clk_50        (MAX10_CLK1_50),
     .clk           (loop_clk     ),
     .serial_data_rx(ARDUINO_IO[0]),

@@ -34,7 +34,7 @@
 //======================================================================
 
 
-module communication(
+module communication_subsystem(
     input                  clk_50        ,
     input                  clk           ,
     input                  serial_data_rx,
