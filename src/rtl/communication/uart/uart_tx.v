@@ -32,14 +32,14 @@
 //            Ejemplo: Para un reloj de 50 MHz y 115200 baudios,
 //            CLKS_PER_BIT = 50,000,000 / 115200 ≈ 434.
 //
-// @port      clk            - Entrada, 1-bit,  Reloj del sistema.
-// @port      data_valid     - Entrada, 1-bit,  "Data Valid". Un pulso de un ciclo en esta señal inicia la transmisión del byte presente en
-//                                              `byte_to_send`.
-// @port      byte_to_send   - Entrada, 8-bit,  El byte de datos que se va a transmitir.
-// @port      tx_active 	  - Salida,  1-bit,  Indica que el transmisor está ocupado. Se mantiene en alto desde el inicio hasta el final de 
-// 															la transmisión.
-// @port      serial_data 	  - Salida,  1-bit,  La línea de salida serie física. Se mantiene en '1' en estado de reposo (idle).
-// @port      tx_done   	  - Salida,  1-bit,  "Transmission Done". Pulso de un ciclo que indica que el byte ha sido enviado completamente.
+// @port      clk           - Entrada, 1-bit,  Reloj del sistema.
+// @port      data_valid    - Entrada, 1-bit,  "Data Valid". Un pulso de un ciclo en esta señal inicia la transmisión del byte presente en
+//                                             `byte_to_send`.
+// @port      byte_to_send  - Entrada, 8-bit,  El byte de datos que se va a transmitir.
+// @port      tx_active 	  - Salida , 1-bit,  Indica que el transmisor está ocupado. Se mantiene en alto desde el inicio hasta el final de 
+// 														                 la transmisión.
+// @port      serial_data 	- Salida , 1-bit,  La línea de salida serie física. Se mantiene en '1' en estado de reposo (idle).
+// @port      tx_done   	  - Salida , 1-bit,  "Transmission Done". Pulso de un ciclo que indica que el byte ha sido enviado completamente.
 //======================================================================
 
 `timescale 1ns / 1ps

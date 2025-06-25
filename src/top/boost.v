@@ -131,41 +131,41 @@ module boost (
   wire pwm2A, pwm2B;  // Salidas PWM complementarias (D y 1-D) para el convertidor 2.
 
   // Señales medidas y filtradas
-  wire signed [      31:0] I_sc      ;  // Corriente medida del supercapacitor.
-  wire signed [      31:0] I_sc_filt ;  // Corriente filtrada del supercapacitor.
-  wire signed [      31:0] I_bat     ;  // Corriente medida de la batería.
-  wire signed [      31:0] I_bat_filt;  // Corriente filtrada de la batería.
-  wire signed [      31:0] V_sc      ;  // Tensión medida del supercapacitor.
-  wire signed [      31:0] V_sc_filt ;  // Tensión filtrada del supercapacitor.
-  wire signed [      31:0] V_bat     ;  // Tensión medida de la batería.
-  wire signed [      31:0] V_bat_filt;  // Tensión filtrada de la batería.
-  wire signed [      31:0] V_bus     ;  // Tensión medida del bus DC.
-  wire signed [      31:0] V_bus_filt;  // Tensión filtrada del bus DC.
+  wire signed [31:0] I_sc      ;  // Corriente medida del supercapacitor.
+  wire signed [31:0] I_sc_filt ;  // Corriente filtrada del supercapacitor.
+  wire signed [31:0] I_bat     ;  // Corriente medida de la batería.
+  wire signed [31:0] I_bat_filt;  // Corriente filtrada de la batería.
+  wire signed [31:0] V_sc      ;  // Tensión medida del supercapacitor.
+  wire signed [31:0] V_sc_filt ;  // Tensión filtrada del supercapacitor.
+  wire signed [31:0] V_bat     ;  // Tensión medida de la batería.
+  wire signed [31:0] V_bat_filt;  // Tensión filtrada de la batería.
+  wire signed [31:0] V_bus     ;  // Tensión medida del bus DC.
+  wire signed [31:0] V_bus_filt;  // Tensión filtrada del bus DC.
 
   // Señales de referencia
-  wire signed [      31:0] I_sc_ref  ;  // Referencia de corriente para el convertidor 1 (SC).
-  wire signed [      31:0] I_bat_ref ;  // Referencia de corriente para el convertidor 2 (Batería).
-  wire signed [      31:0] V_sc_ref  ;  // Referencia de tensión para el lazo del SC.
-  wire signed [      31:0] V_bus_ref ;  // Referencia de tensión para el bus DC.
+  wire signed [31:0] I_sc_ref  ;  // Referencia de corriente para el convertidor 1 (SC).
+  wire signed [31:0] I_bat_ref ;  // Referencia de corriente para el convertidor 2 (Batería).
+  wire signed [31:0] V_sc_ref  ;  // Referencia de tensión para el lazo del SC.
+  wire signed [31:0] V_bus_ref ;  // Referencia de tensión para el bus DC.
 
   // Señales del lazo de control  
-  wire signed [      31:0] I_sc_ref_pi      ;
-  wire signed [      31:0] Isc_ref_input_pi ;
-  wire signed [      31:0] I_bat_ref_pi     ;
-  wire signed [      31:0] Ibat_ref_input_pi;
-  wire signed [      20:0] w_D_feedback1    ;
-  wire signed [      20:0] w_D_feedback2    ;
-  wire signed [      11:0] w_D_feedforward1 ;
-  wire signed [      11:0] w_D_feedforward2 ;
-  wire        [      11:0] d1               ;
-  wire        [      11:0] d2               ;
+  wire signed [31:0] I_sc_ref_pi      ;
+  wire signed [31:0] Isc_ref_input_pi ;
+  wire signed [31:0] I_bat_ref_pi     ;
+  wire signed [31:0] Ibat_ref_input_pi;
+  wire signed [20:0] w_D_feedback1    ;
+  wire signed [20:0] w_D_feedback2    ;
+  wire signed [11:0] w_D_feedforward1 ;
+  wire signed [11:0] w_D_feedforward2 ;
+  wire        [11:0] d1               ;
+  wire        [11:0] d2               ;
 
   // Señales para visualización
-  wire signed [      31:0] Var2Disp ;  // Variable seleccionada para mostrar en los 7-segmentos.
-  wire        [      15:0] V2D_abs  ;  // Valor absoluto de la variable a visualizar.
-  wire                     V2D_sign ;  // Signo de la variable a visualizar.
-  wire        [       3:0] disp_sign;  // Dígito para mostrar el signo ('-' o nada).
-  wire        [       3:0] disp_unit;  // Dígito para mostrar la unidad ('A' o 'U').
+  wire signed [31:0] Var2Disp ;  // Variable seleccionada para mostrar en los 7-segmentos.
+  wire        [15:0] V2D_abs  ;  // Valor absoluto de la variable a visualizar.
+  wire               V2D_sign ;  // Signo de la variable a visualizar.
+  wire        [ 3:0] disp_sign;  // Dígito para mostrar el signo ('-' o nada).
+  wire        [ 3:0] disp_unit;  // Dígito para mostrar la unidad ('A' o 'U').
 
   //=======================================================
   //  Lógica estructural y conexiones
@@ -173,8 +173,8 @@ module boost (
 
   // Generación de reset del sistema 
   // Detecta el flanco de subida del pulsador KEY[1] para generar un pulso de reset.
-  reg                      sig_dly;
-  wire                     pe     ;
+  reg                sig_dly;
+  wire               pe     ;
 
   always @(posedge MAX10_CLK1_50) begin
     sig_dly <= KEY[1];
@@ -413,13 +413,13 @@ module boost (
     .clk_50        (MAX10_CLK1_50),
     .clk           (loop_clk     ),
     .serial_data_rx(ARDUINO_IO[0]),
-    .serial_data_tx(ARDUINO_IO[1]),
     .reset_n       (SW [8]       ),
     .ref_load      (KEY[0]       ),
     .i_sc          (ch1          ),
     .v_sc          (ch2          ),
     .i_bat         (ch3          ),
-    .v_bus         (ch4          )
+    .v_bus         (ch4          ),
+    .serial_data_tx(ARDUINO_IO[1])
   );
 
   //--------------------------------------------------------------------

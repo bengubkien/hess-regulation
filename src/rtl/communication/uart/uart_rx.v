@@ -39,8 +39,8 @@
 //            CLKS_PER_BIT = 50,000,000 / 115200 ≈ 434.
 //
 // @port      clk        	 	- Entrada, 1-bit,  Reloj del sistema.
-// @port      serial_data     - Entrada, 1-bit,  La línea de entrada serie física. Debe estar en '1' en estado de reposo.
-// @port      data_valid      - Salida,  1-bit,  "Data Valid". Un pulso de un ciclo indica que un nuevo byte válido está disponible en `received_byte`.
+// @port      serial_data   - Entrada, 1-bit,  La línea de entrada serie física. Debe estar en '1' en estado de reposo.
+// @port      data_valid    - Salida,  1-bit,  "Data Valid". Un pulso de un ciclo indica que un nuevo byte válido está disponible en `received_byte`.
 // @port      received_byte	- Salida,  8-bit,  El byte de 8 bits recibido. Su valor es válido únicamente durante el pulso de `data_valid`.
 //======================================================================
 

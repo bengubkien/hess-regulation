@@ -20,31 +20,32 @@
 //     KLV (Key-Length-Value) para enviar datos y recibir comandos/referencias
 //     desde un sistema externo (ej. Arduino, PC).
 //
-// @port      clk_50          - Input,  1-bit,  Reloj principal del sistema (50 MHz). Usado para la lógica, ADC y UART.
-// @port      clk             - Input,  1-bit,  Reloj lazo de control.
-// @port      serial_data_rx  - Input, 8-bit,  Salida para el display de 7 segmentos 0.
-// @port      serial_data_tx  - Input, 8-bit,  Salida para el display de 7 segmentos 1.
-// @port      reset_n         - Input, 8-bit,  Salida para el display de 7 segmentos 2.
-// @port      ref_load        - Input, 8-bit,  Salida para el display de 7 segmentos 3.
-// @port      i_sc            - Input, 16-bit, Dato de la corriente de los SC a empaquetar.
-// @port      v_sc            - Input, 16-bit, Dato de la tensión de los SC a empaquetar.
-// @port      i_bat           - Input, 16-bit, Dato de la corriente de LFP a empaquetar.
-// @port      v_bus           - Input, 16-bit, Dato de la tensión del bus a empaquetar.
+// @port      clk_50          - Entrada,  1-bit, Reloj principal del sistema (50 MHz). Usado para la lógica, ADC y UART.
+// @port      clk             - Entrada,  1-bit, Reloj lazo de control.
+// @port      serial_data_rx  - Entrada,  1-bit, La línea de entrada serie física. Debe estar en '1' en estado de reposo.
+// @port      reset_n         - Entrada,  1-bit, Reset síncrono activo en bajo.
+// @port      ref_load        - Entrada,  1-bit, Pulso de carga. Un flanco de subida en esta señal aplica las referencias temporales a las salidas.
+// @port      i_sc            - Entrada, 16-bit, Dato de la corriente de los SC a empaquetar.
+// @port      v_sc            - Entrada, 16-bit, Dato de la tensión de los SC a empaquetar.
+// @port      i_bat           - Entrada, 16-bit, Dato de la corriente de LFP a empaquetar.
+// @port      v_bus           - Entrada, 16-bit, Dato de la tensión del bus a empaquetar.
+// @port      serial_data_tx  - Salida ,  1-bit, La línea de salida serie física. Se mantiene en '1' en estado de reposo (idle).
 //
 //======================================================================
 
 
 module communication(
-    input                 clk_50        ,
-    input                 clk           ,
-    input                 serial_data_rx,
-    input reg             serial_data_tx,
-    input wire            reset_n       ,
-    input wire            ref_load      ,
-    input      [2*8-1:0]  i_sc          ,
-    input      [2*8-1:0]  v_sc          ,
-    input      [2*8-1:0]  i_bat         ,
-    input      [2*8-1:0]  v_bus        
+    input                  clk_50        ,
+    input                  clk           ,
+    input                  serial_data_rx,
+    input  wire            reset_n       ,
+    input  wire            ref_load      ,
+    input       [2*8-1:0]  i_sc          ,
+    input       [2*8-1:0]  v_sc          ,
+    input       [2*8-1:0]  i_bat         ,
+    input       [2*8-1:0]  v_bus         ,
+
+    output reg             serial_data_tx
 );
 
   //=======================================================

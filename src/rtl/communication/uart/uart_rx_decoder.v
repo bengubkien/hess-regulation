@@ -45,19 +45,19 @@
 //       se incrementa o decrementa gradualmente hacia el nuevo valor objetivo
 //       en cada ciclo de `clk`.
 //
-// @port      clk       		 - Entrada, 1-bit,  Reloj del lazo de control, usado para la lógica de actualización de referencias.
-// @port      clk_50     		 - Entrada, 1-bit,  Reloj principal del sistema, usado para la FSM que interactúa con la UART.
-// @port      reset_n  		    - Entrada, 1-bit,  Reset síncrono (al `clk`) activo en bajo. **Solo resetea la lógica de actualización de referencias**.
-// @port      ref_load   		 - Entrada, 1-bit,  Pulso de carga. Un flanco de subida en esta señal aplica las referencias temporales a las salidas.
-// @port      data_valid       - Entrada, 1-bit,  Pulso de "Dato Válido" desde el `uart_rx`, indica que hay un nuevo byte en `received_byte`.
-// @port      received_byte    - Entrada, 8-bit,  El byte de datos recibido desde la UART.
-// @port      ref_sent   		 - Entrada, 1-bit,  Señal de handshake desde el transmisor, indica que una referencia solicitada ha sido enviada.
-// @port      rx_command		 - Salida,  8-bit,  Comando simple decodificado para ser usado por otros módulos del sistema.
-// @port      tx_ref  		    - Salida,  8-bit,  Comando a ser enviado por el transmisor, usado para solicitar o confirmar datos.
-// @port      i_sc_ref  		 - Salida,  32-bit, Referencia de corriente final para el lazo del supercapacitor.
-// @port      i_bat_ref   		 - Salida,  32-bit, Referencia de corriente final para el lazo de la batería.
-// @port      v_sc_ref   		 - Salida,  32-bit, Referencia de tensión final para el lazo del supercapacitor.
-// @port      v_bus_ref   		 - Salida,  32-bit, Referencia de tensión final para el lazo del bus DC (con rampa controlada).
+// @port      clk       		 - Entrada,  1-bit, Reloj del lazo de control, usado para la lógica de actualización de referencias.
+// @port      clk_50     		 - Entrada,  1-bit, Reloj principal del sistema, usado para la FSM que interactúa con la UART.
+// @port      reset_n  		   - Entrada,  1-bit, Reset síncrono (al `clk`) activo en bajo. **Solo resetea la lógica de actualización de referencias**.
+// @port      ref_load   		 - Entrada,  1-bit, Pulso de carga. Un flanco de subida en esta señal aplica las referencias temporales a las salidas.
+// @port      data_valid     - Entrada,  1-bit, Pulso de "Dato Válido" desde el `uart_rx`, indica que hay un nuevo byte en `received_byte`.
+// @port      received_byte  - Entrada,  8-bit, El byte de datos recibido desde la UART.
+// @port      ref_sent   		 - Entrada,  1-bit, Señal de handshake desde el transmisor, indica que una referencia solicitada ha sido enviada.
+// @port      rx_command		 - Salida ,  8-bit, Comando simple decodificado para ser usado por otros módulos del sistema.
+// @port      tx_ref  		   - Salida ,  8-bit, Comando a ser enviado por el transmisor, usado para solicitar o confirmar datos.
+// @port      i_sc_ref  		 - Salida , 32-bit, Referencia de corriente final para el lazo del supercapacitor.
+// @port      i_bat_ref   	 - Salida , 32-bit, Referencia de corriente final para el lazo de la batería.
+// @port      v_sc_ref   		 - Salida , 32-bit, Referencia de tensión final para el lazo del supercapacitor.
+// @port      v_bus_ref   	 - Salida , 32-bit, Referencia de tensión final para el lazo del bus DC (con rampa controlada).
 //======================================================================
 `timescale 1ns / 1ps
 

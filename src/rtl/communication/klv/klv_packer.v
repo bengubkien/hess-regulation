@@ -34,22 +34,22 @@
 // se indica su longitud total en `klv_packet_len`, y se genera un pulso en
 // `send_trigger` para que el siguiente módulo (`klv_tx`) inicie la transmisión serie.
 //
-// @port      clk              - Entrada, 1-bit,  Reloj del sistema.
-// @port      reset_n          - Entrada, 1-bit,  Reset síncrono activo en bajo.
-// @port      data_command        - Entrada, 8-bit,  Comando principal desde el decodificador para solicitar datos.
-// @port      ref_command    - Entrada, 8-bit,  Comando para solicitar el envío de una referencia. Tiene prioridad sobre `command`.
-// @port      pack_trigger       - Entrada, 1-bit,  Pulso de habilitación que inicia el proceso de empaquetado.
-// @port      i_sc              - Entrada, 16-bit, Dato de la corriente de los SC a empaquetar.
-// @port      v_sc              - Entrada, 16-bit, Dato de la tensión de los SC a empaquetar.
-// @port      i_bat             - Entrada, 16-bit, Dato de la corriente de LFP a empaquetar.
-// @port      v_bus             - Entrada, 16-bit, Dato de la tensión del bus a empaquetar.
-// @port      i_sc_ref          - Entrada, 32-bit, Dato de la referencia de corriente de los SC a empaquetar.
-// @port      v_sc_ref          - Entrada, 32-bit, Dato de la referencia de tensión de los SC a empaquetar.
-// @port      i_bat_ref         - Entrada, 32-bit, Dato de la referencia de corriente de la LFP a empaquetar.
-// @port      v_bus_ref         - Entrada, 32-bit, Dato de la referencia de tensión del bus a empaquetar.
-// @port      klv_packet         - Salida,  80-bit, Salida paralela del paquete KLV completo.
-// @port      klv_packet_len     - Salida,  8-bit,  Longitud total en bytes del paquete KLV generado.
-// @port      send_trigger - Salida,  1-bit,  Pulso para iniciar la transmisión en el módulo `klv_tx`.
+// @port      clk            - Entrada,  1-bit, Reloj del sistema.
+// @port      reset_n        - Entrada,  1-bit, Reset síncrono activo en bajo.
+// @port      data_command   - Entrada,  8-bit, Comando principal desde el decodificador para solicitar datos.
+// @port      ref_command    - Entrada,  8-bit, Comando para solicitar el envío de una referencia. Tiene prioridad sobre `command`.
+// @port      pack_trigger   - Entrada,  1-bit, Pulso de habilitación que inicia el proceso de empaquetado.
+// @port      i_sc           - Entrada, 16-bit, Dato de la corriente de los SC a empaquetar.
+// @port      v_sc           - Entrada, 16-bit, Dato de la tensión de los SC a empaquetar.
+// @port      i_bat          - Entrada, 16-bit, Dato de la corriente de LFP a empaquetar.
+// @port      v_bus          - Entrada, 16-bit, Dato de la tensión del bus a empaquetar.
+// @port      i_sc_ref       - Entrada, 32-bit, Dato de la referencia de corriente de los SC a empaquetar.
+// @port      v_sc_ref       - Entrada, 32-bit, Dato de la referencia de tensión de los SC a empaquetar.
+// @port      i_bat_ref      - Entrada, 32-bit, Dato de la referencia de corriente de la LFP a empaquetar.
+// @port      v_bus_ref      - Entrada, 32-bit, Dato de la referencia de tensión del bus a empaquetar.
+// @port      klv_packet     - Salida,  80-bit, Salida paralela del paquete KLV completo.
+// @port      klv_packet_len - Salida,   8-bit, Longitud total en bytes del paquete KLV generado.
+// @port      send_trigger   - Salida,   1-bit, Pulso para iniciar la transmisión en el módulo `klv_tx`.
 //======================================================================
 `timescale 1ns / 1ps
 

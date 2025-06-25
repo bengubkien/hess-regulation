@@ -31,16 +31,16 @@
 // a alto cuando el paquete completo ha sido enviado, sirviendo como señal de
 // "listo" para el módulo `klv_packer`.
 //
-// @port      clk           	- Entrada, 1-bit,  Reloj del sistema.
-// @port      reset_n       	- Entrada, 1-bit,  Reset síncrono activo en bajo.
-// @port      start_packet_tx - Entrada, 1-bit,  "Initiate Transmit". Un pulso inicia la transmisión de un nuevo paquete.
-// @port      uart_tx_active  - Entrada, 1-bit,  Señal desde `uart_tx` que indica que está ocupado.
-// @port      uart_tx_done    - Entrada, 1-bit,  Pulso desde `uart_tx` que indica que ha terminado de enviar un byte.
+// @port      clk           	- Entrada,  1-bit, Reloj del sistema.
+// @port      reset_n       	- Entrada,  1-bit, Reset síncrono activo en bajo.
+// @port      start_packet_tx - Entrada,  1-bit, "Initiate Transmit". Un pulso inicia la transmisión de un nuevo paquete.
+// @port      uart_tx_active  - Entrada,  1-bit, Señal desde `uart_tx` que indica que está ocupado.
+// @port      uart_tx_done    - Entrada,  1-bit, Pulso desde `uart_tx` que indica que ha terminado de enviar un byte.
 // @port      klv_packet     	- Entrada, 80-bit, El paquete KLV completo a transmitir.
-// @port      klv_packet_len 	- Entrada, 8-bit,  La longitud en bytes del paquete actual.
-// @port      data_valid      - Salida,  1-bit,  "data_validite". Pulso de habilitación para el `uart_tx` (equivalente a su `i_Tx_DV`).
-// @port      packet_tx_done  - Salida,  1-bit,  Indica que todos los bytes del paquete han sido enviados. Se mantiene en '1' en estado de reposo.
-// @port      klv_tx_byte 		- Salida,  8-bit,  El byte actual del paquete que se está enviando al `uart_tx`.
+// @port      klv_packet_len 	- Entrada,  8-bit, La longitud en bytes del paquete actual.
+// @port      data_valid      - Salida ,  1-bit, "data_validite". Pulso de habilitación para el `uart_tx` (equivalente a su `i_Tx_DV`).
+// @port      packet_tx_done  - Salida ,  1-bit, Indica que todos los bytes del paquete han sido enviados. Se mantiene en '1' en estado de reposo.
+// @port      klv_tx_byte 		- Salida ,  8-bit, El byte actual del paquete que se está enviando al `uart_tx`.
 //======================================================================
 
 `timescale 1ns / 1ps
