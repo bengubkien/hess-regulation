@@ -505,12 +505,18 @@ module boost (
   assign ARDUINO_IO[12] = (SW[6]) ? pwm1A : 1'b0;  // D_1
   assign ARDUINO_IO[11] = (SW[7]) ? pwm2B : 1'b0;  // 1-D_2
   assign ARDUINO_IO[10] = (SW[7]) ? pwm2A : 1'b0;  // D_2
+  
+  
+//--------------------------------------------------------------------
+// Subsistema del display
+//--------------------------------------------------------------------
 
+// Este módulo gestiona toda la lógica de los display de 7 segmentos.
 display_subsystem DISPLAY_INST (
-    .i_clk(loop_clk),
-    .i_display_select(SW[2:0]),
-    .i_unit_select(SW[1]),
-    .i_dp_select(SW[0]),
+    .clk(loop_clk),
+    .display_select(SW[2:0]),
+    .unit_select(SW[1]),
+    .decimal_point_select(SW[0]),
     .data_0(I_sc_filt),
     .data_1(Isc_ref_input_pi),
     .data_2(V_bus_filt),
@@ -519,12 +525,12 @@ display_subsystem DISPLAY_INST (
     .data_5(Ibat_ref_input_pi),
     .data_6(V_sc_filt),
     .data_7(V_sc_ref),
-    .o_hex_display_0(HEX0),
-    .o_hex_display_1(HEX1),
-    .o_hex_display_2(HEX2),
-    .o_hex_display_3(HEX3),
-    .o_hex_display_4(HEX4),
-    .o_hex_display_5(HEX5)
+    .display_hex_0(HEX0),
+    .display_hex_1(HEX1),
+    .display_hex_2(HEX2),
+    .display_hex_3(HEX3),
+    .display_hex_4(HEX4),
+    .display_hex_5(HEX5)
 );
 
 endmodule
