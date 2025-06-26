@@ -1,14 +1,14 @@
 Info: Starting: Create block symbol file (.bsf)
-Info: qsys-generate D:\Downloads\DE10-Lite\DE10-Lite_v.2.1.0_SystemCD\Demonstrations\ADC_PWM\adc_qsys.qsys --block-symbol-file --output-directory=D:\Downloads\DE10-Lite\DE10-Lite_v.2.1.0_SystemCD\Demonstrations\ADC_PWM\adc_qsys --family="MAX 10" --part=10M50DAF484C7G
-Progress: Loading ADC_PWM/adc_qsys.qsys
+Info: qsys-generate C:\Users\Benjamin\Documents\Posgrado\boost-fw\ip\adc_qsys.qsys --block-symbol-file --output-directory=C:\Users\Benjamin\Documents\Posgrado\boost-fw\ip\adc_qsys --family="MAX 10" --part=10M50DAF484C7G
+Progress: Loading ip/adc_qsys.qsys
 Progress: Reading input file
-Progress: Adding altpll_sys [altpll 21.1]
+Progress: Adding altpll_sys [altpll 23.1]
 Progress: Parameterizing module altpll_sys
-Progress: Adding clk_50 [clock_source 21.1]
+Progress: Adding clk_50 [clock_source 23.1]
 Progress: Parameterizing module clk_50
-Progress: Adding clock_bridge_sys [altera_clock_bridge 21.1]
+Progress: Adding clock_bridge_sys [altera_clock_bridge 23.1]
 Progress: Parameterizing module clock_bridge_sys
-Progress: Adding modular_adc_0 [altera_modular_adc 21.1]
+Progress: Adding modular_adc_0 [altera_modular_adc 23.1]
 Progress: Parameterizing module modular_adc_0
 Progress: Building connections
 Progress: Parameterizing connections
@@ -20,16 +20,16 @@ Info: qsys-generate succeeded.
 Info: Finished: Create block symbol file (.bsf)
 Info: 
 Info: Starting: Create HDL design files for synthesis
-Info: qsys-generate D:\Downloads\DE10-Lite\DE10-Lite_v.2.1.0_SystemCD\Demonstrations\ADC_PWM\adc_qsys.qsys --synthesis=VERILOG --output-directory=D:\Downloads\DE10-Lite\DE10-Lite_v.2.1.0_SystemCD\Demonstrations\ADC_PWM\adc_qsys\synthesis --family="MAX 10" --part=10M50DAF484C7G
-Progress: Loading ADC_PWM/adc_qsys.qsys
+Info: qsys-generate C:\Users\Benjamin\Documents\Posgrado\boost-fw\ip\adc_qsys.qsys --synthesis=VERILOG --output-directory=C:\Users\Benjamin\Documents\Posgrado\boost-fw\ip\adc_qsys\synthesis --family="MAX 10" --part=10M50DAF484C7G
+Progress: Loading ip/adc_qsys.qsys
 Progress: Reading input file
-Progress: Adding altpll_sys [altpll 21.1]
+Progress: Adding altpll_sys [altpll 23.1]
 Progress: Parameterizing module altpll_sys
-Progress: Adding clk_50 [clock_source 21.1]
+Progress: Adding clk_50 [clock_source 23.1]
 Progress: Parameterizing module clk_50
-Progress: Adding clock_bridge_sys [altera_clock_bridge 21.1]
+Progress: Adding clock_bridge_sys [altera_clock_bridge 23.1]
 Progress: Parameterizing module clock_bridge_sys
-Progress: Adding modular_adc_0 [altera_modular_adc 21.1]
+Progress: Adding modular_adc_0 [altera_modular_adc 23.1]
 Progress: Parameterizing module modular_adc_0
 Progress: Building connections
 Progress: Parameterizing connections
