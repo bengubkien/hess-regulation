@@ -142,10 +142,7 @@ module boost (
   wire signed [      31:0] V_bus_filt;  // Tensión filtrada del bus DC.
 
   // Señales de referencia
-  wire signed [      31:0] I_sc_ref;  // Referencia de corriente para el convertidor 1 (SC).
-  wire signed [      31:0] I_bat_ref;  // Referencia de corriente para el convertidor 2 (Batería).
-  wire signed [      31:0] V_sc_ref;  // Referencia de tensión para el lazo del SC.
-  wire signed [      31:0] V_bus_ref;  // Referencia de tensión para el bus DC.
+
 
   // Señales del lazo de control  
   wire signed [      31:0] I_sc_ref_pi;
@@ -165,18 +162,6 @@ module boost (
   wire                     V2D_sign;  // Signo de la variable a visualizar.
   wire        [       3:0] disp_sign;  // Dígito para mostrar el signo ('-' o nada).
   wire        [       3:0] disp_unit;  // Dígito para mostrar la unidad ('A' o 'U').
-
-  // Señales para comunicación (UART/KLV)
-  wire                     wr;  // Habilitación de escritura para el buffer de transmisión UART.
-  wire        [       7:0] wr_data;  // Dato a transmitir por UART.
-  wire        [       7:0] rd_data;  // Dato recibido por UART.
-  wire                     rxDV;  // Indicador de dato válido recibido por UART.
-  wire                     init_tx;  // Señal para iniciar una transmisión KLV.
-  wire                     bytes_sent;  // Indicador de que un paquete KLV ha sido enviado.
-  wire        [       7:0] Rx_command;  // Comando decodificado desde el paquete KLV recibido.
-  wire        [       7:0] tx_ref;  // Comando de referencia a enviar en paquete KLV.
-  wire        [(10*8)-1:0] wr_stream_klv;  // Buffer con el paquete KLV a transmitir.
-  wire        [       7:0] klv_len;  // Longitud del paquete KLV.
 
 
   //=======================================================
@@ -348,78 +333,47 @@ module boost (
   // Módulo de comunicación (UART/KLV)
   //--------------------------------------------------------------------
 
-  // Receptor UART
-  uart_rx #(
-      .CLKS_PER_BIT(54)
-  ) rx (
-      .clk(MAX10_CLK1_50),
-      .serial_data(ARDUINO_IO[0]),
-      .data_valid(rxDV),
-      .received_byte(rd_data)
-  );
+// Las señales de referencia siguen siendo necesarias para conectar
+// el subsistema de comunicación con el de control.
+wire signed [31:0] I_sc_ref;
+wire signed [31:0] I_bat_ref;
+wire signed [31:0] V_sc_ref;
+wire signed [31:0] V_bus_ref;
 
-  // Decodificador de UART y gestión de referencias ---
-  uart_rx_decoder RX_DECODER_INST (
-      .clk(loop_clk),
-      .clk_50(MAX10_CLK1_50),
-      .reset_n(SW[8]),
-      .ref_load(KEY[0]),
-      .data_valid(rxDV),
-      .ref_sent(bytes_sent),
-      .received_byte(rd_data),
-      .rx_command(Rx_command),
-      .tx_ref(tx_ref),
-      .i_sc_ref(I_sc_ref),
-      .i_bat_ref(I_bat_ref),
-      .v_sc_ref(V_sc_ref),
-      .v_bus_ref(V_bus_ref)
-  );
+// ... (Instanciaciones de adc_controller, processing_subsystem, etc.) ...
 
-  // Empaquetador de datos en formato KLV para transmisión
-  klv_packer KLV_PACK_INST (
-      .clk(loop_clk),
-      .reset_n(SW[8]),
-      .data_command(Rx_command),
-      .ref_command(tx_ref),
-      .pack_trigger(bytes_sent),
-      .i_sc(ch1),
-      .v_sc(ch2),
-      .i_bat(ch3),
-      .v_bus(ch4),
-      .i_sc_ref(I_sc_ref),
-      .v_sc_ref(V_sc_ref),
-      .i_bat_ref(I_bat_ref),
-      .v_bus_ref(V_bus_ref),
-      .klv_packet(wr_stream_klv),
-      .klv_packet_len(klv_len),
-      .send_trigger(init_tx)
-  );
+//--------------------------------------------------------------------
+// Subsistema de Comunicación
+//--------------------------------------------------------------------
+// Este bloque encapsula toda la lógica UART y KLV.
+communication_subsystem COMMS_INST (
+    // --- Entradas de Control y Reloj ---
+    .i_clk_50mhz(MAX10_CLK1_50),
+    .i_loop_clk(loop_clk),
+    .i_comms_enable(SW[8]),
+    .i_ref_load_trigger(KEY[0]),
 
-  // Gestor de transmisión del paquete KLV
-  klv_tx KLV_TX_INST (
-      .clk(MAX10_CLK1_50),
-      .reset_n(SW[8]),
-      .start_packet_tx(init_tx),
-      .uart_tx_active(),
-      .uart_tx_done(),
-      .klv_packet(wr_stream_klv),
-      .klv_packet_len(klv_len),
-      .data_valid(wr),
-      .packet_tx_done(bytes_sent),
-      .klv_tx_byte(wr_data)
-  );
+    // --- Interfaz Física UART ---
+    .i_uart_rx_pin(ARDUINO_IO[0]),
+    .o_uart_tx_pin(ARDUINO_IO[1]),
 
-  // Transmisor UART
-  uart_tx #(
-      .CLKS_PER_BIT(54)
-  ) tx (
-      .clk(MAX10_CLK1_50),
-      .data_valid(wr),
-      .byte_to_send(wr_data),
-      .tx_active(),
-      .serial_data(ARDUINO_IO[1]),
-      .tx_done()
-  );
+    // --- Datos de entrada para transmitir ---
+    .i_adc_ch1(ch1),
+    .i_adc_ch2(ch2),
+    .i_adc_ch3(ch3),
+    .i_adc_ch4(ch4),
+    .i_isc_ref_in(I_sc_ref),   // Se conecta la referencia actual para poder enviarla
+    .i_vsc_ref_in(V_sc_ref),
+    .i_ibat_ref_in(I_bat_ref),
+    .i_vbus_ref_in(V_bus_ref),
+
+    // --- Salidas de Referencias actualizadas ---
+    .o_isc_ref(I_sc_ref),     // La salida actualiza el wire de la referencia
+    .o_ibat_ref(I_bat_ref),
+    .o_vsc_ref(V_sc_ref),
+    .o_vbus_ref(V_bus_ref)
+);
+
 
   //--------------------------------------------------------------------
   // Lógica de salidas y visualización
@@ -459,4 +413,3 @@ module boost (
   );
 
 endmodule
->>>>>>> main
