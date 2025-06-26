@@ -130,38 +130,42 @@ module boost (
   wire pwm2A, pwm2B;  // Salidas PWM complementarias (D y 1-D) para el convertidor 2.
 
   // Señales medidas y filtradas
-  wire signed [      31:0] I_sc;  // Corriente medida del supercapacitor.
-  wire signed [      31:0] I_sc_filt;  // Corriente filtrada del supercapacitor.
-  wire signed [      31:0] I_bat;  // Corriente medida de la batería.
-  wire signed [      31:0] I_bat_filt;  // Corriente filtrada de la batería.
-  wire signed [      31:0] V_sc;  // Tensión medida del supercapacitor.
-  wire signed [      31:0] V_sc_filt;  // Tensión filtrada del supercapacitor.
-  wire signed [      31:0] V_bat;  // Tensión medida de la batería.
-  wire signed [      31:0] V_bat_filt;  // Tensión filtrada de la batería.
-  wire signed [      31:0] V_bus;  // Tensión medida del bus DC.
-  wire signed [      31:0] V_bus_filt;  // Tensión filtrada del bus DC.
+  wire signed [31:0] I_sc;  // Corriente medida del supercapacitor.
+  wire signed [31:0] I_sc_filt;  // Corriente filtrada del supercapacitor.
+  wire signed [31:0] I_bat;  // Corriente medida de la batería.
+  wire signed [31:0] I_bat_filt;  // Corriente filtrada de la batería.
+  wire signed [31:0] V_sc;  // Tensión medida del supercapacitor.
+  wire signed [31:0] V_sc_filt;  // Tensión filtrada del supercapacitor.
+  wire signed [31:0] V_bat;  // Tensión medida de la batería.
+  wire signed [31:0] V_bat_filt;  // Tensión filtrada de la batería.
+  wire signed [31:0] V_bus;  // Tensión medida del bus DC.
+  wire signed [31:0] V_bus_filt;  // Tensión filtrada del bus DC.
 
   // Señales de referencia
+  wire signed [31:0] I_sc_ref;
+  wire signed [31:0] I_bat_ref;
+  wire signed [31:0] V_sc_ref;
+  wire signed [31:0] V_bus_ref;
 
 
   // Señales del lazo de control  
-  wire signed [      31:0] I_sc_ref_pi;
-  wire signed [      31:0] Isc_ref_input_pi;
-  wire signed [      31:0] I_bat_ref_pi;
-  wire signed [      31:0] Ibat_ref_input_pi;
-  wire signed [      20:0] w_D_feedback1;
-  wire signed [      20:0] w_D_feedback2;
-  wire signed [      11:0] w_D_feedforward1;
-  wire signed [      11:0] w_D_feedforward2;
-  wire        [      11:0] d1;
-  wire        [      11:0] d2;
+  wire signed [31:0] I_sc_ref_pi;
+  wire signed [31:0] Isc_ref_input_pi;
+  wire signed [31:0] I_bat_ref_pi;
+  wire signed [31:0] Ibat_ref_input_pi;
+  wire signed [20:0] w_D_feedback1;
+  wire signed [20:0] w_D_feedback2;
+  wire signed [11:0] w_D_feedforward1;
+  wire signed [11:0] w_D_feedforward2;
+  wire        [11:0] d1;
+  wire        [11:0] d2;
 
   // Señales para visualización
-  wire signed [      31:0] Var2Disp;  // Variable seleccionada para mostrar en los 7-segmentos.
-  wire        [      15:0] V2D_abs;  // Valor absoluto de la variable a visualizar.
-  wire                     V2D_sign;  // Signo de la variable a visualizar.
-  wire        [       3:0] disp_sign;  // Dígito para mostrar el signo ('-' o nada).
-  wire        [       3:0] disp_unit;  // Dígito para mostrar la unidad ('A' o 'U').
+  wire signed [31:0] Var2Disp;  // Variable seleccionada para mostrar en los 7-segmentos.
+  wire        [15:0] V2D_abs;  // Valor absoluto de la variable a visualizar.
+  wire               V2D_sign;  // Signo de la variable a visualizar.
+  wire        [ 3:0] disp_sign;  // Dígito para mostrar el signo ('-' o nada).
+  wire        [ 3:0] disp_unit;  // Dígito para mostrar la unidad ('A' o 'U').
 
 
   //=======================================================
@@ -170,8 +174,8 @@ module boost (
 
   // Generación de reset del sistema 
   // Detecta el flanco de subida del pulsador KEY[1] para generar un pulso de reset.
-  reg                      sig_dly;
-  wire                     pe;
+  reg                sig_dly;
+  wire               pe;
 
   always @(posedge MAX10_CLK1_50) begin
     sig_dly <= KEY[1];
@@ -182,7 +186,7 @@ module boost (
   assign reset_n = ~pe;
 
   //=======================================================
-  //  Módulo de adquisición de datos (ADC)
+  //  Subsistema de adquisición de datos (ADC)
   //=======================================================
 
   wire [11:0] adc_channel_1;
@@ -328,51 +332,34 @@ module boost (
       .pwm_high(pwm2B)
   );
 
-
   //--------------------------------------------------------------------
-  // Módulo de comunicación (UART/KLV)
+  // Subsistema de comunicación
   //--------------------------------------------------------------------
 
-// Las señales de referencia siguen siendo necesarias para conectar
-// el subsistema de comunicación con el de control.
-wire signed [31:0] I_sc_ref;
-wire signed [31:0] I_bat_ref;
-wire signed [31:0] V_sc_ref;
-wire signed [31:0] V_bus_ref;
+  // Este bloque encapsula toda la lógica UART y KLV.
+  communication_subsystem COMMS_INST (
+      // Entradas de control y reloj
+      .clk(MAX10_CLK1_50),
+      .loop_clk(loop_clk),
+      .enable(SW[8]),
+      .ref_load_trigger(KEY[0]),
 
-// ... (Instanciaciones de adc_controller, processing_subsystem, etc.) ...
+      // Interfaz física UART
+      .uart_rx_pin(ARDUINO_IO[0]),
+      .uart_tx_pin(ARDUINO_IO[1]),
 
-//--------------------------------------------------------------------
-// Subsistema de Comunicación
-//--------------------------------------------------------------------
-// Este bloque encapsula toda la lógica UART y KLV.
-communication_subsystem COMMS_INST (
-    // --- Entradas de Control y Reloj ---
-    .i_clk_50mhz(MAX10_CLK1_50),
-    .i_loop_clk(loop_clk),
-    .i_comms_enable(SW[8]),
-    .i_ref_load_trigger(KEY[0]),
+      // Datos de entrada para transmitir
+      .adc_channel_1(adc_channel_1),
+      .adc_channel_2(adc_channel_1),
+      .adc_channel_3(adc_channel_1),
+      .adc_channel_4(adc_channel_1),
 
-    // --- Interfaz Física UART ---
-    .i_uart_rx_pin(ARDUINO_IO[0]),
-    .o_uart_tx_pin(ARDUINO_IO[1]),
-
-    // --- Datos de entrada para transmitir ---
-    .i_adc_ch1(ch1),
-    .i_adc_ch2(ch2),
-    .i_adc_ch3(ch3),
-    .i_adc_ch4(ch4),
-    .i_isc_ref_in(I_sc_ref),   // Se conecta la referencia actual para poder enviarla
-    .i_vsc_ref_in(V_sc_ref),
-    .i_ibat_ref_in(I_bat_ref),
-    .i_vbus_ref_in(V_bus_ref),
-
-    // --- Salidas de Referencias actualizadas ---
-    .o_isc_ref(I_sc_ref),     // La salida actualiza el wire de la referencia
-    .o_ibat_ref(I_bat_ref),
-    .o_vsc_ref(V_sc_ref),
-    .o_vbus_ref(V_bus_ref)
-);
+      // Salidas de referencias actualizadas
+      .i_sc_ref(I_sc_ref),   // La salida actualiza el wire de la referencia
+      .i_bat_ref(I_bat_ref),
+      .v_sc_ref(V_sc_ref),
+      .v_bus_ref(V_bus_ref)
+  );
 
 
   //--------------------------------------------------------------------
