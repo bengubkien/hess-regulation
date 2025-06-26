@@ -201,18 +201,18 @@ module boost (
   //  Módulo de adquisición de datos (ADC)
   //=======================================================
 
-  wire  [11:0] ch1  /* synthesis noprune */;
-  wire  [11:0] ch2  /* synthesis noprune */;
-  wire  [11:0] ch3  /* synthesis noprune */;
-  wire  [11:0] ch4  /* synthesis noprune */;
-  wire  [11:0] ch5  /* synthesis noprune */;
-
+  wire  [11:0] ch1;
+  wire  [11:0] ch2;
+  wire  [11:0] ch3;
+  wire  [11:0] ch4;
+  wire  [11:0] ch5;
+ 
 // Este bloque encapsula el IP del ADC y su lógica de control,
 // proporcionando directamente las lecturas de cada canal.
-adc_controller ADC_CONTROLLER_INST (
-    .i_clk_50mhz(MAX10_CLK1_50),
+acquisition_subsystem ACQUISITION_SUBSYSTEM (
+    .clk(MAX10_CLK1_50),
     .i_reset_n(reset_n),
-    .o_sampling_clk(sys_clk),
+    .sampling_clk(sys_clk),
     .o_adc_ch1(ch1),
     .o_adc_ch2(ch2),
     .o_adc_ch3(ch3),

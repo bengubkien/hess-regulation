@@ -1,6 +1,6 @@
 //======================================================================
 //
-// @file       adc_controller.v
+// @file       acquisition_subsystem.v
 // @brief      Controlador para el IP del ADC modular de Intel MAX10.
 //             Encapsula la lógica de secuenciación y demultiplexación.
 //
@@ -11,7 +11,7 @@
 
 
 //======================================================================
-// @module    adc_controller
+// @module    acquisition_subsystem
 // @brief     Gestiona el IP del ADC y proporciona las lecturas de los canales.
 //
 // @details
@@ -30,22 +30,21 @@
 // directamente el último valor convertido de cada canal sin preocuparse por
 // la gestión del ADC.
 //
-// @port      i_clk_50mhz      - Entrada, 1-bit,  Reloj principal del sistema (50 MHz) para el IP del ADC.
+// @port      clk      - Entrada, 1-bit,  Reloj principal del sistema (50 MHz) para el IP del ADC.
 // @port      i_reset_n        - Entrada, 1-bit,  Reset síncrono activo en bajo.
-// @port      o_sampling_clk   - Salida,  1-bit,  Reloj de salida del ADC, sincronizado con las respuestas.
+// @port      sampling_clk   - Salida,  1-bit,  Reloj de salida del ADC, sincronizado con las respuestas.
 // @port      o_adc_ch1 a o_adc_ch5 - Salida, 12-bit, Último valor crudo leído de cada canal del ADC.
 //======================================================================
-`timescale 1ns / 1ps
 
-module adc_controller (
-    input               i_clk_50mhz,
+module acquisition_subsystem (
+    input               clk,
     input               i_reset_n,
-	 output					o_sampling_clk,
+	 output					sampling_clk /* synthesis noprune */,
     output     [11:0]   o_adc_ch1,
     output     [11:0]   o_adc_ch2,
     output     [11:0]   o_adc_ch3,
     output     [11:0]   o_adc_ch4,
-    output     [11:0]   o_adc_ch5
+    output     [11:0]   o_adc_ch5 
 );
 
     //----------- Señales de Interfaz con el IP del ADC -----------
@@ -67,11 +66,11 @@ module adc_controller (
     reg [2:0] r_seq_channel = 3'b000; // Canal actual en la secuencia de solicitud
 
     // Registros de salida para cada canal
-    reg [11:0] r_adc_ch1; /* synthesis noprune */
-    reg [11:0] r_adc_ch2; /* synthesis noprune */
-    reg [11:0] r_adc_ch3; /* synthesis noprune */
-    reg [11:0] r_adc_ch4; /* synthesis noprune */
-    reg [11:0] r_adc_ch5; /* synthesis noprune */
+    reg [11:0] r_adc_ch1;
+    reg [11:0] r_adc_ch2;
+    reg [11:0] r_adc_ch3;
+    reg [11:0] r_adc_ch4;
+    reg [11:0] r_adc_ch5;
 	 
 	 wire w_sys_clk;
 
@@ -79,7 +78,7 @@ module adc_controller (
     // Instanciación del IP Core del ADC
     //--------------------------------------------------------------------
     adc_qsys u0 (
-        .clk_clk(i_clk_50mhz),
+        .clk_clk(clk),
         .reset_reset_n(i_reset_n),
         .modular_adc_0_command_valid(w_adc_cmd_valid),
         .modular_adc_0_command_channel(w_adc_cmd_channel),
@@ -145,7 +144,7 @@ module adc_controller (
     assign o_adc_ch4 = r_adc_ch4;
     assign o_adc_ch5 = r_adc_ch5;
 	 
-	     assign o_sampling_clk = w_sys_clk;
+	     assign sampling_clk = w_sys_clk;
 
 
 endmodule
