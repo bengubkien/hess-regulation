@@ -87,7 +87,7 @@ module display_subsystem (
   // 1. Multiplexor para seleccionar la variable a visualizar.
   mux_display MUX_DISPLAY (
       .clk(clk),
-      .select(i_display_select),
+      .select(display_select),
       .data_1(data_0),
       .data_2(data_1),
       .data_3(data_2),
@@ -96,15 +96,15 @@ module display_subsystem (
       .data_6(data_5),
       .data_7(data_6),
       .data_8(data_7),
-      .data_selected(w_selected_data)
+      .data_selected(selected_data)
   );
 
   // 2. Formatear el dato seleccionado (escalar, obtener absoluto y signo).
-  abs_sign_extractor DATA_FORMATTER (
+  abs_sign_extractor ABS_SIGN_EXTRACTOR (
       .clk(clk),
-      .data_signed(w_selected_data),
-      .data_abs(w_abs_data),
-      .data_sign(w_data_is_positive)
+      .data_signed(selected_data),
+      .data_abs(data_abs),
+      .data_sign(data_sign)
   );
 
   // 3. Generar los códigos hexadecimales para los displays de signo y unidad.
@@ -116,25 +116,25 @@ module display_subsystem (
   // 4. Decodificar el valor absoluto en dígitos BCD y controlar los decodificadores de 7 segmentos.
   seg7_decoder DECODER_DIGIT_3 (  // Dígito de miles
       .clk(clk),
-      .hex_digit((w_abs_data >> 4) / 1000),
+      .hex_digit((data_abs >> 4) / 1000),
       .seg7_digit(display_hex_4[6:0])
   );
 
   seg7_decoder DECODER_DIGIT_2 (  // Dígito de centenas
       .clk(clk),
-      .hex_digit(((w_abs_data >> 4) / 100) % 10),
+      .hex_digit(((data_abs >> 4) / 100) % 10),
       .seg7_digit(display_hex_3[6:0])
   );
 
   seg7_decoder DECODER_DIGIT_1 (  // Dígito de decenas
       .clk(clk),
-      .hex_digit(((w_abs_data >> 4) / 10) % 10),
+      .hex_digit(((data_abs >> 4) / 10) % 10),
       .seg7_digit(display_hex_2[6:0])
   );
 
   seg7_decoder DECODER_DIGIT_0 (  // Dígito de unidades
       .clk(clk),
-      .hex_digit((w_abs_data >> 4) % 10),
+      .hex_digit((data_abs >> 4) % 10),
       .seg7_digit(display_hex_1[6:0])
   );
 
@@ -154,9 +154,9 @@ module display_subsystem (
   assign display_hex_5[7] = 1'b1;  // DP del display de signo siempre apagado.
   assign display_hex_4[7] = 1'b1;  // DP del display de miles siempre apagado.
   // DP entre centenas y decenas (se activa para valores < 100).
-  assign display_hex_3[7] = (w_selected_data < $signed({16'sd100, 16'sd0})) ? 1'b0 : 1'b1;
+  assign display_hex_3[7] = (selected_data < $signed({16'sd100, 16'sd0})) ? 1'b0 : 1'b1;
   // DP entre decenas y unidades (se activa para valores >= 100).
-  assign display_hex_2[7] = (w_selected_data >= $signed({16'sd100, 16'sd0})) ? 1'b0 : 1'b1;
+  assign display_hex_2[7] = (selected_data >= $signed({16'sd100, 16'sd0})) ? 1'b0 : 1'b1;
   assign display_hex_1[7] = 1'b1;  // DP del display de unidades siempre apagado.
   // DP del display de unidad controlado por switch.
   assign display_hex_0[7] = ~decimal_point_select;

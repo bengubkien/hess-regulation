@@ -41,7 +41,7 @@
 // @port      v_sc           	- Entrada, 32-bit, Tensión de entrada del convertidor (ej. supercapacitor) en formato sfix32_En20.
 // @port      v_bus_ref      	- Entrada, 32-bit, Tensión de salida de referencia (bus DC) en formato sfix32_En20.
 // @port      enable          - Entrada, 1-bit,  Habilita la salida de feedforward (1: Habilitado, 0: Salida es cero).
-// @port      o_D_feedforward - Salida,  12-bit, Componente de prealimentación del ciclo de trabajo en formato ufix12_En12.
+// @port      control_action  - Salida,  12-bit, Componente de prealimentación del ciclo de trabajo en formato ufix12_En12.
 //======================================================================
 
 `timescale 1 ns / 1 ns
@@ -79,6 +79,7 @@ module feedforward_voltage (
 
   // 1. Preparar el denominador para la división (v_bus_ref)
   // Se ajusta el formato de punto fijo de v_bus_ref.
+  assign Data_Type_Conversion1_out1 = {{15{v_bus_ref[31]}}, v_bus_ref[31:15]};
   assign Sum1_sub_cast = {Data_Type_Conversion1_out1[16:0], 15'b000000000000000};
   assign Sum1_out1 = Sum1_sub_cast - v_sc;
 
@@ -115,7 +116,7 @@ module feedforward_voltage (
   assign Data_Type_Conversion2_out1 = Divide2_out1[14:3];
 
   // 5. Habilitar o deshabilitar la salida de feedforward
-  assign o_D_feedforward = (enable) ? Data_Type_Conversion2_out1 : 12'b0000_0000_0000;
+  assign control_action = (enable) ? Data_Type_Conversion2_out1 : 12'b0000_0000_0000;
 
 endmodule
 

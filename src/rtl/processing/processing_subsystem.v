@@ -78,27 +78,27 @@ module processing_subsystem (
   //--------------------------------------------------------------------
 
   // Canal 1: Corriente del supercapacitor (i_sc)
-  scaler_sc_current(
+  scaler_sc_current SCALER_I_SC_INST(
       .i_sc_raw(adc_ch_1_raw), .i_sc_scaled(i_sc_scaled)
   );
 
   // Canal 2: Tensión del bus (v_bus)
-  scaler_load_voltage(
+  scaler_load_voltage SCALER_V_BUS_INST(
       .v_bus_raw(adc_ch_2_raw), .v_bus_scaled(v_bus_scaled)
   );
 
   // Canal 3: Corriente de la batería (i_bat)
-  scaler_bat_current(
+  scaler_bat_current SCALER_I_BAT_INST(
       .i_bat_raw(adc_ch_3_raw), .i_bat_scaled(i_bat_scaled)
   );
 
   // Canal 4: Tensión del supercapacitor (v_sc)
-  scaler_sc_voltage(
+  scaler_sc_voltage SCALER_V_SC_INST(
       .v_sc_raw(adc_ch_4_raw), .v_sc_scaled(v_sc_scaled)
   );
 
   // Canal 5: Tensión de la Batería (V_bat)	 
-  scaler_bat_voltage(
+  scaler_bat_voltage SCALER_V_BAT_INST(
       .v_bat_raw(adc_ch_5_raw), .v_bat_scaled(v_bat_scaled)
   );
 
@@ -106,35 +106,35 @@ module processing_subsystem (
   // Etapa 2: Filtrado Digital
   //--------------------------------------------------------------------
 
-  iir_filter FILTER_I_SC (
+  iir_filter FILTER_I_SC_INST (
       .clk(clk),
       .reset(~reset_n),
       .signal(i_sc_scaled),
       .filtered_signal(i_sc_filtered)
   );
 
-  iir_filter FILTER_V_BUS (
+  iir_filter FILTER_V_BUS_INST (
       .clk(clk),
       .reset(~reset_n),
       .signal(v_bus_scaled),
       .filtered_signal(v_bus_filtered)
   );
 
-  iir_filter FILTER_I_BAT (
+  iir_filter FILTER_I_BAT_INST (
       .clk(clk),
       .reset(~reset_n),
       .signal(i_bat_scaled),
       .filtered_signal(i_bat_filtered)
   );
 
-  iir_filter FILTER_V_SC (
+  iir_filter FILTER_V_SC_INST (
       .clk(clk),
       .reset(~reset_n),
       .signal(v_sc_scaled),
       .filtered_signal(v_sc_filtered)
   );
 
-  iir_filter FILTER_V_BAT (
+  iir_filter FILTER_V_BAT_INST (
       .clk(clk),
       .reset(~reset_n),
       .signal(v_bat_scaled),

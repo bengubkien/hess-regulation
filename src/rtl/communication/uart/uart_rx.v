@@ -113,7 +113,7 @@ module uart_rx #(
             r_SM_Main <= s_IDLE;  // Falso bit de inicio, vuelve a esperar.
           end
         end else begin
-          r_Clock_Count <= r_Clock_Count  + 1;
+          r_Clock_Count <= r_Clock_Count  + 9'd1;
           r_SM_Main     <= s_RX_START_BIT    ;
         end
       end
@@ -121,7 +121,7 @@ module uart_rx #(
       // Muestrea cada bit de datos en su punto medio.
       s_RX_DATA_BITS: begin
         if (r_Clock_Count < CLKS_PER_BIT - 1) begin
-          r_Clock_Count <= r_Clock_Count  + 1;
+          r_Clock_Count <= r_Clock_Count  + 9'd1;
           r_SM_Main     <= s_RX_DATA_BITS    ;
         end else begin
           r_Clock_Count          <= 0        ;
@@ -129,7 +129,7 @@ module uart_rx #(
 
           // Comprueba si ya se han recibido todos los bits.
           if (r_Bit_Index < 7) begin
-            r_Bit_Index <= r_Bit_Index    + 1;
+            r_Bit_Index <= r_Bit_Index    + 3'd1;
             r_SM_Main   <= s_RX_DATA_BITS    ;
           end else begin
             r_Bit_Index <= 0            ;
@@ -141,7 +141,7 @@ module uart_rx #(
       // Espera la duración del bit de parada y verifica que la línea esté en alto.
       s_RX_STOP_BIT: begin
         if (r_Clock_Count < CLKS_PER_BIT - 1) begin
-          r_Clock_Count <= r_Clock_Count + 1;
+          r_Clock_Count <= r_Clock_Count + 9'd1;
           r_SM_Main     <= s_RX_STOP_BIT    ;
         end else begin
           // El bit de parada debe ser '1'. Si no lo es, la trama es inválida,

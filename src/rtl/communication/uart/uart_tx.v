@@ -100,7 +100,7 @@ module uart_tx #(
 
         // Espera CLKS_PER_BIT ciclos para completar la duración del bit.
         if (r_Clock_Count < CLKS_PER_BIT - 1) begin
-          r_Clock_Count <= r_Clock_Count  + 1;
+          r_Clock_Count <= r_Clock_Count  + 9'd1;
           r_SM_Main     <= s_TX_START_BIT    ;
         end else begin
           r_Clock_Count <= 0                 ;
@@ -113,14 +113,14 @@ module uart_tx #(
         serial_data <= r_Tx_Data[r_Bit_Index];
 
         if (r_Clock_Count < CLKS_PER_BIT - 1) begin
-          r_Clock_Count <= r_Clock_Count  + 1;
+          r_Clock_Count <= r_Clock_Count  + 9'd1;
           r_SM_Main     <= s_TX_DATA_BITS    ;
         end else begin
           r_Clock_Count <= 0;
 
           // Comprueba si ya se han enviado todos los bits.
           if (r_Bit_Index < 7) begin
-            r_Bit_Index <= r_Bit_Index    + 1;
+            r_Bit_Index <= r_Bit_Index    + 3'd1;
             r_SM_Main   <= s_TX_DATA_BITS    ;
           end else begin
             r_Bit_Index <= 0            ;
@@ -134,7 +134,7 @@ module uart_tx #(
         serial_data <= 1'b1;
 
         if (r_Clock_Count < CLKS_PER_BIT - 1) begin
-          r_Clock_Count <= r_Clock_Count + 1;
+          r_Clock_Count <= r_Clock_Count + 9'd1;
           r_SM_Main     <= s_TX_STOP_BIT    ;
         end else begin
           r_Tx_Done     <= 1'b1     ;

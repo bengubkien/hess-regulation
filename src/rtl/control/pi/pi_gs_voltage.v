@@ -103,9 +103,9 @@ module pi_gs_voltage (
   // Instanciación de los módulos de cálculo de ganancias (GS)
   //------------------------------------------------------------------
 
-  proportional_gain(
+  proportional_gain PROPORTIONAL_GAIN_INST(
       .inductor_current(i_sc), .proportional_gain(Kp_out)
-  ); integral_gain(
+  ); integral_gain INTEGRAL_GAIN_INST(
       .inductor_current(i_sc), .integral_gain(Ki_out)
   );
 

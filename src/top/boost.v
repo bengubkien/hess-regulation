@@ -130,15 +130,10 @@ module boost (
   wire pwm2A, pwm2B;  // Salidas PWM complementarias (D y 1-D) para el convertidor 2.
 
   // Señales medidas y filtradas
-  wire signed [31:0] I_sc;  // Corriente medida del supercapacitor.
   wire signed [31:0] I_sc_filt;  // Corriente filtrada del supercapacitor.
-  wire signed [31:0] I_bat;  // Corriente medida de la batería.
   wire signed [31:0] I_bat_filt;  // Corriente filtrada de la batería.
-  wire signed [31:0] V_sc;  // Tensión medida del supercapacitor.
   wire signed [31:0] V_sc_filt;  // Tensión filtrada del supercapacitor.
-  wire signed [31:0] V_bat;  // Tensión medida de la batería.
   wire signed [31:0] V_bat_filt;  // Tensión filtrada de la batería.
-  wire signed [31:0] V_bus;  // Tensión medida del bus DC.
   wire signed [31:0] V_bus_filt;  // Tensión filtrada del bus DC.
 
   // Señales de referencia
@@ -146,7 +141,6 @@ module boost (
   wire signed [31:0] I_bat_ref;
   wire signed [31:0] V_sc_ref;
   wire signed [31:0] V_bus_ref;
-
 
   // Señales del lazo de control  
   wire signed [31:0] I_sc_ref_pi;
@@ -159,13 +153,13 @@ module boost (
   wire signed [11:0] w_D_feedforward2;
   wire        [11:0] d1;
   wire        [11:0] d2;
-
-  // Señales para visualización
-  wire signed [31:0] Var2Disp;  // Variable seleccionada para mostrar en los 7-segmentos.
-  wire        [15:0] V2D_abs;  // Valor absoluto de la variable a visualizar.
-  wire               V2D_sign;  // Signo de la variable a visualizar.
-  wire        [ 3:0] disp_sign;  // Dígito para mostrar el signo ('-' o nada).
-  wire        [ 3:0] disp_unit;  // Dígito para mostrar la unidad ('A' o 'U').
+  
+  // Señales de adquisición de datos
+  wire [11:0] adc_channel_1;
+  wire [11:0] adc_channel_2;
+  wire [11:0] adc_channel_3;
+  wire [11:0] adc_channel_4;
+  wire [11:0] adc_channel_5;
 
 
   //=======================================================
@@ -189,12 +183,6 @@ module boost (
   //  Subsistema de adquisición de datos (ADC)
   //=======================================================
 
-  wire [11:0] adc_channel_1;
-  wire [11:0] adc_channel_2;
-  wire [11:0] adc_channel_3;
-  wire [11:0] adc_channel_4;
-  wire [11:0] adc_channel_5;
-
   // Este bloque encapsula el IP del ADC y su lógica de control,
   // proporcionando directamente las lecturas de cada canal.
   acquisition_subsystem ACQUISITION_SUBSYSTEM_INST (
@@ -209,7 +197,7 @@ module boost (
   );
 
   // Relojes PWM y Control
-  pwm_clk PWM_CLK (
+  pwm_clk PWM_CLK_INST (
       .areset(~reset_n),
       .inclk0(MAX10_CLK1_50),
       .c0(pwm_clk),  // Reloj PWM Counter
@@ -222,7 +210,7 @@ module boost (
 
   // Este bloque toma las señales crudas del ADC, las convierte a unidades
   // físicas en punto fijo y las filtra para eliminar el ruido.
-  processing_subsystem PROCESSING_SUBSYSTEM (
+  processing_subsystem PROCESSING_SUBSYSTEM_INST (
       .clk           (loop_clk),
       .reset_n       (reset_n),
       .adc_ch_1_raw  (adc_channel_1),  // Corresponde a i_sc
@@ -246,7 +234,7 @@ module boost (
   assign Ibat_ref_input_pi = (SW[4]) ? I_bat_ref_pi : I_bat_ref;
 
   // Lazo de control de tensión del bus (genera referencia de corriente para convertidor 1)
-  pi_gs_voltage PI_V_BUS (
+  pi_gs_voltage PI_V_BUS_INST (
       .clk(loop_clk),
       .reset_n(SW[3]),
       .gain_scheduling_en(SW[9]),
@@ -257,7 +245,7 @@ module boost (
   );
 
   // Lazo de control de corriente del convertidor 1 (SC)
-  pi_current PI_I_SC (
+  pi_current PI_I_SC_INST (
       .clk(loop_clk),
       .reset_n(reset_n),
       .integral_action_en(1'b1),
@@ -267,7 +255,7 @@ module boost (
   );
 
   // Lazo de control de tensión de SC (genera referencia de corriente para convertidor 2)
-  pi_voltage PI_V_SC (
+  pi_voltage PI_V_SC_INST (
       .clk(loop_clk),
       .reset(SW[4]),
       .v_sc_ref(V_sc_ref),
@@ -276,7 +264,7 @@ module boost (
   );
 
   // Lazo de control de corriente del convertidor 2 (BAT)
-  pi_current PI_I_BAT (
+  pi_current PI_I_BAT_INST (
       .clk(loop_clk),
       .reset_n(reset_n),
       .integral_action_en(SW[8]),
@@ -286,13 +274,13 @@ module boost (
   );
 
   // Prealimentación (feed-forward) para ambos convertidores
-  feedforward_voltage FF_V_SC (
+  feedforward_voltage FF_V_SC_INST (
       .v_sc(V_sc_filt),
       .v_bus_ref(V_bus_ref),
       .enable(SW[5]),
       .control_action(w_D_feedforward1)
   );
-  feedforward_voltage FF_V_BUS (
+  feedforward_voltage FF_V_BUS_INST (
       .v_sc(V_bat_filt),
       .v_bus_ref(V_bus_ref),
       .enable(SW[5]),
@@ -300,12 +288,12 @@ module boost (
   );
 
   // Sumador para construir el ciclo de trabajo final
-  duty_cycle_calculator D_1 (
+  duty_cycle_calculator D_1_INST (
       .duty_cycle_ff(w_D_feedforward1),
       .duty_cycle_fb(w_D_feedback1),
       .duty_cycle_final(d1)
   );
-  duty_cycle_calculator D_2 (
+  duty_cycle_calculator D_2_INST (
       .duty_cycle_ff(w_D_feedforward2),
       .duty_cycle_fb(w_D_feedback2),
       .duty_cycle_final(d2)
@@ -315,7 +303,7 @@ module boost (
   // Generación de PWM
   //--------------------------------------------------------------------
 
-  pwm_generator PMW_1 (
+  pwm_generator PMW_1_INST (
       .pwm_clk(pwm_clk),
       .pwm_en(SW[6]),
       .duty_cycle(d1),
@@ -323,7 +311,7 @@ module boost (
       .pwm_low(pwm1A),
       .pwm_high(pwm1B)
   );
-  pwm_generator PWM_2 (
+  pwm_generator PWM_2_INST (
       .pwm_clk(pwm_clk),
       .pwm_en(SW[7]),
       .duty_cycle(d2),
@@ -337,7 +325,7 @@ module boost (
   //--------------------------------------------------------------------
 
   // Este bloque encapsula toda la lógica UART y KLV.
-  communication_subsystem COMMS_INST (
+  communication_subsystem COMMUNICATION_SUBSYSTEM_INST (
       // Entradas de control y reloj
       .clk(MAX10_CLK1_50),
       .loop_clk(loop_clk),
@@ -378,7 +366,7 @@ module boost (
   //--------------------------------------------------------------------
 
   // Este módulo gestiona toda la lógica de los display de 7 segmentos.
-  display_subsystem DISPLAY_INST (
+  display_subsystem DISPLAY_SUBSYSTEM_INST (
       .clk(loop_clk),
       .display_select(SW[2:0]),
       .unit_select(SW[1]),
