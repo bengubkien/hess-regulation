@@ -35,17 +35,17 @@
 
 
 module communication_subsystem(
-    input                  clk_50        ,
-    input                  clk           ,
-    input                  serial_data_rx,
-    input  wire            reset_n       ,
-    input  wire            ref_load      ,
-    input       [2*8-1:0]  i_sc          ,
-    input       [2*8-1:0]  v_sc          ,
-    input       [2*8-1:0]  i_bat         ,
-    input       [2*8-1:0]  v_bus         ,
+    input                  clk_50         ,
+    input                  clk            ,
+    input                  serial_data_rx ,
+    input  wire            reset_n        ,
+    input  wire            ref_load       ,
+    input       [2*8-1:0]  i_sc           ,
+    input       [2*8-1:0]  v_sc           ,
+    input       [2*8-1:0]  i_bat          ,
+    input       [2*8-1:0]  v_bus          ,
 
-    output reg             serial_data_tx
+    output wire             serial_data_tx
 );
 
   //=======================================================
