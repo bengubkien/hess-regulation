@@ -311,7 +311,7 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to ARDUINO_IO[15]
 set_instance_assignment -name IO_STANDARD "3.3 V SCHMITT TRIGGER" -to ARDUINO_RESET_N
 set_global_assignment -name VERILOG_FILE src/top/boost.v
 set_global_assignment -name QSYS_FILE ip/adc_qsys.qsys
-set_global_assignment -name VERILOG_FILE src/rtl/acquisition/adc_controller.v
+set_global_assignment -name VERILOG_FILE src/rtl/acquisition/acquisition_subsystem.v
 set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_tx.v
 set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_rx.v
 set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_rx_decoder.v

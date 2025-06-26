@@ -123,7 +123,6 @@ module boost (
   // Señales de reloj y reset
   wire pwm_clk;  // Reloj para contadores PWM.
   wire loop_clk;  // Reloj del lazo de control.
-  wire sys_clk;  // Reloj de salida del ADC.
   wire reset_n;  // Reset del ADC.
 
   // Señales PWM
@@ -201,24 +200,24 @@ module boost (
   //  Módulo de adquisición de datos (ADC)
   //=======================================================
 
-  wire  [11:0] ch1;
-  wire  [11:0] ch2;
-  wire  [11:0] ch3;
-  wire  [11:0] ch4;
-  wire  [11:0] ch5;
- 
-// Este bloque encapsula el IP del ADC y su lógica de control,
-// proporcionando directamente las lecturas de cada canal.
-acquisition_subsystem ACQUISITION_SUBSYSTEM (
-    .clk(MAX10_CLK1_50),
-    .i_reset_n(reset_n),
-    .sampling_clk(sys_clk),
-    .o_adc_ch1(ch1),
-    .o_adc_ch2(ch2),
-    .o_adc_ch3(ch3),
-    .o_adc_ch4(ch4),
-    .o_adc_ch5(ch5)
-);
+  wire [11:0] adc_channel_1;
+  wire [11:0] adc_channel_2;
+  wire [11:0] adc_channel_3;
+  wire [11:0] adc_channel_4;
+  wire [11:0] adc_channel_5;
+
+  // Este bloque encapsula el IP del ADC y su lógica de control,
+  // proporcionando directamente las lecturas de cada canal.
+  acquisition_subsystem ACQUISITION_SUBSYSTEM_INST (
+      .clk(MAX10_CLK1_50),
+      .reset_n(reset_n),
+      .sampling_clk(),
+      .adc_channel_1(adc_channel_1),
+      .adc_channel_2(adc_channel_2),
+      .adc_channel_3(adc_channel_3),
+      .adc_channel_4(adc_channel_4),
+      .adc_channel_5(adc_channel_5)
+  );
 
   // Relojes PWM y Control
   pwm_clk PWM_CLK (
@@ -237,11 +236,11 @@ acquisition_subsystem ACQUISITION_SUBSYSTEM (
   processing_subsystem PROCESSING_SUBSYSTEM (
       .clk           (loop_clk),
       .reset_n       (reset_n),
-      .adc_ch_1_raw  (ch1),         // Corresponde a i_sc
-      .adc_ch_2_raw  (ch2),         // Corresponde a v_bus
-      .adc_ch_3_raw  (ch3),         // Corresponde a i_bat
-      .adc_ch_4_raw  (ch4),         // Corresponde a v_sc
-      .adc_ch_5_raw  (ch5),         // Corresponde a v_bat
+      .adc_ch_1_raw  (adc_channel_1),  // Corresponde a i_sc
+      .adc_ch_2_raw  (adc_channel_2),  // Corresponde a v_bus
+      .adc_ch_3_raw  (adc_channel_3),  // Corresponde a i_bat
+      .adc_ch_4_raw  (adc_channel_4),  // Corresponde a v_sc
+      .adc_ch_5_raw  (adc_channel_5),  // Corresponde a v_bat
       .i_sc_filtered (I_sc_filt),
       .v_bus_filtered(V_bus_filt),
       .i_bat_filtered(I_bat_filt),
