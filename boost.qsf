@@ -322,6 +322,7 @@ set_global_assignment -name VERILOG_FILE src/rtl/communication/klv/klv_packer.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/display_subsystem.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/seg7_decoder.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/mux_display.v
+set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/abs_sign_extractor.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm_subsystem.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm_generator.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/control_subsystem.v
@@ -340,6 +341,6 @@ set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_bat_voltage.v
 set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_sc_current.v
 set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_fp_current.v
 set_global_assignment -name VERILOG_FILE src/rtl/processing/iir_filter.v
-set_global_assignment -name VERILOG_FILE src/rtl/utils/abs_sign_extractor.v
+set_global_assignment -name VERILOG_FILE src/rtl/utils/reset_controller.v
 set_global_assignment -name SDC_FILE constraints/boost.sdc
 set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_id Top

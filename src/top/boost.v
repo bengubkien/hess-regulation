@@ -120,7 +120,7 @@ module boost (
   wire reset_n;  // Reset del ADC.
 
   // Señales del convertidor
-  wire signed [31:0] i_sc;  // Corriente filtrada del supercapacitor.
+  wire signed [31:0] i_sc;  	// Corriente filtrada del supercapacitor.
   wire signed [31:0] i_bat;  // Corriente filtrada de la batería.
   wire signed [31:0] v_sc;  // Tensión filtrada del supercapacitor.
   wire signed [31:0] v_bat;  // Tensión filtrada de la batería.
@@ -144,21 +144,14 @@ module boost (
   wire        [11:0] adc_channel_5;
 
   //=======================================================
-  //  Lógica estructural y conexiones
+  //  Generación de reset
   //=======================================================
 
-  // Generación de reset del sistema 
-  // Detecta el flanco de subida del pulsador KEY[1] para generar un pulso de reset.
-  reg                sig_dly;
-  wire               pe;
-
-  always @(posedge MAX10_CLK1_50) begin
-    sig_dly <= KEY[1];
-  end
-
-  assign pe = KEY[1] & ~sig_dly;
-
-  assign reset_n = ~pe;
+reset_controller RESET_CONTROLLER_INST (
+    .clk(MAX10_CLK1_50),
+    .manual_reset(KEY[1]),
+    .reset_n(reset_n)
+);
 
   //=======================================================
   //  Generación de relojes del sistema
