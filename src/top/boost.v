@@ -38,9 +38,7 @@
 //     KLV (Key-Length-Value) para enviar datos y recibir comandos/referencias
 //     desde un sistema externo (ej. Arduino, PC).
 //
-// @port      ADC_CLK_10      - Input,  1-bit,  Reloj de entrada para el ADC (no utilizado actualmente).
 // @port      MAX10_CLK1_50   - Input,  1-bit,  Reloj principal del sistema (50 MHz). Usado para la lógica, ADC y UART.
-// @port      MAX10_CLK2_50   - Input,  1-bit,  Reloj secundario de 50 MHz (no utilizado).
 //
 // @portgroup Pantallas de 7 segmentos
 // @port      HEX0            - Output, 8-bit,  Salida para el display de 7 segmentos 0.
@@ -84,15 +82,12 @@
 //                                              - ARDUINO_IO[10]: Salida PWM2A (D2), llave inferior del convertidor 2.
 //                                              - ARDUINO_IO[1]:  Salida UART TX.
 //                                              - ARDUINO_IO[0]:  Entrada UART RX.
-// @port      ARDUINO_RESET_N - Inout,  1-bit,  Reset del dispositivo conectado al header Arduino (no utilizado por este módulo).
 //======================================================================
 
 module boost (
 
     // Entradas de reloj
-    input ADC_CLK_10,
     input MAX10_CLK1_50,
-    input MAX10_CLK2_50,
 
     // Salida a display 7 segmentos
     output [7:0] HEX0,
@@ -112,8 +107,7 @@ module boost (
     input [9:0] SW,
 
     // Arduino
-    inout [15:0] ARDUINO_IO,
-    inout        ARDUINO_RESET_N
+    inout [15:0] ARDUINO_IO
 );
 
   //=======================================================
@@ -125,25 +119,22 @@ module boost (
   wire loop_clk;  // Reloj del lazo de control.
   wire reset_n;  // Reset del ADC.
 
-  // Señales PWM
-  wire pwm1A, pwm1B;  // Salidas PWM complementarias (D y 1-D) para el convertidor 1.
-  wire pwm2A, pwm2B;  // Salidas PWM complementarias (D y 1-D) para el convertidor 2.
-
-  // Señales medidas y filtradas
-  wire signed [31:0] I_sc_filt;  // Corriente filtrada del supercapacitor.
-  wire signed [31:0] I_bat_filt;  // Corriente filtrada de la batería.
-  wire signed [31:0] V_sc_filt;  // Tensión filtrada del supercapacitor.
-  wire signed [31:0] V_bat_filt;  // Tensión filtrada de la batería.
-  wire signed [31:0] V_bus_filt;  // Tensión filtrada del bus DC.
+  // Señales del convertidor
+  wire signed [31:0] i_sc;  // Corriente filtrada del supercapacitor.
+  wire signed [31:0] i_bat;  // Corriente filtrada de la batería.
+  wire signed [31:0] v_sc;  // Tensión filtrada del supercapacitor.
+  wire signed [31:0] v_bat;  // Tensión filtrada de la batería.
+  wire signed [31:0] v_bus;  // Tensión filtrada del bus DC.
 
   // Señales de referencia
-  wire signed [31:0] I_sc_ref;
-  wire signed [31:0] I_bat_ref;
-  wire signed [31:0] V_sc_ref;
-  wire signed [31:0] V_bus_ref;
+  wire signed [31:0] i_sc_ref;
+  wire signed [31:0] i_bat_ref;
+  wire signed [31:0] v_sc_ref;
+  wire signed [31:0] v_bus_ref;
 
-  wire        [11:0] d1;
-  wire        [11:0] d2;
+  // Ciclo de trabajo calculado por el subsistema de control.
+  wire        [11:0] d_1;
+  wire        [11:0] d_2;
 
   // Señales de adquisición de datos
   wire        [11:0] adc_channel_1;
@@ -211,11 +202,11 @@ module boost (
       .adc_ch_3_raw  (adc_channel_3),  // Corresponde a i_bat
       .adc_ch_4_raw  (adc_channel_4),  // Corresponde a v_sc
       .adc_ch_5_raw  (adc_channel_5),  // Corresponde a v_bat
-      .i_sc_filtered (I_sc_filt),
-      .v_bus_filtered(V_bus_filt),
-      .i_bat_filtered(I_bat_filt),
-      .v_sc_filtered (V_sc_filt),
-      .v_bat_filtered(V_bat_filt)
+      .i_sc_filtered (i_sc),
+      .v_bus_filtered(v_bus),
+      .i_bat_filtered(i_bat),
+      .v_sc_filtered (v_sc),
+      .v_bat_filtered(v_bat)
   );
 
   //--------------------------------------------------------------------
@@ -231,21 +222,21 @@ module boost (
       .control_switches(SW[9:2]),  // Pasamos solo los switches relevantes
 
       // Entradas de señales medidas
-      .i_sc (I_sc_filt),
-      .i_bat(I_bat_filt),
-      .v_sc (V_sc_filt),
-      .v_bat(V_bat_filt),
-      .v_bus(V_bus_filt),
+      .i_sc (i_sc),
+      .i_bat(i_bat),
+      .v_sc (v_sc),
+      .v_bat(v_bat),
+      .v_bus(v_bus),
 
       // Entradas de referencias
-      .i_sc_ref (I_sc_ref),
-      .i_bat_ref(I_bat_ref),
-      .v_sc_ref (V_sc_ref),
-      .v_bus_ref(V_bus_ref),
+      .i_sc_ref (i_sc_ref),
+      .i_bat_ref(i_bat_ref),
+      .v_sc_ref (v_sc_ref),
+      .v_bus_ref(v_bus_ref),
 
       // Salidas de ciclo de trabajo
-      .d_1(d1),
-      .d_2(d2)
+      .d_1(d_1),
+      .d_2(d_2)
   );
 
 
@@ -257,8 +248,8 @@ module boost (
   // físicas para controlar las etapas de potencia.
   pwm_subsystem PWM_SUBSYSTEM_INST (
       .pwm_clk(pwm_clk),
-      .duty_cycle_1(d1),
-      .duty_cycle_2(d2),
+      .duty_cycle_1(d_1),
+      .duty_cycle_2(d_2),
       .pwm_1_enable(SW[6]),
       .pwm_2_enable(SW[7]),
       .pwm_1_active_led(LEDR[6]),
@@ -293,10 +284,10 @@ module boost (
       .adc_channel_4(adc_channel_1),
 
       // Salidas de referencias actualizadas
-      .i_sc_ref (I_sc_ref),   // La salida actualiza el wire de la referencia
-      .i_bat_ref(I_bat_ref),
-      .v_sc_ref (V_sc_ref),
-      .v_bus_ref(V_bus_ref)
+      .i_sc_ref (i_sc_ref),   // La salida actualiza el wire de la referencia
+      .i_bat_ref(i_bat_ref),
+      .v_sc_ref (v_sc_ref),
+      .v_bus_ref(v_bus_ref)
   );
 
   //--------------------------------------------------------------------
@@ -309,14 +300,14 @@ module boost (
       .display_select(SW[2:0]),
       .unit_select(SW[1]),
       .decimal_point_select(SW[0]),
-      .data_0(I_sc_filt),
+      .data_0(i_sc),
       .data_1(Isc_ref_input_pi),
-      .data_2(V_bus_filt),
-      .data_3(V_bus_ref),
-      .data_4(I_bat_filt),
+      .data_2(v_bus),
+      .data_3(v_bus_ref),
+      .data_4(i_bat),
       .data_5(Ibat_ref_input_pi),
-      .data_6(V_sc_filt),
-      .data_7(V_sc_ref),
+      .data_6(v_sc),
+      .data_7(v_sc_ref),
       .display_hex_0(HEX0),
       .display_hex_1(HEX1),
       .display_hex_2(HEX2),
