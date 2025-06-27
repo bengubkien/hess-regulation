@@ -152,7 +152,6 @@ module boost (
   wire        [11:0] adc_channel_4;
   wire        [11:0] adc_channel_5;
 
-
   //=======================================================
   //  Lógica estructural y conexiones
   //=======================================================
@@ -173,15 +172,14 @@ module boost (
   //=======================================================
   //  Generación de relojes del sistema
   //=======================================================
-  
+
   clk_generator CLK_GENERATOR_INST (
-		.clk(MAX10_CLK1_50),
+      .clk(MAX10_CLK1_50),
       .reset(~reset_n),
       .pwm_clk(pwm_clk),
       .loop_clk(loop_clk)
-  );  
-  
-  
+  );
+
   //=======================================================
   //  Subsistema de adquisición de datos (ADC)
   //=======================================================
@@ -198,8 +196,6 @@ module boost (
       .adc_channel_4(adc_channel_4),
       .adc_channel_5(adc_channel_5)
   );
-
-
 
   //--------------------------------------------------------------------
   // Subsistema de acondicionamiento y filtrado de señales
@@ -252,26 +248,27 @@ module boost (
       .d_2(d2)
   );
 
-  //--------------------------------------------------------------------
-  // Generación de PWM
-  //--------------------------------------------------------------------
 
-  pwm_generator PMW_1_INST (
+  //--------------------------------------------------------------------
+  // Subsistema de generación de PWM
+  //--------------------------------------------------------------------
+  
+  // Este bloque toma los ciclos de trabajo calculados y genera las señales
+  // físicas para controlar las etapas de potencia.
+  pwm_subsystem PWM_SUBSYSTEM_INST (
       .pwm_clk(pwm_clk),
-      .pwm_en(SW[6]),
-      .duty_cycle(d1),
-      .pwm_active(LEDR[6]),
-      .pwm_low(pwm1A),
-      .pwm_high(pwm1B)
+      .duty_cycle_1(d1),
+      .duty_cycle_2(d2),
+      .pwm_1_enable(SW[6]),
+      .pwm_2_enable(SW[7]),
+      .pwm_1_active_led(LEDR[6]),
+      .pwm_2_active_led(LEDR[7]),
+      .pwm_1_low(ARDUINO_IO[12]),
+      .pwm_1_high(ARDUINO_IO[13]),
+      .pwm_2_low(ARDUINO_IO[10]),
+      .pwm_2_high(ARDUINO_IO[11])
   );
-  pwm_generator PWM_2_INST (
-      .pwm_clk(pwm_clk),
-      .pwm_en(SW[7]),
-      .duty_cycle(d2),
-      .pwm_active(LEDR[7]),
-      .pwm_low(pwm2A),
-      .pwm_high(pwm2B)
-  );
+
 
   //--------------------------------------------------------------------
   // Subsistema de comunicación
@@ -301,17 +298,6 @@ module boost (
       .v_sc_ref (V_sc_ref),
       .v_bus_ref(V_bus_ref)
   );
-
-
-  //--------------------------------------------------------------------
-  // Lógica de salidas y visualización
-  //--------------------------------------------------------------------
-
-  // Asignación de salidas PWM a los pines físicos
-  assign ARDUINO_IO[13] = (SW[6]) ? pwm1B : 1'b0;  // 1-D_1
-  assign ARDUINO_IO[12] = (SW[6]) ? pwm1A : 1'b0;  // D_1
-  assign ARDUINO_IO[11] = (SW[7]) ? pwm2B : 1'b0;  // 1-D_2
-  assign ARDUINO_IO[10] = (SW[7]) ? pwm2A : 1'b0;  // D_2
 
   //--------------------------------------------------------------------
   // Subsistema del display

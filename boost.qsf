@@ -322,6 +322,7 @@ set_global_assignment -name VERILOG_FILE src/rtl/communication/klv/klv_packer.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/display_subsystem.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/seg7_decoder.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/mux_display.v
+set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm_subsystem.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm_generator.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/control_subsystem.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/reference_generator.v
