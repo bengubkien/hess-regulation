@@ -37,20 +37,20 @@
 // synopsys translate_off
 `timescale 1 ps / 1 ps
 // synopsys translate_on
-module pwm_clk (
-	areset,
-	inclk0,
-	c0,
-	c1);
+module clk_generator (
+	clk,
+	reset,
+	pwm_clk,
+	loop_clk);
 
-	input	  areset;
-	input	  inclk0;
-	output	  c0;
-	output	  c1;
+	input	  reset;
+	input	  clk;
+	output	  pwm_clk;
+	output	  loop_clk;
 `ifndef ALTERA_RESERVED_QIS
 // synopsys translate_off
 `endif
-	tri0	  areset;
+	tri0	  reset;
 `ifndef ALTERA_RESERVED_QIS
 // synopsys translate_on
 `endif
@@ -59,13 +59,13 @@ module pwm_clk (
 	wire [0:0] sub_wire5 = 1'h0;
 	wire [1:1] sub_wire2 = sub_wire0[1:1];
 	wire [0:0] sub_wire1 = sub_wire0[0:0];
-	wire  c0 = sub_wire1;
-	wire  c1 = sub_wire2;
-	wire  sub_wire3 = inclk0;
+	wire  pwm_clk = sub_wire1;
+	wire  loop_clk = sub_wire2;
+	wire  sub_wire3 = clk;
 	wire [1:0] sub_wire4 = {sub_wire5, sub_wire3};
 
 	altpll	altpll_component (
-				.areset (areset),
+				.areset (reset),
 				.inclk (sub_wire4),
 				.clk (sub_wire0),
 				.activeclock (),

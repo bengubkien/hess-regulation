@@ -171,6 +171,18 @@ module boost (
   assign reset_n = ~pe;
 
   //=======================================================
+  //  Generación de relojes del sistema
+  //=======================================================
+  
+  clk_generator CLK_GENERATOR_INST (
+		.clk(MAX10_CLK1_50),
+      .reset(~reset_n),
+      .pwm_clk(pwm_clk),
+      .loop_clk(loop_clk)
+  );  
+  
+  
+  //=======================================================
   //  Subsistema de adquisición de datos (ADC)
   //=======================================================
 
@@ -187,13 +199,7 @@ module boost (
       .adc_channel_5(adc_channel_5)
   );
 
-  // Relojes PWM y Control
-  pwm_clk PWM_CLK_INST (
-      .areset(~reset_n),
-      .inclk0(MAX10_CLK1_50),
-      .c0(pwm_clk),  // Reloj PWM Counter
-      .c1(loop_clk)  // Reloj Loop Cálculo
-  );
+
 
   //--------------------------------------------------------------------
   // Subsistema de acondicionamiento y filtrado de señales
