@@ -142,24 +142,15 @@ module boost (
   wire signed [31:0] V_sc_ref;
   wire signed [31:0] V_bus_ref;
 
-  // Señales del lazo de control  
-  wire signed [31:0] I_sc_ref_pi;
-  wire signed [31:0] Isc_ref_input_pi;
-  wire signed [31:0] I_bat_ref_pi;
-  wire signed [31:0] Ibat_ref_input_pi;
-  wire signed [20:0] w_D_feedback1;
-  wire signed [20:0] w_D_feedback2;
-  wire signed [11:0] w_D_feedforward1;
-  wire signed [11:0] w_D_feedforward2;
   wire        [11:0] d1;
   wire        [11:0] d2;
-  
+
   // Señales de adquisición de datos
-  wire [11:0] adc_channel_1;
-  wire [11:0] adc_channel_2;
-  wire [11:0] adc_channel_3;
-  wire [11:0] adc_channel_4;
-  wire [11:0] adc_channel_5;
+  wire        [11:0] adc_channel_1;
+  wire        [11:0] adc_channel_2;
+  wire        [11:0] adc_channel_3;
+  wire        [11:0] adc_channel_4;
+  wire        [11:0] adc_channel_5;
 
 
   //=======================================================
@@ -226,77 +217,33 @@ module boost (
   );
 
   //--------------------------------------------------------------------
-  // Sistema de control
+  // Subsistema de control
   //--------------------------------------------------------------------
 
-  // Selección de la referencia para los lazos de corriente
-  assign Isc_ref_input_pi  = (SW[3]) ? I_sc_ref_pi : I_sc_ref;
-  assign Ibat_ref_input_pi = (SW[4]) ? I_bat_ref_pi : I_bat_ref;
-
-  // Lazo de control de tensión del bus (genera referencia de corriente para convertidor 1)
-  pi_gs_voltage PI_V_BUS_INST (
+  // Este bloque encapsula toda la lógica de los lazos de control en cascada
+  // y calcula los ciclos de trabajo finales para los PWM.
+  control_subsystem CONTROL_SUBSYSTEM_INST (
+      // Entradas de control y reloj
       .clk(loop_clk),
-      .reset_n(SW[3]),
-      .gain_scheduling_en(SW[9]),
-      .v_bus_ref(V_bus_ref),
+      .reset_n(reset_n),
+      .control_switches(SW[9:2]),  // Pasamos solo los switches relevantes
+
+      // Entradas de señales medidas
+      .i_sc (I_sc_filt),
+      .i_bat(I_bat_filt),
+      .v_sc (V_sc_filt),
+      .v_bat(V_bat_filt),
       .v_bus(V_bus_filt),
-      .i_sc(I_sc_filt),
-      .control_action(I_sc_ref_pi)
-  );
 
-  // Lazo de control de corriente del convertidor 1 (SC)
-  pi_current PI_I_SC_INST (
-      .clk(loop_clk),
-      .reset_n(reset_n),
-      .integral_action_en(1'b1),
-      .current_ref(Isc_ref_input_pi),
-      .current(I_sc_filt),
-      .control_action(w_D_feedback1)
-  );
-
-  // Lazo de control de tensión de SC (genera referencia de corriente para convertidor 2)
-  pi_voltage PI_V_SC_INST (
-      .clk(loop_clk),
-      .reset(SW[4]),
-      .v_sc_ref(V_sc_ref),
-      .v_sc(V_sc_filt),
-      .control_action(I_bat_ref_pi)
-  );
-
-  // Lazo de control de corriente del convertidor 2 (BAT)
-  pi_current PI_I_BAT_INST (
-      .clk(loop_clk),
-      .reset_n(reset_n),
-      .integral_action_en(SW[8]),
-      .current_ref(Ibat_ref_input_pi),
-      .current(I_bat_filt),
-      .control_action(w_D_feedback2)
-  );
-
-  // Prealimentación (feed-forward) para ambos convertidores
-  feedforward_voltage FF_V_SC_INST (
-      .v_sc(V_sc_filt),
+      // Entradas de referencias
+      .i_sc_ref (I_sc_ref),
+      .i_bat_ref(I_bat_ref),
+      .v_sc_ref (V_sc_ref),
       .v_bus_ref(V_bus_ref),
-      .enable(SW[5]),
-      .control_action(w_D_feedforward1)
-  );
-  feedforward_voltage FF_V_BUS_INST (
-      .v_sc(V_bat_filt),
-      .v_bus_ref(V_bus_ref),
-      .enable(SW[5]),
-      .control_action(w_D_feedforward2)
-  );
 
-  // Sumador para construir el ciclo de trabajo final
-  duty_cycle_calculator D_1_INST (
-      .duty_cycle_ff(w_D_feedforward1),
-      .duty_cycle_fb(w_D_feedback1),
-      .duty_cycle_final(d1)
-  );
-  duty_cycle_calculator D_2_INST (
-      .duty_cycle_ff(w_D_feedforward2),
-      .duty_cycle_fb(w_D_feedback2),
-      .duty_cycle_final(d2)
+      // Salidas de ciclo de trabajo
+      .d_1(d1),
+      .d_2(d2)
   );
 
   //--------------------------------------------------------------------
@@ -343,9 +290,9 @@ module boost (
       .adc_channel_4(adc_channel_1),
 
       // Salidas de referencias actualizadas
-      .i_sc_ref(I_sc_ref),   // La salida actualiza el wire de la referencia
+      .i_sc_ref (I_sc_ref),   // La salida actualiza el wire de la referencia
       .i_bat_ref(I_bat_ref),
-      .v_sc_ref(V_sc_ref),
+      .v_sc_ref (V_sc_ref),
       .v_bus_ref(V_bus_ref)
   );
 
@@ -359,7 +306,6 @@ module boost (
   assign ARDUINO_IO[12] = (SW[6]) ? pwm1A : 1'b0;  // D_1
   assign ARDUINO_IO[11] = (SW[7]) ? pwm2B : 1'b0;  // 1-D_2
   assign ARDUINO_IO[10] = (SW[7]) ? pwm2A : 1'b0;  // D_2
-
 
   //--------------------------------------------------------------------
   // Subsistema del display

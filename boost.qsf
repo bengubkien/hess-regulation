@@ -323,6 +323,7 @@ set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/seg7_decode
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/mux_display.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm_generator.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm_clk.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/control_subsystem.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/reference_generator.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/duty_cycle_calculator.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/pi/pi_gs_voltage.v
