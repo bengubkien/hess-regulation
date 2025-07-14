@@ -1,7 +1,5 @@
 `timescale 1ns/10ps
 
-`include "filtro.v"
-`include "conversion_corriente_sc.v"
 
 module tb_filter_iir();
 
@@ -18,7 +16,7 @@ always #(c_CLOCK_PERIOD_NS/2)loop_clk = ~loop_clk;
    real 	           aux1;
    
    // Instantiate the Unit Under Test (UUT)
-   filtro DUT(
+   filter DUT(
     .clk(loop_clk),
     .reset(reset),
     .filtro_in(x),
