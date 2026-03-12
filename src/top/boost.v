@@ -272,9 +272,9 @@ reset_controller RESET_CONTROLLER_INST (
 
       // Datos de entrada para transmitir
       .adc_channel_1(adc_channel_1),
-      .adc_channel_2(adc_channel_1),
-      .adc_channel_3(adc_channel_1),
-      .adc_channel_4(adc_channel_1),
+      .adc_channel_2(adc_channel_2),
+      .adc_channel_3(adc_channel_3),
+      .adc_channel_4(adc_channel_4),
 
       // Salidas de referencias actualizadas
       .i_sc_ref (i_sc_ref),   // La salida actualiza el wire de la referencia
