@@ -131,7 +131,7 @@ module pi_voltage (
   assign D = kp_mul + discrete_time_integrator_sat;
 
   // 7. Aplicar saturación final a la salida del PI y ajustar al formato de salida.
-  assign control_action = (reset == 1'b1) ? {NB_OUTPUT{1'b0}} : (~|D[NB_ADD - 1 -: NB_SAT_OUTPUT]||&D[NB_ADD - 1-: NB_SAT_OUTPUT]) ? D[(NBF_ADD-1) + 2 -:NB_OUTPUT] :
+  assign control_action = (reset == 1'b1) ? {NB_OUTPUT{1'b0}} : (~|D[NB_ADD - 1 -: NB_SAT_OUTPUT]||&D[NB_ADD - 1-: NB_SAT_OUTPUT]) ? D[(NBF_ADD-1) + NBI_OUTPUT -:NB_OUTPUT] :
     (D[NB_ADD-1]) ? {{1'b1},{NB_OUTPUT-1{1'b0}}} : {{1'b0},{NB_OUTPUT-1{1'b1}}};//! saturacion y truncamiento
 
 

@@ -36,7 +36,7 @@
 # hardware binary files
 ### project_name.sof SRAM Object File
 
-# software binary files
+# Software binary files
 
 /*
 !adc_qsys/
@@ -54,11 +54,11 @@
 !*.tbd
 !*.sof
 !*.sdc
-!/sim/
 !/src/
 !/constraints/
 !/ip/
-## tbd
+!/tb/
+!/scripts/
 
 !*.tcl
 
@@ -66,10 +66,10 @@
 !*.sopcinfo
 
 ### ModelSim ###
-# ignore ModelSim generated files and directories (temp files and so on)
+# Ignore ModelSim generated files and directories (temp files and so on)
 [_@]*
 
-# ignore compilation output of ModelSim
+# Ignore compilation output of ModelSim
 *.mti
 *.dat
 *.dbs
@@ -80,7 +80,7 @@
 *.html
 *.bsf
 
-# ignore simulation output of ModelSim
+# Ignore simulation output of ModelSim
 wlf*
 *.wlf
 *.vstf
