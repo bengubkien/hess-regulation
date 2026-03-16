@@ -28,18 +28,18 @@
 # Board Description (if you created your own board, the list is incomplete!)
 ### board_name/class.ptf
 
-# software source files:
+# Software source files:
 ### tbd
 
 ######## Quartus II binary files
 
-# hardware binary files
+# Hardware binary files
 ### project_name.sof SRAM Object File
 
 # Software binary files
 
 /*
-!adc_qsys/
+/sim/
 !/*.gitignore
 ##
 !*.qpf
