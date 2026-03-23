@@ -1,14 +1,14 @@
 //======================================================================
 // @file       tb_feedforward.v
-// @brief      Testbench for feedforward_voltage module.
-//             Verifies D_ff = 1 - V_in/V_out at known operating points.
+// @brief      Testbench para el módulo feedforward_voltage.
+//             Verifica D_ff = 1 - V_in/V_out en puntos de operación conocidos.
 //======================================================================
 `timescale 1 ns / 1 ns
 
 module tb_feedforward ();
 
   //--------------------------------------------------------------------
-  // DUT signals
+  // Señales del DUT
   //--------------------------------------------------------------------
   reg  signed [31:0] v_sc;
   reg  signed [31:0] v_bus_ref;
@@ -16,7 +16,7 @@ module tb_feedforward ();
   wire        [11:0] control_action;
 
   //--------------------------------------------------------------------
-  // Test infrastructure
+  // Infraestructura de pruebas
   //--------------------------------------------------------------------
   integer pass_count = 0;
   integer fail_count = 0;
@@ -29,16 +29,16 @@ module tb_feedforward ();
       total_tests = total_tests + 1;
       if (condition) begin
         pass_count = pass_count + 1;
-        $display("[PASS] %0s", name);
+        $display("[APROBADO] %0s", name);
       end else begin
         fail_count = fail_count + 1;
-        $display("[FAIL] %0s", name);
+        $display("[FALLIDO] %0s", name);
       end
     end
   endtask
 
   //--------------------------------------------------------------------
-  // DUT instantiation
+  // Instanciación del DUT
   //--------------------------------------------------------------------
   feedforward_voltage DUT (
     .v_sc           (v_sc),
@@ -48,45 +48,45 @@ module tb_feedforward ();
   );
 
   //--------------------------------------------------------------------
-  // Test sequence
+  // Secuencia de pruebas
   //--------------------------------------------------------------------
   // Q20 scaling: value * 2^20 = value * 1048576
   initial begin
     $display("========================================");
-    $display(" Phase 1 — TB 1.4: Feedforward Voltage");
+    $display(" Fase 1.4: Voltaje feed-forward");
     $display("========================================");
 
     //------------------------------------------------------------------
-    // Test 1: Enable = 0 → output = 0
+    // Prueba 1: Enable = 0 → output = 0
     //------------------------------------------------------------------
     enable = 1'b0;
-    v_sc = 24 * (1 << 20);       // 24V in sfix32_En20
-    v_bus_ref = 48 * (1 << 20);  // 48V
+    v_sc = 24 * (1 << 20);       // 24V en sfix32_En20
+    v_bus_ref = 48 * (1 << 20);  // 48V en sfix32_En20
     #20;
-    check("Disabled: output = 0", control_action == 12'd0);
+    check("Deshabilitado: output = 0", control_action == 12'd0);
 
     //------------------------------------------------------------------
-    // Test 2: V_sc = 24V, V_bus = 48V → D = 1 - 24/48 = 0.5
-    //   0.5 in ufix12_En12 = 2048
+    // Prueba 2: V_sc = 24V, V_bus = 48V → D = 1 - 24/48 = 0.5
+    //   0.5 en ufix12_En12 = 2048
     //------------------------------------------------------------------
     enable = 1'b1;
     #20;
-    $display("  V_sc=24, V_bus=48: D_ff = %0d (expected ~2048)", control_action);
-    check("24V/48V: D_ff in [1900, 2200]",
+    $display("V_sc = 24V, V_bus = 48V: D_ff = %0d (expected ~2048)", control_action);
+    check("24V/48V: D_ff en [1900, 2200]",
           control_action >= 12'd1900 && control_action <= 12'd2200);
 
     //------------------------------------------------------------------
-    // Test 3: V_sc = 30V, V_bus = 48V → D = 1 - 30/48 ≈ 0.375
-    //   0.375 in ufix12_En12 ≈ 1536
+    // Prueba 3: V_sc = 30V, V_bus = 48V → D = 1 - 30/48 ≈ 0.375
+    //   0.375 en ufix12_En12 ≈ 1536
     //------------------------------------------------------------------
     v_sc = 30 * (1 << 20);
     #20;
-    $display("  V_sc=30, V_bus=48: D_ff = %0d (expected ~1536)", control_action);
-    check("30V/48V: D_ff in [1400, 1700]",
+    $display("V_sc = 30 V, V_bus = 48 V: D_ff = %0d (expected ~1536)", control_action);
+    check("30V/48V: D_ff en [1400, 1700]",
           control_action >= 12'd1400 && control_action <= 12'd1700);
 
     //------------------------------------------------------------------
-    // Test 4: V_sc = V_bus → D = 0
+    // Prueba 4: V_sc = V_bus → D = 0
     //------------------------------------------------------------------
     v_sc = 48 * (1 << 20);
     #20;
@@ -99,18 +99,18 @@ module tb_feedforward ();
     v_bus_ref = 32'd0;
     v_sc = 24 * (1 << 20);
     #20;
-    $display("  Division by zero: D_ff = %0d (must not be X)", control_action);
-    check("Div-by-zero protection (no X)", control_action === control_action);
+    $display("  División por cero: D_ff = %0d (no debe ser X)", control_action);
+    check("Protección de div-por-cero (no X)", control_action === control_action);
 
     //------------------------------------------------------------------
-    // Summary
+    // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" Feedforward: %0d/%0d PASSED", pass_count, total_tests);
+    $display(" Feed-forward: %0d/%0d APROBADOS", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FAILURES ***", fail_count);
+      $display(" *** %0d FALLIDOS ***", fail_count);
     else
-      $display(" ALL TESTS PASSED");
+      $display(" TODOS LOS TESTS APROBADOS");
     $display("========================================");
     $stop;
   end

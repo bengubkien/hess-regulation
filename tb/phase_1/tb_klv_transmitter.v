@@ -1,19 +1,19 @@
 //======================================================================
 // @file       tb_klv_transmitter.v
-// @brief      Testbench for the KLV Packer and Transmitter.
-//             Verifies serialization of telemetry data into KLV frames.
+// @brief      Testbench para el empaquetador y transmisor KLV.
+//             Verifica la serialización de datos de telemetría en tramas KLV.
 //======================================================================
 `timescale 1 ns / 1 ns
 
 module tb_klv_transmitter ();
 
   //--------------------------------------------------------------------
-  // Parameters
+  // Parámetros
   //--------------------------------------------------------------------
   parameter CLK_PERIOD = 20; // 50 MHz
 
   //--------------------------------------------------------------------
-  // DUT signals
+  // Señales del DUT
   //--------------------------------------------------------------------
   reg         clk;
   reg         reset_n;
@@ -32,12 +32,12 @@ module tb_klv_transmitter ();
   wire        uart_data_valid;
   wire [7:0]  klv_tx_byte;
 
-  // UART emulation for klv_tx handshake
+  // Emulación UART para el handshake de klv_tx
   reg uart_tx_active;
   reg uart_tx_done;
 
   //--------------------------------------------------------------------
-  // Test infrastructure
+  // Infraestructura de pruebas
   //--------------------------------------------------------------------
   integer pass_count = 0;
   integer fail_count = 0;
@@ -50,16 +50,16 @@ module tb_klv_transmitter ();
       total_tests = total_tests + 1;
       if (condition) begin
         pass_count = pass_count + 1;
-        $display("[PASS] %0s", name);
+        $display("[APROBADO] %0s", name);
       end else begin
         fail_count = fail_count + 1;
-        $display("[FAIL] %0s", name);
+        $display("[FALLIDO] %0s", name);
       end
     end
   endtask
 
   //--------------------------------------------------------------------
-  // DUT Instantiations
+  // Instanciación del DUT
   //--------------------------------------------------------------------
   klv_packer PACKER (
     .clk            (clk),
@@ -94,17 +94,17 @@ module tb_klv_transmitter ();
   );
 
   //--------------------------------------------------------------------
-  // Clock generation
+  // Generación del clock
   //--------------------------------------------------------------------
   initial clk = 1'b0;
   always #(CLK_PERIOD/2) clk = ~clk;
 
   //--------------------------------------------------------------------
-  // Test sequence
+  // Secuencia de pruebas
   //--------------------------------------------------------------------
   initial begin
     $display("========================================");
-    $display(" Phase 1 — TB 1.8: KLV Telemetry TX");
+    $display(" Fase 1.8: Transmisor KLV");
     $display("========================================");
 
     reset_n = 1'b0;
@@ -117,8 +117,8 @@ module tb_klv_transmitter ();
     repeat (10) @(posedge clk);
     reset_n = 1'b1;
 
-    // Test 1: Pack All Data (Command 0x07)
-    $display("  Packing All Data (0x07)...");
+    // Test 1: Empaquetar todos los datos (comando 0x07)
+    $display("  Empaquetando todos los datos (0x07)...");
     data_command = 8'h07;
     pack_trigger = 1'b1;
     repeat (2) @(posedge clk);
@@ -128,38 +128,38 @@ module tb_klv_transmitter ();
     check("Packer initiated send", send_trigger == 1'b1);
     check("Packet length is 10 bytes", klv_packet_len == 8'd10);
     
-    // Test 2: Serialization Handshake
+    // Test 2: Handshake de serialización
     $display("  Verifying Serialization...");
     wait(uart_data_valid);
     check("First byte ready (Header 0xFF)", klv_tx_byte == 8'hFF);
     
-    // Emulate UART finished sending byte
+    // Emular el envío del byte UART
     uart_tx_active = 1'b1; @(posedge clk);
     uart_tx_active = 1'b0;
     uart_tx_done = 1'b1;   @(posedge clk);
     uart_tx_done = 1'b0;
     
     wait(uart_data_valid);
-    check("Second byte ready (Key/Len 0x78)", klv_tx_byte == 8'h78);
+    check("Segundo byte listo (key/length 0x78)", klv_tx_byte == 8'h78);
 
-    // Skip the rest for brevity in sim
+    // Omitir el resto por brevedad en la simulación
     force TX_GEN.byte_index = 9;
     uart_tx_done = 1'b1; @(posedge clk);
     uart_tx_done = 1'b0;
     release TX_GEN.byte_index;
 
     wait(packet_tx_done);
-    check("Transmission finished", packet_tx_done == 1'b1);
+    check("Finalización de transmisión", packet_tx_done == 1'b1);
 
     //------------------------------------------------------------------
-    // Summary
+    // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" KLV TX: %0d/%0d PASSED", pass_count, total_tests);
+    $display(" KLV TX: %0d/%0d APROBADOS", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FAILURES ***", fail_count);
+      $display(" *** %0d FALLIDOS ***", fail_count);
     else
-      $display(" ALL TESTS PASSED");
+      $display(" TODOS LOS TESTS APROBADOS");
     $display("========================================");
     $stop;
   end

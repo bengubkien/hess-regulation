@@ -1,21 +1,21 @@
 //======================================================================
 // @file       tb_iir_filter.v
-// @brief      Testbench for the IIR filter module.
-//             Verifies step response settling, reset behavior, and
-//             frequency-domain attenuation.
+// @brief      Testbench para el filtro IIR.
+//             Verifica la respuesta escalonada, el comportamiento de
+//             reset y la atenuación en frecuencia.
 //======================================================================
 `timescale 1 ns / 1 ns
 
 module tb_iir_filter ();
 
   //--------------------------------------------------------------------
-  // Parameters
+  // Parámetros
   //--------------------------------------------------------------------
   parameter CLK_PERIOD = 5000; // 5 us → 200 kHz loop clock
-  parameter Q20 = 1 << 20;    // 2^20 for sfix32_En20 scaling
+  parameter Q20 = 1 << 20;    // 2^20 para scaling de sfix32_En20
 
   //--------------------------------------------------------------------
-  // DUT signals
+  // Señales del DUT
   //--------------------------------------------------------------------
   reg                clk;
   reg                reset;
@@ -23,7 +23,7 @@ module tb_iir_filter ();
   wire signed [31:0] filtered_out;
 
   //--------------------------------------------------------------------
-  // Test infrastructure
+  // Infraestructura de pruebas
   //--------------------------------------------------------------------
   integer pass_count = 0;
   integer fail_count = 0;
@@ -37,16 +37,16 @@ module tb_iir_filter ();
       total_tests = total_tests + 1;
       if (condition) begin
         pass_count = pass_count + 1;
-        $display("[PASS] %0s", name);
+        $display("[APROBADO] %0s", name);
       end else begin
         fail_count = fail_count + 1;
-        $display("[FAIL] %0s", name);
+        $display("[FALLIDO] %0s", name);
       end
     end
   endtask
 
   //--------------------------------------------------------------------
-  // DUT instantiation
+  // Instanciación del DUT
   //--------------------------------------------------------------------
   iir_filter DUT (
     .clk             (clk),
@@ -56,13 +56,13 @@ module tb_iir_filter ();
   );
 
   //--------------------------------------------------------------------
-  // Clock generation
+  // Generación del clock
   //--------------------------------------------------------------------
   initial clk = 1'b0;
   always #(CLK_PERIOD/2) clk = ~clk;
 
   //--------------------------------------------------------------------
-  // Test sequence
+  // Secuencia de pruebas
   //--------------------------------------------------------------------
   reg signed [31:0] step_value;
   reg signed [31:0] settled_value;
@@ -70,55 +70,55 @@ module tb_iir_filter ();
 
   initial begin
     $display("========================================");
-    $display(" Phase 1 — TB 1.2: IIR Filter");
+    $display(" Fase 1.2: Filtro IIR");
     $display("========================================");
 
     //------------------------------------------------------------------
-    // Test 1: Reset clears output
+    // Test 1: Reset limpia la salida
     //------------------------------------------------------------------
     reset = 1'b1;
-    signal_in = 10 * Q20; // 10.0 in fixed-point
+    signal_in = 10 * Q20; // 10.0 en punto fijo
     repeat (5) @(posedge clk);
-    check("Reset clears output", filtered_out == 32'd0);
+    check("Reset limpia la salida", filtered_out == 32'd0);
 
     //------------------------------------------------------------------
-    // Test 2: Step response — output converges to input
+    // Test 2: Respuesta escalonada — la salida converge a la entrada
     //------------------------------------------------------------------
     reset = 1'b0;
     step_value = 10 * Q20; // 10.0
     signal_in = step_value;
-    repeat (200) @(posedge clk); // Wait for settling (~20 time constants)
+    repeat (200) @(posedge clk); // Esperar a que se estabilice (~20 constantes de tiempo)
     settled_value = filtered_out;
     error = (settled_value > step_value) ? settled_value - step_value : step_value - settled_value;
-    $display("  Step response: input=%0d, output=%0d, error=%0d", step_value, settled_value, error);
-    // Error should be < 1% of input = 0.1 * 2^20 ≈ 104858
-    check("Step response settles within 1%%", error < 32'sd104858);
+    $display("  Respuesta escalonada: entrada = %0d, salida = %0d, error = %0d", step_value, settled_value, error);
+    // El error debe ser < 1% de la entrada = 0.1 * 2^20 ≈ 104858
+    check("Respuesta escalonada se estabiliza dentro del 1%%", error < 32'sd104858);
 
     //------------------------------------------------------------------
-    // Test 3: Negative step — output tracks negative input
+    // Test 3: Escalón negativo — la salida sigue a la entrada negativa
     //------------------------------------------------------------------
     step_value = -5 * Q20; // -5.0
     signal_in = step_value;
     repeat (200) @(posedge clk);
     settled_value = filtered_out;
     error = (settled_value > step_value) ? settled_value - step_value : step_value - settled_value;
-    $display("  Neg step: input=%0d, output=%0d, error=%0d", step_value, settled_value, error);
-    check("Negative step settles within 1%%", error < 32'sd52429);
+    $display("  Escalón negativo: entrada = %0d, salida = %0d, error = %0d", step_value, settled_value, error);
+    check("Escalón negativo se estabiliza dentro del 1%%", error < 32'sd52429);
 
     //------------------------------------------------------------------
-    // Test 4: Reset mid-operation clears state
+    // Test 4: Reset en medio de la operación limpia el estado
     //------------------------------------------------------------------
     reset = 1'b1;
     @(posedge clk);
     @(posedge clk);
-    check("Reset mid-operation clears output", filtered_out == 32'd0);
+    check("Reset en medio de la operación limpia la salida", filtered_out == 32'd0);
     reset = 1'b0;
 
     //------------------------------------------------------------------
-    // Test 5: Filter attenuates high-frequency input
+    // Test 5: El filtro atenúa la entrada de alta frecuencia
     //------------------------------------------------------------------
-    // Apply alternating signal (Nyquist/2 frequency), check output amplitude
-    // is less than input amplitude after settling
+    // Aplicar señal alternante (frecuencia Nyquist/2), verificar que la amplitud de salida
+    // sea menor que la amplitud de entrada después de la estabilización
     signal_in = 10 * Q20;
     repeat (5) @(posedge clk);
     signal_in = -10 * Q20;
@@ -127,19 +127,19 @@ module tb_iir_filter ();
     repeat (5) @(posedge clk);
     signal_in = -10 * Q20;
     repeat (5) @(posedge clk);
-    // Output amplitude should be much smaller than 10*Q20
-    check("HF attenuation: output < 50%% of input",
+    // La amplitud de salida debe ser mucho menor que 10*Q20
+    check("Atenuación de alta frecuencia: la salida es menor al 50%% de la entrada",
       (filtered_out < 5 * Q20) && (filtered_out > -5 * Q20));
 
     //------------------------------------------------------------------
-    // Summary
+    // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" IIR Filter: %0d/%0d PASSED", pass_count, total_tests);
+    $display(" Filtro IIR: %0d/%0d APROBADOS", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FAILURES ***", fail_count);
+      $display(" *** %0d FALLIDOS ***", fail_count);
     else
-      $display(" ALL TESTS PASSED");
+      $display(" TODOS LOS TESTS APROBADOS");
     $display("========================================");
     $stop;
   end

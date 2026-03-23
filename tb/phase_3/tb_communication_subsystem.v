@@ -86,79 +86,34 @@ module tb_communication_subsystem ();
   // FPGA Modules
   //--------------------------------------------------------------------
 
-  // 1. Inputs from PC
-  uart_rx #(.CLKS_PER_BIT(CLKS_PER_BIT)) RX_FPGA (
-    .clk           (clk),
-    .serial_data   (pc_to_fpga_serial),
-    .data_valid    (rx_dv_pulse),
-    .received_byte (rx_byte_bus)
-  );
-
-  // 2. Decoder
-  uart_rx_decoder DECODER (
-    .clk           (clk_loop),
-    .clk_50        (clk),
-    .reset_n       (reset_n),
-    .ref_load      (ref_load),
-    .data_valid    (rx_dv_pulse),
-    .received_byte (rx_byte_bus),
-    .ref_sent      (bytes_sent),
-    .rx_command    (rx_command),
-    .tx_ref        (tx_ref),
-    .i_sc_ref      (i_sc_ref),
-    .i_bat_ref     (i_bat_ref),
-    .v_sc_ref      (v_sc_ref),
-    .v_bus_ref     (v_bus_ref)
-  );
-
-  // 3. Telemetry Packer
-  klv_packer PACKER (
-    .clk            (clk_loop),
-    .reset_n        (reset_n),
-    .data_command   (rx_command),
-    .ref_command    (tx_ref),
-    .pack_trigger   (bytes_sent), // Send response after processing
-    .i_sc           (16'hAAAA), 
-    .v_sc           (16'hBBBB), 
-    .i_bat          (16'hCCCC), 
-    .v_bus          (16'hDDDD),
-    .i_sc_ref       (i_sc_ref), 
-    .v_sc_ref       (v_sc_ref), 
-    .i_bat_ref      (i_bat_ref), 
-    .v_bus_ref      (v_bus_ref),
-    .klv_packet     (klv_packet),
-    .klv_packet_len (klv_len),
-    .send_trigger   (init_tx)
-  );
-
-  // 4. Telemetry TX
-  klv_tx KLV_TX_INST (
-    .clk             (clk),
-    .reset_n         (reset_n),
-    .start_packet_tx (init_tx),
-    .uart_tx_active  (klv_tx_active_wire),
-    .uart_tx_done    (klv_tx_done_wire),
-    .klv_packet      (klv_packet),
-    .klv_packet_len  (klv_len),
-    .data_valid      (klv_uart_dv),
-    .packet_tx_done  (bytes_sent),
-    .klv_tx_byte     (klv_tx_byte)
-  );
-
-  // 5. UART Physical TX
-  uart_tx #(.CLKS_PER_BIT(CLKS_PER_BIT)) TX_FPGA (
-    .clk          (clk),
-    .data_valid   (klv_uart_dv),
-    .byte_to_send (klv_tx_byte),
-    .tx_active    (klv_tx_active_wire),
-    .serial_data  (fpga_to_pc_serial),
-    .tx_done      (klv_tx_done_wire)
+  //--------------------------------------------------------------------
+  // DUT: Full Communication Subsystem
+  //--------------------------------------------------------------------
+  communication_subsystem DUT (
+    .clk              (clk),
+    .loop_clk         (clk_loop),
+    .enable           (reset_n),
+    .ref_load_trigger (ref_load),
+    .uart_rx_pin      (pc_to_fpga_serial),
+    .uart_tx_pin      (fpga_to_pc_serial),
+    // Static test data for telemetry
+    .adc_channel_1    (12'hAAA), // i_sc
+    .adc_channel_2    (12'hBBB), // v_sc
+    .adc_channel_3    (12'hCCC), // i_bat
+    .adc_channel_4    (12'hDDD), // v_bus
+    // Ref outputs
+    .i_sc_ref         (i_sc_ref),
+    .i_bat_ref        (i_bat_ref),
+    .v_sc_ref         (v_sc_ref),
+    .v_bus_ref        (v_bus_ref)
   );
 
   //--------------------------------------------------------------------
-  // Simulator "PC" Modules
+  // Simulator "PC" Modules (Baud rate must match DUT's 54 clks/bit)
   //--------------------------------------------------------------------
-  uart_tx #(.CLKS_PER_BIT(CLKS_PER_BIT)) TX_PC (
+  localparam BAUD_CLKS = 54;
+
+  uart_tx #(.CLKS_PER_BIT(BAUD_CLKS)) TX_PC (
     .clk          (clk),
     .data_valid   (pc_tx_dv),
     .byte_to_send (pc_tx_byte),
@@ -167,7 +122,7 @@ module tb_communication_subsystem ();
     .tx_done      ()
   );
 
-  uart_rx #(.CLKS_PER_BIT(CLKS_PER_BIT)) RX_PC (
+  uart_rx #(.CLKS_PER_BIT(BAUD_CLKS)) RX_PC (
     .clk           (clk),
     .serial_data   (fpga_to_pc_serial),
     .data_valid    (pc_rx_dv),

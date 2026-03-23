@@ -1,21 +1,21 @@
 //======================================================================
 // @file       tb_pwm_generator.v
-// @brief      Testbench for the PWM generator module.
-//             Verifies duty cycle, complementary outputs, dead time,
-//             and enable/disable behavior.
+// @brief      Testbench para el generador PWM.
+//             Verifica el ciclo de trabajo, salidas complementarias, tiempo muerto,
+//             y comportamiento de habilitación/deshabilitación.
 //======================================================================
 `timescale 1 ns / 1 ns
 
 module tb_pwm_generator ();
 
   //--------------------------------------------------------------------
-  // Parameters
+  // Parámetros
   //--------------------------------------------------------------------
-  parameter PWM_CLK_PERIOD = 12; // ~82 MHz PWM clock (matches real PLL)
+  parameter PWM_CLK_PERIOD = 12; // ~82 MHz PWM clock (coincide con el PLL real)
   parameter PWM_PERIOD = 4096;   // 12-bit counter period
 
   //--------------------------------------------------------------------
-  // DUT signals
+  // Señales del DUT
   //--------------------------------------------------------------------
   reg         clk;
   reg         pwm_en;
@@ -25,7 +25,7 @@ module tb_pwm_generator ();
   wire        pwm_high;
 
   //--------------------------------------------------------------------
-  // Test infrastructure
+  // Infraestructura de pruebas
   //--------------------------------------------------------------------
   integer pass_count = 0;
   integer fail_count = 0;
@@ -50,7 +50,7 @@ module tb_pwm_generator ();
   endtask
 
   //--------------------------------------------------------------------
-  // DUT instantiation
+  // Instanciación del DUT
   //--------------------------------------------------------------------
   pwm_generator DUT (
     .pwm_clk    (clk),
@@ -62,38 +62,38 @@ module tb_pwm_generator ();
   );
 
   //--------------------------------------------------------------------
-  // Clock generation
+  // Generación del clock
   //--------------------------------------------------------------------
   initial clk = 1'b0;
   always #(PWM_CLK_PERIOD/2) clk = ~clk;
 
   //--------------------------------------------------------------------
-  // Test sequence
+  // Secuencia de pruebas
   //--------------------------------------------------------------------
   initial begin
     $display("========================================");
-    $display(" Phase 1 — TB 1.3: PWM Generator");
+    $display(" Fase 1.3: Generador PWM");
     $display("========================================");
 
     //------------------------------------------------------------------
-    // Test 1: Disabled — outputs are zero
+    // Prueba 1: Deshabilitado, las salidas son cero
     //------------------------------------------------------------------
     pwm_en = 1'b0;
     duty_cycle = 12'h800; // 50%
     repeat (100) @(posedge clk);
-    check("Disabled: pwm_low = 0", pwm_low == 1'b0);
-    check("Disabled: pwm_high = 0", pwm_high == 1'b0);
-    check("Disabled: pwm_active = 0", pwm_active == 1'b0);
+    check("Deshabilitado: pwm_low = 0", pwm_low == 1'b0);
+    check("Deshabilitado: pwm_high = 0", pwm_high == 1'b0);
+    check("Deshabilitado: pwm_active = 0", pwm_active == 1'b0);
 
     //------------------------------------------------------------------
-    // Test 2: Enable + D=50% — measure actual duty & check no overlap
+    // Prueba 2: Habilitado y D = 50%, se mide el ciclo de trabajo real y verifica que no haya solapamiento
     //------------------------------------------------------------------
     pwm_en = 1'b1;
     duty_cycle = 12'b0111_1111_1111; // ~50%
-    // Wait for counter to stabilize
+    // Esperar a que el contador se estabilice
     repeat (100) @(posedge clk);
 
-    // Count over one full period (4096 clocks)
+    // Se cuenta sobre un período completo (4096 clocks)
     on_count_a = 0;
     on_count_b = 0;
     overlap_count = 0;
@@ -104,30 +104,30 @@ module tb_pwm_generator ();
       if (pwm_low && pwm_high) overlap_count = overlap_count + 1;
     end
 
-    $display("  D=50%%: pwm_low on=%0d/%0d, pwm_high on=%0d/%0d, overlap=%0d",
+    $display("  D = 50%%: pwm_low on = %0d/%0d, pwm_high on = %0d/%0d, overlap = %0d",
              on_count_a, PWM_PERIOD, on_count_b, PWM_PERIOD, overlap_count);
-    // Duty should be approximately 50% (within 2 counts for dead time)
-    check("D=50%%: pwm_low duty in range [49%%, 51%%]",
+    // El ciclo de trabajo debe ser aproximadamente 50% (dentro de 2 cuentas para tiempo muerto)
+    check("D = 50%%: pwm_low duty en el rango [49%%, 51%%]",
           on_count_a >= (PWM_PERIOD/2 - 10) && on_count_a <= (PWM_PERIOD/2 + 10));
-    check("D=50%%: NO shoot-through (overlap=0)", overlap_count == 0);
+    check("D = 50%%: No shoot-through (overlap = 0)", overlap_count == 0);
 
     //------------------------------------------------------------------
-    // Test 3: Active LED reflects enable
+    // Prueba 3: LED activo refleja el enable
     //------------------------------------------------------------------
-    check("pwm_active reflects pwm_en=1", pwm_active == 1'b1);
+    check("pwm_active refleja pwm_en = 1", pwm_active == 1'b1);
     pwm_en = 1'b0;
     @(posedge clk);
-    check("pwm_active reflects pwm_en=0", pwm_active == 1'b0);
+    check("pwm_active refleja pwm_en = 0", pwm_active == 1'b0);
 
     //------------------------------------------------------------------
-    // Summary
+    // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" PWM Generator: %0d/%0d PASSED", pass_count, total_tests);
+    $display(" Generador PWM: %0d/%0d APROBADOS", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FAILURES ***", fail_count);
+      $display(" *** %0d FALLIDOS ***", fail_count);
     else
-      $display(" ALL TESTS PASSED");
+      $display(" TODOS LOS TESTS APROBADOS");
     $display("========================================");
     $stop;
   end

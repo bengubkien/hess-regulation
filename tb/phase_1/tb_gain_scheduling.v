@@ -1,22 +1,22 @@
 //======================================================================
 // @file       tb_gain_scheduling.v
-// @brief      Testbench for proportional_gain (Kp) and integral_gain (Ki)
-//             gain scheduling modules.
-//             Verifies polynomial output at multiple operating points.
+// @brief      Testbench para los módulos proportional_gain (Kp) e integral_gain (Ki)
+//             de programación de ganancias.
+//             Verifica la salida polinómica en múltiples puntos de operación.
 //======================================================================
 `timescale 1 ns / 1 ns
 
 module tb_gain_scheduling ();
 
   //--------------------------------------------------------------------
-  // DUT signals
+  // Señales del DUT
   //--------------------------------------------------------------------
   reg  signed [31:0] inductor_current;
   wire signed [31:0] kp_out;
   wire signed [31:0] ki_out;
 
   //--------------------------------------------------------------------
-  // Test infrastructure
+  // Infraestructura de pruebas
   //--------------------------------------------------------------------
   integer pass_count = 0;
   integer fail_count = 0;
@@ -39,7 +39,7 @@ module tb_gain_scheduling ();
   endtask
 
   //--------------------------------------------------------------------
-  // DUT instantiation
+  // Instanciación del DUT
   //--------------------------------------------------------------------
   proportional_gain DUT_KP (
     .inductor_current  (inductor_current),
@@ -52,82 +52,82 @@ module tb_gain_scheduling ();
   );
 
   //--------------------------------------------------------------------
-  // Test sequence
+  // Secuencia de pruebas
   //--------------------------------------------------------------------
-  // Test at 5 current operating points: 1.5A, 4.5A, 7.5A, 10.5A, 13.5A
-  // Q20: value * 2^20
+  // Prueba en 5 puntos de operación de corriente: 1.5A, 4.5A, 7.5A, 10.5A, 13.5A
+  // Q20: valor * 2^20
 
-  // Store previous values to verify monotonicity
+  // Almacenar valores previos para verificar monotonicidad
   reg signed [31:0] prev_kp, prev_ki;
 
   initial begin
     $display("========================================");
-    $display(" Phase 1 — TB 1.5: Gain Scheduling (Kp/Ki)");
+    $display(" Fase 1.5: Programación de ganancias (k_p/k_i)");
     $display("========================================");
 
     //------------------------------------------------------------------
-    // Test at each operating point
+    // Prueba en cada punto de operación
     //------------------------------------------------------------------
 
-    // Point 1: 1.5A
+    // Punto 1: 1.5A
     inductor_current = 32'sd1572864; // 1.5 * 2^20
     #20;
-    $display("  I=1.5A: Kp=%0d, Ki=%0d", kp_out, ki_out);
-    check("I=1.5A: Kp > 0", kp_out > 32'sd0);
-    check("I=1.5A: Ki > 0", ki_out > 32'sd0);
+    $display("  I = 1.5A: k_p=%0d, k_i=%0d", kp_out, ki_out);
+    check("I = 1.5A: k_p > 0", kp_out > 32'sd0);
+    check("I = 1.5A: k_i > 0", ki_out > 32'sd0);
     prev_kp = kp_out;
     prev_ki = ki_out;
 
-    // Point 2: 4.5A
+    // Punto 2: 4.5A
     inductor_current = 32'sd4718592; // 4.5 * 2^20
     #20;
-    $display("  I=4.5A: Kp=%0d, Ki=%0d", kp_out, ki_out);
-    check("I=4.5A: Kp > 0", kp_out > 32'sd0);
-    check("I=4.5A: Ki > 0", ki_out > 32'sd0);
-    // Kp should change between operating points
-    check("I=4.5A: Kp differs from 1.5A", kp_out != prev_kp);
+    $display("  I = 4.5A: k_p=%0d, k_i=%0d", kp_out, ki_out);
+    check("I = 4.5A: k_p > 0", kp_out > 32'sd0);
+    check("I = 4.5A: k_i > 0", ki_out > 32'sd0);
+    // k_p debería cambiar entre puntos de operación
+    check("I = 4.5A: k_p difiere de su valor a 1.5A", kp_out != prev_kp);
     prev_kp = kp_out;
     prev_ki = ki_out;
 
-    // Point 3: 7.5A
+    // Punto 3: 7.5A
     inductor_current = 32'sd7864320; // 7.5 * 2^20
     #20;
-    $display("  I=7.5A: Kp=%0d, Ki=%0d", kp_out, ki_out);
-    check("I=7.5A: Kp > 0", kp_out > 32'sd0);
-    check("I=7.5A: Ki > 0", ki_out > 32'sd0);
-    check("I=7.5A: Kp differs from 4.5A", kp_out != prev_kp);
+    $display("  I = 7.5A: k_p=%0d, k_i=%0d", kp_out, ki_out);
+    check("I = 7.5A: k_p > 0", kp_out > 32'sd0);
+    check("I = 7.5A: k_i > 0", ki_out > 32'sd0);
+    check("I = 7.5A: k_p difiere de su valor a 4.5A", kp_out != prev_kp);
     prev_kp = kp_out;
 
-    // Point 4: 10.5A
+    // Punto 4: 10.5A
     inductor_current = 32'sd11010048; // 10.5 * 2^20
     #20;
-    $display("  I=10.5A: Kp=%0d, Ki=%0d", kp_out, ki_out);
-    check("I=10.5A: Kp > 0", kp_out > 32'sd0);
+    $display("  I = 10.5A: k_p=%0d, k_i=%0d", kp_out, ki_out);
+    check("I = 10.5A: k_p > 0", kp_out > 32'sd0);
 
-    // Point 5: 13.5A
+    // Punto 5: 13.5A
     inductor_current = 32'sd14155776; // 13.5 * 2^20
     #20;
-    $display("  I=13.5A: Kp=%0d, Ki=%0d", kp_out, ki_out);
-    check("I=13.5A: Kp > 0", kp_out > 32'sd0);
+    $display("  I = 13.5A: k_p=%0d, k_i=%0d", kp_out, ki_out);
+    check("I = 13.5A: k_p > 0", kp_out > 32'sd0);
 
     //------------------------------------------------------------------
-    // Test: Symmetry — negative current should yield same Kp (uses |iL|)
+    // Test: Simetría — la corriente negativa debe producir la misma k_p (usa |i_L|)
     //------------------------------------------------------------------
     inductor_current = -32'sd7864320; // -7.5A
     #20;
-    $display("  I=-7.5A: Kp=%0d (should match +7.5A = %0d)", kp_out, prev_kp);
+    $display("  I = -7.5A: k_p=%0d (debe coincidir con +7.5A = %0d)", kp_out, prev_kp);
     // prev_kp was at 7.5A
-    check("Symmetry: Kp(-7.5A) == Kp(7.5A)", kp_out == prev_kp);
+    check("Simetría: k_p(-7.5A) == k_p(7.5A)", kp_out == prev_kp);
 
     //------------------------------------------------------------------
-    // Summary
+    // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" Gain Scheduling: %0d/%0d PASSED", pass_count, total_tests);
+    $display(" Gain-scheduling: %0d/%0d APROBADOS", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FAILURES ***", fail_count);
+      $display(" *** %0d FALLIDOS ***", fail_count);
     else
-      $display(" ALL TESTS PASSED");
+      $display(" TODOS LOS TESTS APROBADOS");
     $display("========================================");
     $stop;
   end

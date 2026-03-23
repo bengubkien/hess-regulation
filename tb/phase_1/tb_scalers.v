@@ -1,14 +1,14 @@
 //======================================================================
 // @file       tb_scalers.v
-// @brief      Testbench for all 5 scaler modules.
-//             Verifies ADC → fixed-point conversion at 3 operating points.
+// @brief      Testbench para todos los 5 módulos escaladores.
+//             Verifica la conversión ADC → punto fijo en 3 puntos de operación.
 //======================================================================
 `timescale 1 ns / 1 ns
 
 module tb_scalers ();
 
   //--------------------------------------------------------------------
-  // DUT signals
+  // Señales del DUT
   //--------------------------------------------------------------------
   reg  [11:0] adc_in;
 
@@ -19,7 +19,7 @@ module tb_scalers ();
   wire signed [31:0] v_bat_out;
 
   //--------------------------------------------------------------------
-  // Test infrastructure
+  // Infraestructura de pruebas
   //--------------------------------------------------------------------
   integer pass_count = 0;
   integer fail_count = 0;
@@ -43,7 +43,7 @@ module tb_scalers ();
   endtask
 
   //--------------------------------------------------------------------
-  // DUT instantiations
+  // Instanciación del DUT
   //--------------------------------------------------------------------
   scaler_sc_current DUT_I_SC (
     .i_sc_raw    (adc_in),
@@ -71,30 +71,30 @@ module tb_scalers ();
   );
 
   //--------------------------------------------------------------------
-  // Test sequence
+  // Secuencia de pruebas
   //--------------------------------------------------------------------
-  // We test 3 ADC values: 0, 2048 (half-scale), 4095 (full-scale).
-  // Expected values are computed from the scaler equations manually.
-  // Tolerance = 16 LSBs (very small in Q12.20 ~ 0.000015 physical units)
+  // Se prueban 3 valores de ADC: 0, 2048 (media escala), 4095 (fondo de escala).
+  // Los valores esperados se calculan manualmente a partir de las ecuaciones del escalador.
+  // Tolerancia = 16 LSBs (muy pequeño en Q12.20 ~ 0.000015 unidades físicas)
   localparam TOL = 32'd16;
 
   initial begin
     $display("========================================");
-    $display(" Phase 1 — TB 1.1: Scalers");
+    $display(" Fase 1.1: Scalers");
     $display("========================================");
 
     //------------------------------------------------------------------
-    // Test 1: ADC = 0
+    // Prueba 1: ADC = 0
     //------------------------------------------------------------------
     adc_in = 12'd0;
     #10;
     $display("--- ADC = 0 ---");
-    // expected values from MATLAB script
-    check_output("I_SC  ADC=0 ", i_sc_out,   32'sd20114917, TOL);
-    check_output("V_BUS ADC=0 ", v_bus_out,  32'sd82331,    TOL);
-    check_output("I_BAT ADC=0 ", i_bat_out,  32'sd19931931, TOL);
-    check_output("V_SC  ADC=0 ", v_sc_out,   -32'sd267281,  TOL);
-    check_output("V_BAT ADC=0 ", v_bat_out,  -32'sd59165,   TOL);
+    // Valores esperados del script de MATLAB
+    check_output("I_SC = 0 ", i_sc_out,   32'sd20114917, TOL);
+    check_output("V_BUS = 0 ", v_bus_out,  32'sd82331,    TOL);
+    check_output("I_BAT = 0 ", i_bat_out,  32'sd19931931, TOL);
+    check_output("V_SC = 0 ", v_sc_out,   -32'sd267281,  TOL);
+    check_output("V_BAT = 0 ", v_bat_out,  -32'sd59165,   TOL);
 
     //------------------------------------------------------------------
     // Test 2: ADC = 2048 (half-scale)

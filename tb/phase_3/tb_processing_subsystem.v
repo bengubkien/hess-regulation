@@ -107,14 +107,12 @@ module tb_processing_subsystem ();
     $display("  v_sc_filt  = %0d (%0dV)", v_sc_filt, v_sc_filt / Q20);
     $display("  v_bat_filt = %0d (%0dV)", v_bat_filt, v_bat_filt / Q20);
 
-    // V_bus at half scale (2048) should be a positive voltage
-    check("V_bus at half-scale: positive", v_bus_filt > 32'sd0);
-    // V_sc at half scale should be positive
-    check("V_sc at half-scale: positive", v_sc_filt > 32'sd0);
-    // All outputs should be non-zero (filters have settled)
-    check("All outputs non-zero after settling",
-          i_sc_filt != 32'sd0 && v_bus_filt != 32'sd0 &&
-          i_bat_filt != 32'sd0 && v_sc_filt != 32'sd0);
+    // Precise checks at half-scale (ADC=2048) with tolerance
+    check("I_sc at half-scale: expected ~552k", i_sc_filt > 550000 && i_sc_filt < 555000);
+    check("V_bus at half-scale: expected ~44M", v_bus_filt > 44000000 && v_bus_filt < 44100000);
+    check("I_bat at half-scale: expected ~664k", i_bat_filt > 660000 && i_bat_filt < 670000);
+    check("V_sc at half-scale: expected ~15.7M", v_sc_filt > 15700000 && v_sc_filt < 15800000);
+    check("V_bat at half-scale: expected ~16.2M", v_bat_filt > 16100000 && v_bat_filt < 16250000);
 
     //------------------------------------------------------------------
     // Test 3: Change one channel, verify only that output changes
