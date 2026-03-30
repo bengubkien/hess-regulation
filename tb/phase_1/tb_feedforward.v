@@ -1,7 +1,23 @@
 //======================================================================
+//
 // @file       tb_feedforward.v
 // @brief      Testbench para el módulo feedforward_voltage.
-//             Verifica D_ff = 1 - V_in/V_out en puntos de operación conocidos.
+//
+// @author     bengubkien
+// @date       2026-03-27
+//
+//======================================================================
+
+//======================================================================
+// @module    tb_feedforward
+// @brief     Verifica el cálculo de la acción de control por prealimentación (feedforward).
+//
+// @details
+// Este testbench valida el módulo feedforward_voltage comprobando que la salida
+// D_ff siga la ecuación 1 - V_in/V_out para varios puntos de operación.
+// Se verifica la respuesta ante habilitación/deshabilitación y la protección
+// contra división por cero.
+//
 //======================================================================
 `timescale 1 ns / 1 ns
 

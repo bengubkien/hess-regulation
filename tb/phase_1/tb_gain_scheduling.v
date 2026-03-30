@@ -1,8 +1,22 @@
 //======================================================================
+//
 // @file       tb_gain_scheduling.v
-// @brief      Testbench para los módulos proportional_gain (Kp) e integral_gain (Ki)
-//             de programación de ganancias.
-//             Verifica la salida polinómica en múltiples puntos de operación.
+// @brief      Testbench para los módulos de programación de ganancias (Kp/Ki).
+//
+// @author     bengubkien
+// @date       2026-03-27
+//
+//======================================================================
+
+//======================================================================
+// @module    tb_gain_scheduling
+// @brief     Verifica la salida de los módulos proportional_gain e integral_gain.
+//
+// @details
+// Valida la respuesta polinómica de las ganancias Kp y Ki en múltiples
+// puntos de operación de corriente (1.5A a 13.5A). Además, verifica la
+// simetría de la ganancia respecto a la polaridad de la corriente.
+//
 //======================================================================
 `timescale 1 ns / 1 ns
 

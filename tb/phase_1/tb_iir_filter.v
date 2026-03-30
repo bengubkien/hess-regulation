@@ -1,8 +1,23 @@
 //======================================================================
+//
 // @file       tb_iir_filter.v
-// @brief      Testbench para el filtro IIR.
-//             Verifica la respuesta escalonada, el comportamiento de
-//             reset y la atenuación en frecuencia.
+// @brief      Testbench para el módulo de filtro IIR.
+//
+// @author     bengubkien
+// @date       2026-03-27
+//
+//======================================================================
+
+//======================================================================
+// @module    tb_iir_filter
+// @brief     Verifica el comportamiento dinámico y estático del filtro IIR.
+//
+// @details
+// El testbench valida:
+// 1. Respuesta al escalón (convergencia a valor final).
+// 2. Comportamiento del reset (limpieza de registros internos).
+// 3. Atenuación en alta frecuencia (verificación de pasabajos).
+//
 //======================================================================
 `timescale 1 ns / 1 ns
 
@@ -11,7 +26,7 @@ module tb_iir_filter ();
   //--------------------------------------------------------------------
   // Parámetros
   //--------------------------------------------------------------------
-  parameter CLK_PERIOD = 5000; // 5 us → 200 kHz loop clock
+  parameter CLK_PERIOD = 4000; // 4 us → 250 kHz loop clock
   parameter Q20 = 1 << 20;    // 2^20 para scaling de sfix32_En20
 
   //--------------------------------------------------------------------

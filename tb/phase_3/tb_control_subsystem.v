@@ -1,88 +1,99 @@
 //======================================================================
-// @file       tb_control_subsystem.v
-// @brief      Testbench for the control subsystem.
-//             Uses simple plant models to close the loop for both
-//             converters and verifies duty cycle convergence.
 //
-// Switch mapping (control_switches[7:0] = SW[9:2]):
-//   [0] = SW[2]: Converter select (display)
-//   [1] = SW[3]: V_bus PI enable (also reset_n for PI_V_BUS)
-//   [2] = SW[4]: V_sc PI enable (also reset for PI_V_SC)
-//   [3] = SW[5]: Feedforward enable
-//   [4] = SW[6]: PWM1 enable (unused here)
-//   [5] = SW[7]: PWM2 enable (unused here)
-//   [6] = SW[8]: Communication enable (unused here)
-//   [7] = SW[9]: Gain Scheduling enable
+// @file       tb_control_subsystem.v
+// @brief      Testbench de integración del subsistema de control.
+//
+// @author     bengubkien
+// @date       2026-03-27
+//
+//======================================================================
+
+//======================================================================
+// @module    tb_control_subsystem
+// @brief     Verifica el control coordinado de los convertidores del HESS.
+//
+// @details
+// Utiliza modelos de planta para el convertidor del supercapacitor y de la
+// batería para cerrar los lazos de control y verificar:
+// 1. Regulación del bus DC a 24V y de la tensión del SC a 12.5V.
+// 2. Transición suave entre modos de control PI y STC mediante interruptores.
+// 3. Respuesta ante saltos de carga (load jumps) y dinámica del bus.
+// 4. Mapeo de interruptores de control (control_switches[7:0] = SW[9:2]):
+//    [0]: Selección de convertidor, [1]: Habilitación PI v_bus,
+//    [2]: Habilitación PI v_sc, [3]: Habilitación feedforward,
+//    [7]: Habilitación gain scheduling.
+//
 //======================================================================
 `timescale 1 ns / 1 ns
 
 module tb_control_subsystem ();
 
   //--------------------------------------------------------------------
-  // Parameters
+  // Parámetros
   //--------------------------------------------------------------------
-  parameter CLK_PERIOD = 5000; // 5 us
+  parameter CLK_PERIOD = 4000; // 4 us
   parameter Q20 = 1 << 20;
 
   //--------------------------------------------------------------------
-  // DUT signals
+  // Señales del DUT
   //--------------------------------------------------------------------
   reg                clk;
   reg                reset_n;
   reg [7:0]          control_switches;
 
-  // Measured signals (from plant models)
+  // Señales medidas de modelo de planta
   reg  signed [31:0] i_sc_meas;
   reg  signed [31:0] i_bat_meas;
   reg  signed [31:0] v_sc_meas;
   reg  signed [31:0] v_bat_meas;
   reg  signed [31:0] v_bus_meas;
 
-  // References (from external/UART)
+  // Referencias (externas/UART)
   reg  signed [31:0] i_sc_ref;
   reg  signed [31:0] i_bat_ref;
   reg  signed [31:0] i_bat_ref_target;
   reg  signed [31:0] v_sc_ref;
   reg  signed [31:0] v_bus_ref;
 
-  // Outputs
+  // Salidas
   wire [11:0] d_1;
   wire [11:0] d_2;
 
   //--------------------------------------------------------------------
-  // Shared-Bus Plant Model — HESS Topology (Parallel Active)
+  // Modelo de planta de bus compartido — topología HESS (activa en paralelo)
   //
-  //   Conv 1: Bidirectional (SC <-> Bus). Regulates V_bus = 24V.
-  //   Conv 2: Unidirectional (BAT -> Bus). Regulates V_sc = 12.5V.
+  //   DC/DC 1: Bidireccional (SC <-> Bus). Regula v_bus = 24V.
+  //   DC/DC 2: Bidireccional (BAT <-> Bus). Regula v_sc = 12.5V.
   //
-  // Dynamics Scaled for Simulation: C_sc = 0.4F to see curvature in 450ms.
+  // Dinámica escalada para simulación: C_sc = 0.4F para ver curvatura en 450ms.
   //--------------------------------------------------------------------
-  localparam signed [63:0] TS_OVER_L_64    = 64'sd26214;  // (5us / 200uH) << 20
-  localparam signed [63:0] TS_OVER_CBUS_64 = 64'sd2383;   // (5us / 2200uF) << 20
-  localparam signed [63:0] TS_OVER_CSC_64  = 64'sd5368;   // (5us / 1.0F) << 30 [Q30!]
+  localparam signed [63:0] TS_OVER_L_64    = 64'sd20972;  // (4us / 200uH) << 20
+  localparam signed [63:0] TS_OVER_CBUS_64 = 64'sd953;    // (4us / 4400uF) << 20
+  localparam signed [63:0] TS_OVER_CSC_64  = 64'sd4295;   // (4us / 1.0F) << 30 [Q30!]
   localparam signed [63:0] ONE_Q20_64      = 64'sd1048576;
 
   reg signed [63:0] d1_64, d2_64, om_d1_64, om_d2_64;
   reg signed [63:0] i_sc_q20, i_bat_q20;
   reg signed [63:0] v_bus_q20, v_sc_q20;
   reg signed [63:0] temp1, temp2, temp_dv1, temp_dv2, temp_leak;
-  reg signed [63:0] load_step_leak; // Variable load resistance
+  reg signed [63:0] load_power_W; // Potencia de carga en Watts
+  reg signed [63:0] i_o_q20;
 
   always @(posedge clk) begin
     if (~reset_n) begin
       i_sc_q20  <= 64'sd0;
       i_bat_q20 <= 64'sd0;
-      v_bus_q20 <= 24 * ONE_Q20_64;      
-      v_sc_q20  <= 12 * ONE_Q20_64;      
+      v_bus_q20 <= 48 * ONE_Q20_64;      
+      v_sc_q20  <= 24 * ONE_Q20_64;      
       i_sc_meas <= 0; i_bat_meas <= 0; 
-      v_bus_meas <= 24 * Q20; 
-      v_sc_meas  <= 12 * Q20;
-      v_bat_meas <= 12 * Q20; // 12V constant voltage source for LFP
-      load_step_leak <= 64'sd80;         
+      v_bus_meas <= 48 * Q20; 
+      v_sc_meas  <= 24 * Q20;
+      v_bat_meas <= 24 * Q20; // Fuente de tensión constante de 24V para baterías
+      load_power_W <= 64'sd150;         
       i_bat_ref <= 0;
     end else begin
-      // Guard against 'x' propagation from DUT outputs
-      d1_64    = (!(^d_1 === 1'bx)) ? ({52'd0, d_1} << 8) : 64'sd524288; // Sane default 0.5
+      // Evitar propagación de 'x' desde las salidas del DUT
+      d1_64    = (!(^d_1 === 1'bx)) ? ({52'd0, d_1} << 8) : 64'sd524288; // Valor predeterminado sensato 0.5
       d2_64    = (!(^d_2 === 1'bx)) ? ({52'd0, d_2} << 8) : 64'sd524288;
       om_d1_64 = ONE_Q20_64 - d1_64;
       om_d2_64 = ONE_Q20_64 - d2_64;
@@ -93,11 +104,19 @@ module tb_control_subsystem ();
 
       temp2 = (om_d2_64 * v_bus_q20) >>> 20;
       temp2 = (($signed({32'd0, v_bat_meas}) - temp2) * TS_OVER_L_64) >>> 20;
-      i_bat_q20 <= (i_bat_q20 + temp2 < 64'sd0) ? 64'sd0 : i_bat_q20 + temp2;
+      i_bat_q20 <= i_bat_q20 + temp2; 
 
       temp_dv1  = (om_d1_64 * i_sc_q20)  >>> 20;
       temp_dv2  = (om_d2_64 * i_bat_q20) >>> 20;
-      temp_leak = (v_bus_q20 * load_step_leak) >>> 20;
+      
+      // Modelo de Carga de Potencia Constante (CPL): i_o = P_o / v_bus
+      if (v_bus_q20 > 64'sd0) begin
+          i_o_q20 = (load_power_W <<< 40) / v_bus_q20;
+      end else begin
+          i_o_q20 = 64'sd0;
+      end
+      temp_leak = (i_o_q20 * TS_OVER_CBUS_64) >>> 20;
+      
       v_bus_q20 <= v_bus_q20
                    + ((temp_dv1 * TS_OVER_CBUS_64) >>> 20)
                    + ((temp_dv2 * TS_OVER_CBUS_64) >>> 20)
@@ -110,13 +129,13 @@ module tb_control_subsystem ();
       v_bus_meas <= v_bus_q20[31:0];
       v_sc_meas  <= v_sc_q20[31:0];
       
-      // Low-pass filter for the EMS battery current reference (approximating 1.28ms time constant)
+      // Filtro paso bajo para la referencia de corriente de batería del EMS (aproximando constante de tiempo de 1.28ms)
       i_bat_ref <= i_bat_ref + ((i_bat_ref_target - i_bat_ref) >>> 8);
     end
   end
 
   //--------------------------------------------------------------------
-  // Test infrastructure
+  // Infraestructura de pruebas
   //--------------------------------------------------------------------
   integer pass_count = 0;
   integer fail_count = 0;
@@ -129,16 +148,16 @@ module tb_control_subsystem ();
       total_tests = total_tests + 1;
       if (condition) begin
         pass_count = pass_count + 1;
-        $display("[PASS] %0s", name);
+        $display("[APROBADO] %0s", name);
       end else begin
         fail_count = fail_count + 1;
-        $display("[FAIL] %0s", name);
+        $display("[FALLIDO] %0s", name);
       end
     end
   endtask
 
   //--------------------------------------------------------------------
-  // DUT instantiation
+  // Instanciación del DUT
   //--------------------------------------------------------------------
   control_subsystem DUT (
     .clk              (clk),
@@ -158,88 +177,170 @@ module tb_control_subsystem ();
   );
 
   //--------------------------------------------------------------------
-  // Clock generation
+  // Generación de reloj
   //--------------------------------------------------------------------
   initial clk = 1'b0;
   always #(CLK_PERIOD/2) clk = ~clk;
 
   //--------------------------------------------------------------------
-  // Data Logging for External Plotting
+  // Registro de datos para graficado externo
   //--------------------------------------------------------------------
   integer log_file;
   initial begin
     log_file = $fopen("scripts/matlab/data/tb_control_subsystem_data.txt", "w");
-    $fdisplay(log_file, "time,v_bus_ref,v_bus,i_sc_ref,i_sc,d1,v_sc_ref,v_sc,i_bat_ref,i_bat,d2");
+    $fdisplay(log_file, "time,v_bus_ref,v_bus,i_sc_ref,i_sc,d1,v_sc_ref,v_sc,i_bat_ref,i_bat,d2,w_s1,w_s2");
   end
 
-  // Persistent ungate (RTL workaround)
-  always @(*) force DUT.PI_V_SC_INST.reset = 1'b0;
+  // Solución RTL: PI_V_SC tiene un reset invertido en el código generado
+  // Solo forzamos a 0 cuando el modo PI está activo.
+  always @(*) begin
+    if (control_switches[4] == 1'b0) 
+      force DUT.PI_V_SC_INST.reset = 1'b0;
+    else 
+      release DUT.PI_V_SC_INST.reset;
+  end
 
   always @(posedge clk) begin
     if (reset_n) begin
-      // Export all relevant control signals directly from internal nodes
-      $fdisplay(log_file, "%t,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", 
+      // Exportar todas las señales de control relevantes directamente de los nodos internos
+      $fdisplay(log_file, "%t,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", 
                 $time, v_bus_ref, v_bus_meas, DUT.Isc_ref_input_pi, i_sc_meas, d_1, 
-                v_sc_ref, v_sc_meas, DUT.Ibat_ref_input_pi, i_bat_meas, d_2);
-
-      // Monitor internal PI state for debugging
-      if ($time > 1_000_000 && $time < 1_100_000) begin
-        $display("  [DEBUG] Err: %d | IntReg: %h | PI_Out: %d", 
-                  DUT.PI_V_SC_INST.error, 
-                  DUT.PI_V_SC_INST.discrete_time_integrator_reg,
-                  DUT.PI_V_SC_INST.control_action);
-      end
+                v_sc_ref, v_sc_meas, DUT.Ibat_ref_input_pi, i_bat_meas, d_2,
+                DUT.w_s1, DUT.w_s2);
     end
   end
 
   //--------------------------------------------------------------------
-
-  //--------------------------------------------------------------------
-  // Test sequence
-  //--------------------------------------------------------------------
-  //--------------------------------------------------------------------
-  // Test sequence: Saltos de Resistencia (Load Jumps)
+  // Secuencia de prueba: dos ejecuciones separadas (PI y STC)
   //--------------------------------------------------------------------
   initial begin
     $display("========================================");
-    $display(" Phase 3 — TB 3.2: HESS Load Jump Test");
+    $display(" Fase 3.2: Subsistema de control");
     $display("========================================");
 
-    // Initial State: System Off
+    //------------------------------------------------------------------
+    // SIMULACIÓN 1: MODO PI
+    //------------------------------------------------------------------
+    log_file = $fopen("scripts/matlab/data/tb_control_subsystem_data_pi.txt", "w");
+    $fdisplay(log_file, "time,v_bus_ref,v_bus,i_sc_ref,i_sc,d1,v_sc_ref,v_sc,i_bat_ref,i_bat,d2,w_s1,w_s2");
+    
+    $display(">>> INICIANDO SIMULACIÓN EN MODO PI");
     reset_n = 1'b0;
     control_switches = 8'b0000_0000;
-    v_bus_ref = 24 * Q20; // 24V target
-    v_sc_ref  = 32'hC80000; // SC target 12.5V (starts at 12.0V => 0.5V error)
+    v_bus_ref = 48 * Q20; 
+    v_sc_ref  = 32'h1800000; // 24.0V
     i_sc_ref  = 32'd0;
     i_bat_ref_target = 32'd0;
-    
     repeat (100) @(posedge clk);
     
-    // Start Simulation: Enable loops
-    // SW[3] = V_bus PI, SW[4] = 0 (Use port i_bat_ref), SW[5] = FF, SW[8] = IntEn, SW[9] = GS
     reset_n = 1'b1;
-    control_switches = 8'b1100_1010; 
+    control_switches = 8'b1100_0010; // Modo PI (SW6=0, SW5=0 Feedforward OFF)
     
-    $display("  [0ms]   Load = 1.6A (LFP), i_bat_ref_target = 1.6A");
-    i_bat_ref_target = 32'h19999A; // 1.6A in Q20
-    load_step_leak = 80;    // ~19.2W load -> 1.6A at 12V
-    repeat (10000) @(posedge clk); 
+    // Escenario de prueba completo: 150W -> 400 -> 150 -> 100 -> 150 -> 500 -> 150 -> -50 -> 150
+    $display("  [PI: 0ms]   Carga base = 150W");
+    i_bat_ref_target = 32'h640000; load_power_W = 150;    
+    repeat (65000) @(posedge clk); // 325ms
 
-    $display("  [50ms]  Load = 3.0A (LFP), i_bat_ref_target = 3.0A");
-    i_bat_ref_target = 32'h300000; // 3.0A in Q20
-    load_step_leak = 149;   // ~36W load -> 3.0A at 12V
-    repeat (20000) @(posedge clk); 
+    $display("  [PI: 325ms] Pulso 1: +250W (total 400W)");
+    i_bat_ref_target = 32'h10AAB2A; load_power_W = 400;   
+    repeat (1000) @(posedge clk);  // 5ms pulse (325-330ms)
+    
+    $display("  [PI: 330ms] Retorno a base: 150W");
+    i_bat_ref_target = 32'h640000; load_power_W = 150;
+    repeat (19000) @(posedge clk); // 425ms total
 
-    $display("  [150ms]  Load = 1.6A (LFP), i_bat_ref_target = 1.6A");
-    i_bat_ref_target = 32'h19999A; 
-    load_step_leak = 80; 
-    repeat (10000) @(posedge clk); 
+    $display("  [PI: 425ms] Pulso 2: -50W (total 100W)");
+    i_bat_ref_target = 32'h42AAA8; load_power_W = 100;
+    repeat (1000) @(posedge clk);  // 5ms (425-430ms)
 
-    $display("========================================");
-    $display(" Simulation Complete at 200ms");
-    $display("========================================");
-    release DUT.PI_V_SC_INST.reset;
+    $display("  [PI: 430ms] Retorno a base: 150W");
+    i_bat_ref_target = 32'h640000; load_power_W = 150;
+    repeat (9000) @(posedge clk);  // 475ms total
+
+    $display("  [PI: 475ms] Pulso 3: +350W (total 500W)");
+    i_bat_ref_target = 32'h14D5500; load_power_W = 500;
+    repeat (1000) @(posedge clk);  // 5ms (475-480ms)
+
+    $display("  [PI: 480ms] Retorno a base: 150W");
+    i_bat_ref_target = 32'h640000; load_power_W = 150;
+    repeat (9000) @(posedge clk);  // 525ms total
+
+    $display("  [PI: 525ms] Pulso 4: -200W (total -50W)");
+    i_bat_ref_target = -32'h215540; load_power_W = -50;
+    repeat (1000) @(posedge clk);  // 5ms (525-530ms)
+
+    $display("  [PI: 530ms] Recuperación final: 150W");
+    i_bat_ref_target = 32'h640000; load_power_W = 150;
+    repeat (44000) @(posedge clk); // Hasta 750ms total
+    
     $fclose(log_file);
+    $display(">>> FINALIZADA SIMULACIÓN PI");
+
+    //------------------------------------------------------------------
+    // RESET COMPLETO PARA SIGUIENTE SIMULACIÓN
+    //------------------------------------------------------------------
+    reset_n = 1'b0;
+    repeat (500) @(posedge clk);
+
+    //------------------------------------------------------------------
+    // SIMULACIÓN 2: MODO STC
+    //------------------------------------------------------------------
+    log_file = $fopen("scripts/matlab/data/tb_control_subsystem_data_stc.txt", "w");
+    $fdisplay(log_file, "time,v_bus_ref,v_bus,i_sc_ref,i_sc,d1,v_sc_ref,v_sc,i_bat_ref,i_bat,d2,w_s1,w_s2");
+
+    $display(">>> INICIANDO SIMULACIÓN EN MODO STC");
+    v_bus_ref = 48 * Q20; 
+    v_sc_ref  = 32'h1800000;
+    i_sc_ref  = 32'd0;
+    i_bat_ref_target = 32'd0;
+    repeat (100) @(posedge clk);
+
+    reset_n = 1'b1;
+    control_switches = 8'b1101_0010; // Modo STC (SW6=1, SW5=0 Feedforward OFF)
+
+    // Escenario de prueba completo
+    $display("  [STC: 0ms]   Carga base = 150W");
+    i_bat_ref_target = 32'h640000; load_power_W = 150;    
+    repeat (65000) @(posedge clk); // 325ms
+
+    $display("  [STC: 325ms] Pulso 1: +250W (total 400W)");
+    i_bat_ref_target = 32'h10AAB2A; load_power_W = 400;   
+    repeat (1000) @(posedge clk);  // 5ms pulse
+    
+    $display("  [STC: 330ms] Retorno a base: 150W");
+    i_bat_ref_target = 32'h640000; load_power_W = 150;
+    repeat (19000) @(posedge clk); // 425ms total
+
+    $display("  [STC: 425ms] Pulso 2: -50W (total 100W)");
+    i_bat_ref_target = 32'h42AAA8; load_power_W = 100;
+    repeat (1000) @(posedge clk); 
+
+    $display("  [STC: 430ms] Retorno a base: 150W");
+    i_bat_ref_target = 32'h640000; load_power_W = 150;
+    repeat (9000) @(posedge clk); 
+
+    $display("  [STC: 475ms] Pulso 3: +350W (total 500W)");
+    i_bat_ref_target = 32'h14D5500; load_power_W = 500;
+    repeat (1000) @(posedge clk); 
+
+    $display("  [STC: 480ms] Retorno a base: 150W");
+    i_bat_ref_target = 32'h640000; load_power_W = 150;
+    repeat (9000) @(posedge clk); 
+
+    $display("  [STC: 525ms] Pulso 4: -200W (total -50W)");
+    i_bat_ref_target = -32'h215540; load_power_W = -50;
+    repeat (1000) @(posedge clk); 
+
+    $display("  [STC: 530ms] Recuperación final: 150W");
+    i_bat_ref_target = 32'h640000; load_power_W = 150;
+    repeat (44000) @(posedge clk); // Hasta 750ms total
+
+    $fclose(log_file);
+    $display(">>> FINALIZADA SIMULACIÓN STC");
+
+    $display("========================================");
+    $display(" Fin de ambas simulaciones (500ms total)");
+    $display("========================================");
     $stop;
   end
 

@@ -1,38 +1,55 @@
 //======================================================================
+//
 // @file       tb_communication_subsystem.v
-// @brief      Full Integration Testbench for the Communications Subsystem.
-//             Tests UART Command → Decoder → KLV Packer → KLV TX loop.
+// @brief      Testbench de integración completa para el subsistema de comunicaciones.
+//
+// @author     bengubkien
+// @date       2026-03-27
+//
+//======================================================================
+
+//======================================================================
+// @module    tb_communication_subsystem
+// @brief     Verifica el flujo completo: Comando UART -> Decodificador -> KLV -> TX.
+//
+// @details
+// Valida la integración de todos los módulos de comunicación:
+// 1. Recepción de comandos desde una "PC" simulada.
+// 2. Decodificación y actualización de referencias internas.
+// 3. Respuesta automática con tramas KLV conteniendo telemetría.
+// 4. Verificación de la integridad de los datos en el lazo completo de ida y vuelta.
+//
 //======================================================================
 `timescale 1 ns / 1 ns
 
 module tb_communication_subsystem ();
 
   //--------------------------------------------------------------------
-  // Parameters
+  // Parámetros
   //--------------------------------------------------------------------
   parameter CLK_50MHz_PERIOD = 20;   // 50 MHz
   parameter CLK_LOOP_PERIOD  = 5000; // 5 us
-  parameter CLKS_PER_BIT     = 100;  // High speed for sim
+  parameter CLKS_PER_BIT     = 100;  // Alta velocidad para simulación
 
   //--------------------------------------------------------------------
-  // Signals
+  // Señales
   //--------------------------------------------------------------------
   reg clk;
   reg clk_loop;
   reg reset_n;
   reg ref_load;
   
-  // Input Stage (Simulator PC -> FPGA)
+  // Entradas
   reg        pc_tx_dv;
   reg  [7:0] pc_tx_byte;
   wire       pc_to_fpga_serial;
   
-  // Output Stage (FPGA -> Simulator PC)
+  // Salidas
   wire       fpga_to_pc_serial;
   wire       pc_rx_dv;
   wire [7:0] pc_rx_byte;
 
-  // Interconnects
+  // Interconexiones
   wire rx_dv_pulse;
   wire [7:0] rx_byte_bus;
   wire [7:0] rx_command;
@@ -49,7 +66,7 @@ module tb_communication_subsystem ();
   wire        bytes_sent;
 
   //--------------------------------------------------------------------
-  // Test infrastructure
+  // Infraestructura de pruebas
   //--------------------------------------------------------------------
   integer pass_count = 0;
   integer fail_count = 0;
@@ -62,10 +79,10 @@ module tb_communication_subsystem ();
       total_tests = total_tests + 1;
       if (condition) begin
         pass_count = pass_count + 1;
-        $display("[PASS] %0s", name);
+        $display("[APROBADO] %0s", name);
       end else begin
         fail_count = fail_count + 1;
-        $display("[FAIL] %0s", name);
+        $display("[FALLIDO] %0s", name);
       end
     end
   endtask
@@ -83,11 +100,11 @@ module tb_communication_subsystem ();
   endtask
 
   //--------------------------------------------------------------------
-  // FPGA Modules
+  // Módulos de FPGA
   //--------------------------------------------------------------------
 
   //--------------------------------------------------------------------
-  // DUT: Full Communication Subsystem
+  // Instanciación del DUT
   //--------------------------------------------------------------------
   communication_subsystem DUT (
     .clk              (clk),
@@ -96,12 +113,12 @@ module tb_communication_subsystem ();
     .ref_load_trigger (ref_load),
     .uart_rx_pin      (pc_to_fpga_serial),
     .uart_tx_pin      (fpga_to_pc_serial),
-    // Static test data for telemetry
+    // Datos de prueba estáticos para telemetría
     .adc_channel_1    (12'hAAA), // i_sc
     .adc_channel_2    (12'hBBB), // v_sc
     .adc_channel_3    (12'hCCC), // i_bat
     .adc_channel_4    (12'hDDD), // v_bus
-    // Ref outputs
+    // Salidas de referencia
     .i_sc_ref         (i_sc_ref),
     .i_bat_ref        (i_bat_ref),
     .v_sc_ref         (v_sc_ref),
@@ -109,7 +126,7 @@ module tb_communication_subsystem ();
   );
 
   //--------------------------------------------------------------------
-  // Simulator "PC" Modules (Baud rate must match DUT's 54 clks/bit)
+  // Módulos "PC" simulados (la tasa de baudios debe coincidir con los 54 clks/bit del DUT)
   //--------------------------------------------------------------------
   localparam BAUD_CLKS = 54;
 
@@ -130,7 +147,7 @@ module tb_communication_subsystem ();
   );
 
   //--------------------------------------------------------------------
-  // Clock generation
+  // Generación de reloj
   //--------------------------------------------------------------------
   initial clk = 1'b0;
   always #(CLK_50MHz_PERIOD/2) clk = ~clk;
@@ -139,11 +156,11 @@ module tb_communication_subsystem ();
   always #(CLK_LOOP_PERIOD/2) clk_loop = ~clk_loop;
 
   //--------------------------------------------------------------------
-  // Test sequence
+  // Secuencia de pruebas
   //--------------------------------------------------------------------
   initial begin
     $display("========================================");
-    $display(" Phase 3 — TB 3.3: Full Comms Loop");
+    $display(" Fase 3.3: Subsistema de comunicaciones");
     $display("========================================");
 
     reset_n = 1'b0;
@@ -152,12 +169,14 @@ module tb_communication_subsystem ();
     repeat (10) @(posedge clk);
     reset_n = 1'b1;
 
-    // Test 1: Send Data Request (Command 0x01: i_sc)
-    // Expect: 0xFF, 0x12, 0xAA, 0xAA
+    //------------------------------------------------------------------
+    // Prueba 1: Solicitud de datos
+    //------------------------------------------------------------------
+    // Esperado: 0xFF, 0x12, 0xAA, 0xAA
     $display("  Sending Req: i_sc (0x01)...");
     pc_send_byte(8'h01);
     
-    // Wait for response on PC RX
+    // Esperar respuesta en PC RX
     wait(pc_rx_dv); 
     repeat (2) @(posedge clk);
     check("Resp Part 1: Header 0xFF", pc_rx_byte == 8'hFF);
@@ -179,14 +198,14 @@ module tb_communication_subsystem ();
 
 
     //------------------------------------------------------------------
-    // Summary
+    // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" Full Comms: %0d/%0d PASSED", pass_count, total_tests);
+    $display(" Subsistema de comunicaciones: %0d/%0d APROBADOS", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FAILURES ***", fail_count);
+      $display(" *** %0d FALLIDOS ***", fail_count);
     else
-      $display(" ALL TESTS PASSED");
+      $display(" TODOS LOS TESTS APROBADOS");
     $display("========================================");
     $stop;
   end

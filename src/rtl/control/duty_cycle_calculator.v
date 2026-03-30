@@ -58,7 +58,7 @@ module duty_cycle_calculator (
   wire [11:0] Saturation2_out1;  // ufix12
 
   //------------------------------------------------------------------
-  //Lógica de construcción del ciclo de trabajo
+  // Lógica de construcción del ciclo de trabajo
   //------------------------------------------------------------------
 
   // 1. Alinear los formatos de punto fijo para la suma.

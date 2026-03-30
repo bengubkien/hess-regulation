@@ -20,6 +20,9 @@ vlog src/rtl/communication/uart/uart_rx.v
 vlog src/rtl/communication/uart/uart_rx_decoder.v
 vlog src/rtl/communication/klv/klv_tx.v
 vlog src/rtl/communication/klv/klv_packer.v
+vlog src/rtl/control/stc/s_bat.v
+vlog src/rtl/control/stc/s_sc.v
+vlog src/rtl/utils/sqrt.v
 
 # Compile testbenches
 vlog tb/phase_1/tb_scalers.v
@@ -30,44 +33,15 @@ vlog tb/phase_1/tb_gain_scheduling.v
 vlog tb/phase_1/tb_uart_transceiver.v
 vlog tb/phase_1/tb_uart_rx_decoder.v
 vlog tb/phase_1/tb_klv_transmitter.v
+vlog tb/phase_1/tb_s_bat.v
+vlog tb/phase_1/tb_s_sc.v
 
-# Run each testbench
-echo "============================================="
-echo "  Running TB 1.1: Scalers"
-echo "============================================="
-vsim -c -do "run -all; quit -f" work.tb_scalers
-
-echo "============================================="
-echo "  Running TB 1.2: IIR Filter"
-echo "============================================="
-vsim -c -do "run -all; quit -f" work.tb_iir_filter
-
-echo "============================================="
-echo "  Running TB 1.3: PWM Generator"
-echo "============================================="
-vsim -c -do "run -all; quit -f" work.tb_pwm_generator
-
-echo "============================================="
-echo "  Running TB 1.4: Feedforward"
-echo "============================================="
-vsim -c -do "run -all; quit -f" work.tb_feedforward
-
-echo "============================================="
-echo "  Running TB 1.5: Gain Scheduling (Kp/Ki)"
-echo "============================================="
-vsim -c -do "run -all; quit -f" work.tb_gain_scheduling
-
-echo "============================================="
-echo "  Running TB 1.6: UART Loopback"
-echo "============================================="
-vsim -c -do "run -all; quit -f" work.tb_uart_transceiver
-
-echo "============================================="
-echo "  Running TB 1.7: RX Decoder"
-echo "============================================="
-vsim -c -do "run -all; quit -f" work.tb_uart_rx_decoder
-
-echo "============================================="
-echo "  Running TB 1.8: KLV TX"
-echo "============================================="
-vsim -c -do "run -all; quit -f" work.tb_klv_transmitter
+# Run each testbench sequentially
+foreach tb {tb_scalers tb_iir_filter tb_pwm_generator tb_feedforward tb_gain_scheduling tb_uart_transceiver tb_uart_rx_decoder tb_klv_transmitter tb_s_bat tb_s_sc} {
+    echo "============================================="
+    echo "  Running TB: $tb"
+    echo "============================================="
+    vsim -c $tb
+    run -all
+}
+quit -f

@@ -1,20 +1,35 @@
 //======================================================================
+//
 // @file       tb_uart_transceiver.v
-// @brief      Testbench for the UART transmitter and receiver.
-//             Verifies baud rate timing and basic loopback functionality.
+// @brief      Testbench para el transceptor UART.
+//
+// @author     bengubkien
+// @date       2026-03-27
+//
+//======================================================================
+
+//======================================================================
+// @module    tb_uart_transceiver
+// @brief     Verifica el transmisor y receptor UART en configuración loopback.
+//
+// @details
+// Valida la correcta temporización del baud rate y la integridad de los
+// datos enviados y recibidos. Se prueban envíos simples y ráfagas
+// (back-to-back) de bytes a 115200 baudios.
+//
 //======================================================================
 `timescale 1 ns / 1 ns
 
 module tb_uart_transceiver ();
 
   //--------------------------------------------------------------------
-  // Parameters
+  // Parámetros
   //--------------------------------------------------------------------
   parameter CLK_50MHz_PERIOD = 20; // 50 MHz clock
   parameter CLKS_PER_BIT     = 434; // 50MHz / 115200 baud = 434.02
 
   //--------------------------------------------------------------------
-  // DUT signals
+  // Señales del DUT
   //--------------------------------------------------------------------
   reg        clk;
   reg        tx_dv;
@@ -27,7 +42,7 @@ module tb_uart_transceiver ();
   wire [7:0] rx_byte;
 
   //--------------------------------------------------------------------
-  // Test infrastructure
+  // Infraestructura de prueba
   //--------------------------------------------------------------------
   integer pass_count = 0;
   integer fail_count = 0;
@@ -49,7 +64,7 @@ module tb_uart_transceiver ();
   endtask
 
   //--------------------------------------------------------------------
-  // DUT Instantiations
+  // Instanciación del DUT
   //--------------------------------------------------------------------
   uart_tx #(.CLKS_PER_BIT(CLKS_PER_BIT)) TX_INST (
     .clk          (clk),
@@ -68,41 +83,41 @@ module tb_uart_transceiver ();
   );
 
   //--------------------------------------------------------------------
-  // Clock generation
+  // Generación de reloj
   //--------------------------------------------------------------------
   initial clk = 1'b0;
   always #(CLK_50MHz_PERIOD/2) clk = ~clk;
 
   //--------------------------------------------------------------------
-  // Test sequence
+  // Secuencia de prueba
   //--------------------------------------------------------------------
   initial begin
     $display("========================================");
-    $display(" Phase 1 — TB 1.6: UART Loopback");
+    $display(" Fase 1.6: UART Loopback");
     $display("========================================");
 
-    // Initial state
+    // Estado inicial
     tx_dv = 1'b0;
     tx_byte = 8'h00;
     repeat (10) @(posedge clk);
 
-    // Test 1: Send 0xA5
-    $display("  Sending 0xA5...");
+    // Prueba 1: Enviar 0xA5
+    $display("  Enviando 0xA5...");
     tx_byte = 8'hA5;
     tx_dv = 1'b1;
     @(posedge clk);
     tx_dv = 1'b0;
 
     wait(rx_dv);
-    repeat (2) @(posedge clk); // Ensure received_byte is updated
-    check("Received byte matches 0xA5", rx_byte == 8'hA5);
+    repeat (2) @(posedge clk); // Asegurar que received_byte está actualizado
+    check("Byte recibido coincide con 0xA5", rx_byte == 8'hA5);
     wait(tx_done);
     @(posedge clk);
 
 
 
-    // Test 2: Send 0x5A
-    $display("  Sending 0x5A...");
+    // Prueba 2: Enviar 0x5A
+    $display("  Enviando 0x5A...");
     tx_byte = 8'h5A;
     tx_dv = 1'b1;
     @(posedge clk);
@@ -110,13 +125,13 @@ module tb_uart_transceiver ();
 
     wait(rx_dv);
     repeat (2) @(posedge clk);
-    check("Received byte matches 0x5A", rx_byte == 8'h5A);
+    check("Byte recibido coincide con 0x5A", rx_byte == 8'h5A);
     wait(tx_done);
     @(posedge clk);
 
 
-    // Test 3: Multiple bytes
-    $display("  Sending back-to-back bytes...");
+    // Prueba 3: Múltiples bytes
+    $display("  Enviando bytes consecutivos...");
     tx_byte = 8'h12;
     tx_dv = 1'b1;
     @(posedge clk);
@@ -131,19 +146,19 @@ module tb_uart_transceiver ();
     
     wait(rx_dv); // Wait for 0x34
     repeat (2) @(posedge clk);
-    check("Check 0x34 arrived", rx_byte == 8'h34);
+    check("Verificación de recepción de 0x34", rx_byte == 8'h34);
 
 
 
     //------------------------------------------------------------------
-    // Summary
+    // Resumen  
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" UART: %0d/%0d PASSED", pass_count, total_tests);
+    $display(" UART: %0d/%0d APROBADOS", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FAILURES ***", fail_count);
+      $display(" *** %0d FALLIDOS ***", fail_count);
     else
-      $display(" ALL TESTS PASSED");
+      $display(" TODAS LAS PRUEBAS APROBADAS");
     $display("========================================");
     $stop;
   end

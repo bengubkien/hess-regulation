@@ -1,7 +1,23 @@
 //======================================================================
+//
 // @file       tb_klv_transmitter.v
 // @brief      Testbench para el empaquetador y transmisor KLV.
-//             Verifica la serialización de datos de telemetría en tramas KLV.
+//
+// @author     bengubkien
+// @date       2026-03-27
+//
+//======================================================================
+
+//======================================================================
+// @module    tb_klv_transmitter
+// @brief     Verifica la serialización de telemetría en formato KLV.
+//
+// @details
+// Valida la integración de los módulos klv_packer y klv_tx:
+// 1. Correcto empaquetamiento de datos según el comando recibido.
+// 2. Handshake de transmisión byte a byte hacia el módulo UART.
+// 3. Verificación de cabeceras (0xFF) y longitudes de paquete.
+//
 //======================================================================
 `timescale 1 ns / 1 ns
 

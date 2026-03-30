@@ -1,7 +1,25 @@
 //======================================================================
+//
 // @file       tb_scalers.v
-// @brief      Testbench para todos los 5 módulos escaladores.
-//             Verifica la conversión ADC → punto fijo en 3 puntos de operación.
+// @brief      Testbench para los módulos escaladores de señales.
+//
+// @author     bengubkien
+// @date       2026-03-27
+//
+//======================================================================
+
+//======================================================================
+// @module    tb_scalers
+// @brief     Verifica la conversión ADC a punto fijo para todas las señales.
+//
+// @details
+// Este testbench valida los 5 módulos escaladores (i_sc, v_bus, i_bat,
+// v_sc, v_bat) comparando las salidas contra valores esperados calculados
+// en MATLAB para tres puntos clave del ADC:
+// 1. Valor mínimo (0).
+// 2. Media escala (2048).
+// 3. Fondo de escala (4095).
+//
 //======================================================================
 `timescale 1 ns / 1 ns
 
@@ -97,7 +115,7 @@ module tb_scalers ();
     check_output("V_BAT = 0 ", v_bat_out,  -32'sd59165,   TOL);
 
     //------------------------------------------------------------------
-    // Test 2: ADC = 2048 (half-scale)
+    // Prueba 2: ADC = 2048 (media escala)
     //------------------------------------------------------------------
     adc_in = 12'd2048;
     #10;
@@ -109,7 +127,7 @@ module tb_scalers ();
     check_output("V_BAT ADC=2048", v_bat_out,  32'sd16197859, TOL);
 
     //------------------------------------------------------------------
-    // Test 3: ADC = 4095 (full-scale)
+    // Prueba 3: ADC = 4095 (fondo de escala)
     //------------------------------------------------------------------
     adc_in = 12'd4095;
     #10;

@@ -4,7 +4,7 @@
 // @brief      Subsistema de control que implementa los lazos de control en
 //             cascada para los dos convertidores de potencia.
 //
-// @author     Benjamín Gubkien
+// @author     bengubkien
 // @date       2025-06-27
 //
 //======================================================================
@@ -83,10 +83,24 @@ module control_subsystem (
   wire signed [31:0] Isc_ref_input_pi;
   wire signed [31:0] I_bat_ref_pi;
   wire signed [31:0] Ibat_ref_input_pi;
+  wire signed [20:0] w_D_feedback1_pi;
+  wire signed [20:0] w_D_feedback2_pi;
+  wire signed [20:0] w_D_feedback1_stc;
+  wire signed [20:0] w_D_feedback2_stc;
   wire signed [20:0] w_D_feedback1;
   wire signed [20:0] w_D_feedback2;
   wire signed [11:0] w_D_feedforward1;
   wire signed [11:0] w_D_feedforward2;
+
+  // Wires para STC
+  wire signed [31:0] w_s1;
+  wire signed [31:0] w_s2;
+  wire               stc_en;
+  wire               stc_reset;
+
+  // SW6 (control_switches[4]) habilita el STC
+  assign stc_en = control_switches[4];
+  assign stc_reset = ~reset_n | ~stc_en; // Reset STC si el sistema está en reset o STC deshabilitado
 
   //----------- Lógica Interna del Subsistema -----------
 
@@ -96,10 +110,14 @@ module control_subsystem (
   assign Isc_ref_input_pi  = (control_switches[1]) ? I_sc_ref_pi : i_sc_ref;
   assign Ibat_ref_input_pi = (control_switches[2]) ? I_bat_ref_pi : i_bat_ref;
 
+  //====================================================================
+  // --- ARQUITECTURA CON CONTROLADORES PROPORCIONALES-INTEGRALES ---
+  //====================================================================
+
   // Lazo de control de tensión del bus (genera referencia de corriente para convertidor 1)
   pi_gs_voltage PI_V_BUS_INST (
       .clk               (clk),
-      .reset_n           (control_switches[1]),  // SW[3]
+      .reset_n           (control_switches[1] & ~stc_en),  // Reset si STC está activo
       .gain_scheduling_en(control_switches[7]),  // SW[9]
       .v_bus_ref         (v_bus_ref),
       .v_bus             (v_bus),
@@ -107,34 +125,86 @@ module control_subsystem (
       .control_action    (I_sc_ref_pi)
   );
 
-  // Lazo de control de corriente del convertidor 1 (SC)
+  // Lazo de control de corriente del convertidor 1
   pi_current PI_I_SC_INST (
       .clk(clk),
-      .reset_n(reset_n),
+      .reset_n(reset_n & ~stc_en),
       .integral_action_en(1'b1),
       .current_ref(Isc_ref_input_pi),
       .current(i_sc),
-      .control_action(w_D_feedback1)
+      .control_action(w_D_feedback1_pi)
   );
 
-  // Lazo de control de tensión de SC (genera referencia de corriente para convertidor 2)
+  // Lazo de control de tensión de supercapacitores (genera referencia de corriente para convertidor 2)
   pi_voltage PI_V_SC_INST (
       .clk           (clk),
-      .reset         (control_switches[2]),  // SW[4] 
+      .reset         (control_switches[2] & ~stc_en),  
       .v_sc_ref      (v_sc_ref),
       .v_sc          (v_sc),
       .control_action(I_bat_ref_pi)
   );
 
-  // Lazo de control de corriente del convertidor 2 (BAT)
+  // Lazo de control de corriente del convertidor 2
   pi_current PI_I_BAT_INST (
       .clk(clk),
-      .reset_n(reset_n),
+      .reset_n(reset_n & ~stc_en),
       .integral_action_en(control_switches[6]),  // SW[8]
       .current_ref(Ibat_ref_input_pi),
       .current(i_bat),
-      .control_action(w_D_feedback2)
+      .control_action(w_D_feedback2_pi)
   );
+
+  //====================================================================
+  // --- ARQUITECTURA DE CONTROLADORES SUPER-TWISTING ---
+  //====================================================================
+
+  // Cálculo de las superficies de deslizamiento
+  s_bat SURFACE_BAT_INST (
+      .i_bat(i_bat),
+      .i_bat_ref(i_bat_ref),
+      .v_sc_ref(v_sc_ref),
+      .v_sc(v_sc),
+      .s_bat(w_s1)
+  );
+
+  s_sc SURFACE_SC_INST (
+      .v_bus(v_bus),
+      .v_bus_ref(v_bus_ref),
+      .i_sc_ref(i_sc_ref),
+      .i_sc(i_sc),
+      .s_sc(w_s2)
+  );
+
+  // Controladores Super-Twisting para ambos convertidores
+  stc STC_SC_INST (
+      .clk(clk),
+      .reset(stc_reset),
+      .clk_enable(1'b1),
+      .s(w_s2),
+      .alpha(32'h5DC000),  // alpha_sc = 1500.0 (En12)
+      .lambda(32'h3C000),  // lambda_sc = 60.0 (En12)
+      .ce_out(),
+      .u(w_D_feedback1_stc)
+  );
+
+  stc STC_BAT_INST (
+      .clk(clk),
+      .reset(stc_reset),
+      .clk_enable(1'b1),
+      .s(w_s1),
+      .alpha(32'h3E8000),  // alpha_bat = 1000.0 (En12)
+      .lambda(32'h32000),  // lambda_bat = 50.0 (En12)
+      .ce_out(),
+      .u(w_D_feedback2_stc)
+  );
+
+  //====================================================================
+  // --- ENSAMBLAJE FINAL DE SALIDA ---
+  //====================================================================
+
+  // Multiplexor de selección de controlador (SW6)
+  assign w_D_feedback1 = (stc_en) ? w_D_feedback1_stc : w_D_feedback1_pi;
+  assign w_D_feedback2 = (stc_en) ? w_D_feedback2_stc : w_D_feedback2_pi;
 
   // Prealimentación (feed-forward) para ambos convertidores
   feedforward_voltage FF_V_SC_INST (

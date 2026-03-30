@@ -1,8 +1,23 @@
 //======================================================================
+//
 // @file       tb_pwm_generator.v
 // @brief      Testbench para el generador PWM.
-//             Verifica el ciclo de trabajo, salidas complementarias, tiempo muerto,
-//             y comportamiento de habilitación/deshabilitación.
+//
+// @author     bengubkien
+// @date       2026-03-27
+//
+//======================================================================
+
+//======================================================================
+// @module    tb_pwm_generator
+// @brief     Verifica el ciclo de trabajo y el control de las señales PWM.
+//
+// @details
+// El testbench valida las señales pwm_low y pwm_high:
+// 1. Verificación de ciclo de trabajo real vs configurado (12-bit).
+// 2. Ausencia de solapamiento (shoot-through) entre canales.
+// 3. Control de habilitación (pwm_en) y señal de estado (pwm_active).
+//
 //======================================================================
 `timescale 1 ns / 1 ns
 
@@ -11,8 +26,8 @@ module tb_pwm_generator ();
   //--------------------------------------------------------------------
   // Parámetros
   //--------------------------------------------------------------------
-  parameter PWM_CLK_PERIOD = 12; // ~82 MHz PWM clock (coincide con el PLL real)
-  parameter PWM_PERIOD = 4096;   // 12-bit counter period
+  parameter PWM_CLK_PERIOD = 12; // Clock PWM de ~82 MHz (coincide con el PLL real)
+  parameter PWM_PERIOD = 4096;   // Periodo del contador de 12 bits
 
   //--------------------------------------------------------------------
   // Señales del DUT

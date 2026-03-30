@@ -1,20 +1,36 @@
 //======================================================================
+//
 // @file       tb_uart_rx_decoder.v
-// @brief      Testbench for the UART RX Decoder.
-//             Verifies command decoding and 32-bit reference reconstruction.
+// @brief      Testbench para el decodificador UART RX.
+//
+// @author     bengubkien
+// @date       2026-03-27
+//
+//======================================================================
+
+//======================================================================
+// @module    tb_uart_rx_decoder
+// @brief     Verifica la decodificación de comandos y reconstrucción de referencias.
+//
+// @details
+// Este testbench valida:
+// 1. Recepción de comandos simples.
+// 2. Reconstrucción de referencias de 32 bits a partir de bytes UART.
+// 3. Verificación de la limitación de pendiente (slew rate) en referencias críticas.
+//
 //======================================================================
 `timescale 1 ns / 1 ns
 
 module tb_uart_rx_decoder ();
 
   //--------------------------------------------------------------------
-  // Parameters
+  // Parámetros
   //--------------------------------------------------------------------
   parameter CLK_50MHz_PERIOD = 20; // 50 MHz
   parameter CLK_LOOP_PERIOD  = 5000; // 5 us (200 kHz)
 
   //--------------------------------------------------------------------
-  // DUT signals
+  // Señales del DUT
   //--------------------------------------------------------------------
   reg         clk_50;
   reg         clk_loop;
@@ -32,7 +48,7 @@ module tb_uart_rx_decoder ();
   wire [31:0] v_bus_ref;
 
   //--------------------------------------------------------------------
-  // Test infrastructure
+  // Infraestructura de prueba
   //--------------------------------------------------------------------
   integer pass_count = 0;
   integer fail_count = 0;
@@ -53,7 +69,7 @@ module tb_uart_rx_decoder ();
     end
   endtask
 
-  // Task to simulate UART byte arrival
+  // Tarea para simular la llegada de un byte UART
   task send_byte;
     input [7:0] b;
     begin
@@ -61,12 +77,12 @@ module tb_uart_rx_decoder ();
       data_valid = 1'b1;
       @(posedge clk_50);
       data_valid = 1'b0;
-      repeat (5) @(posedge clk_50); // Small gap
+      repeat (5) @(posedge clk_50); // Pequeño espacio
     end
   endtask
 
   //--------------------------------------------------------------------
-  // DUT instantiation
+  // Instanciación del DUT
   //--------------------------------------------------------------------
   uart_rx_decoder DUT (
     .clk           (clk_loop),
@@ -85,7 +101,7 @@ module tb_uart_rx_decoder ();
   );
 
   //--------------------------------------------------------------------
-  // Clock generation
+  // Generación de reloj
   //--------------------------------------------------------------------
   initial clk_50 = 1'b0;
   always #(CLK_50MHz_PERIOD/2) clk_50 = ~clk_50;
@@ -94,11 +110,11 @@ module tb_uart_rx_decoder ();
   always #(CLK_LOOP_PERIOD/2) clk_loop = ~clk_loop;
 
   //--------------------------------------------------------------------
-  // Test sequence
+  // Secuencia de prueba
   //--------------------------------------------------------------------
   initial begin
     $display("========================================");
-    $display(" Phase 1 — TB 1.7: UART RX Decoder");
+    $display(" Fase 1.7: Decodificador UART RX");
     $display("========================================");
 
     reset_n = 1'b0;
@@ -108,32 +124,32 @@ module tb_uart_rx_decoder ();
     repeat (10) @(posedge clk_50);
     reset_n = 1'b1;
 
-    // Test 1: Simple Command (0x05)
-    $display("  Sending Command 0x05...");
+    // Prueba 1: Comando simple (0x05)
+    $display("  Enviando comando 0x05...");
     send_byte(8'h05);
-    check("rx_command matches 0x05", rx_command == 8'h05);
+    check("rx_command coincide con 0x05", rx_command == 8'h05);
 
-    // Test 2: Reference Update (Command 8: i_sc_ref)
-    // Sending 0x08 followed by 0x12, 0x34, 0x56, 0x78
-    $display("  Sending Ref Update (0x08) -> 0x12345678...");
+    // Prueba 2: Actualización de referencia (Comando 8: i_sc_ref)
+    // Enviando 0x08 seguido de 0x12, 0x34, 0x56, 0x78
+    $display("  Enviando actualización de referencia (0x08) -> 0x12345678...");
     send_byte(8'h08); // Header
     send_byte(8'h12); // Byte 3
     send_byte(8'h34); // Byte 2
     send_byte(8'h56); // Byte 1
     send_byte(8'h78); // Byte 0
     
-    // Pulse ref_load to apply
+    // Pulse ref_load para aplicar
     repeat (5) @(posedge clk_loop);
     ref_load = 1'b1;
     @(posedge clk_loop);
     ref_load = 1'b0;
     repeat (5) @(posedge clk_loop);
 
-    check("i_sc_ref matches 0x12345678", i_sc_ref == 32'h12345678);
+    check("i_sc_ref coincide con 0x12345678", i_sc_ref == 32'h12345678);
 
-    // Test 3: Slew Rate (Rate Limiter) Check for v_bus_ref
-    // Sending 0x0B (v_bus_ref) -> 10.0V (10 * 2^20 = 10485760 = 0x00A00000)
-    $display("  Sending v_bus_ref Update (0x0B) -> 10.0V...");
+    // Prueba 3: Verificación del limitador de pendiente para v_bus_ref
+    // Enviando 0x0B (v_bus_ref) -> 10.0V (10 * 2^20 = 10485760 = 0x00A00000)
+    $display("  Enviando actualización de referencia v_bus_ref (0x0B) -> 10.0V...");
     send_byte(8'h0B);
     send_byte(8'h00);
     send_byte(8'hA0);
@@ -144,29 +160,29 @@ module tb_uart_rx_decoder ();
     @(posedge clk_loop);
     ref_load = 1'b0;
     
-    // Check that it's NOT 10V immediately
-    check("v_bus_ref hasn't jumped immediately", v_bus_ref < 32'h00A00000);
+    // Verificación de que no salta inmediatamente a 10V
+    check("v_bus_ref no ha saltado inmediatamente", v_bus_ref < 32'h00A00000);
     
-    // Wait for slewing (0.001 step per clock)
-    // To jump 10V (10485760 units) at 0.001*2^20 (1048 units) per clock
-    // needs ~10000 clocks.
+    // Espera para el slewing (0.001 paso por clock)
+    // Para saltar 10V (10485760 unidades) a 0.001*2^20 (1048 unidades) por clock
+    // necesita ~10000 clocks.
     repeat (5000) @(posedge clk_loop);
-    $display("  After 5000 clks: v_bus_ref = %0d", v_bus_ref);
-    check("v_bus_ref is halfway there", v_bus_ref > 32'h00400000 && v_bus_ref < 32'h00600000);
+    $display("  Después 5000 ciclos de reloj: v_bus_ref = %0d", v_bus_ref);
+    check("v_bus_ref está a medio camino", v_bus_ref > 32'h00400000 && v_bus_ref < 32'h00600000);
     
     repeat (6000) @(posedge clk_loop);
-    check("v_bus_ref reached target 10V", v_bus_ref == 32'h00A00000);
+    check("v_bus_ref llegó 10V", v_bus_ref == 32'h00A00000);
 
 
     //------------------------------------------------------------------
-    // Summary
+    // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" Decoder: %0d/%0d PASSED", pass_count, total_tests);
+    $display(" Decodificador: %0d/%0d APROBADOS", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FAILURES ***", fail_count);
+      $display(" *** %0d FALLIDOS ***", fail_count);
     else
-      $display(" ALL TESTS PASSED");
+      $display("TODAS LAS PRUEBAS APROBADOS");
     $display("========================================");
     $stop;
   end
