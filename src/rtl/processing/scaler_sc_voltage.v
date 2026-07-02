@@ -50,9 +50,11 @@ module scaler_sc_voltage (
   wire signed [31:0] Constant_out1;
   wire signed [31:0] Sum1_out1;
 
-  assign Gain1_mul_temp = 12'b111101001010 * v_sc_raw;
+  // Recalibrado 2026-07-02 contra mediciones de referencia (ver "Measurement errors.txt"):
+  // Ganancia = 2*3865/2^20 = 7.3719e-3 V/cuenta, Offset = 473560/2^20 = +0.45162 V.
+  assign Gain1_mul_temp = 12'b111100011001 * v_sc_raw;
   assign Gain1_out1 = {7'b0, {Gain1_mul_temp, 1'b0}};
-  assign Constant_out1 = 32'sb11111111111110111110101111101111;
+  assign Constant_out1 = 32'sb00000000000001110011100111011000;
   assign Sum1_out1 = Gain1_out1 + Constant_out1;
   assign v_sc_scaled = Sum1_out1;
 

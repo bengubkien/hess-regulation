@@ -66,7 +66,7 @@ module pi_voltage (
   localparam NB_INPUT = 32;  // Ancho de bits de las entradas.
   localparam NBF_INPUT = 20;  // Bits fraccionarios de las entradas/salidas.
   localparam NB_K = 25;  // Ancho de bits de las constantes de ganancia.
-  localparam NBF_K = 21;  // Bits fraccionarios de las constantes de ganancia (allow Kp up to 16)
+  localparam NBF_K = 24;  // Bits fraccionarios de las constantes de ganancia.
   localparam NB_OUTPUT = 32;  // Ancho de bits de la salida.
   localparam NBF_OUTPUT = 20;  // Bits fraccionarios de la salida.
 
@@ -99,9 +99,8 @@ module pi_voltage (
   //------------------------------------------------------------------
   // Coeficientes del controlador
   //------------------------------------------------------------------
-  // Enhanced Stable Ganancias for HESS (Kp=0.4, Ki=10 => Ki*Ts=5e-5)
-  assign kp_i  = 25'h00CCCCC;  // 0.4 in Q21
-  assign ki_ts = 25'h0000069;  // 5.0e-5 in Q21
+  assign kp_i  = 25'h8000000;  // kp_i = 0.5
+  assign ki_ts = 25'h0000004;  // ki_i * Ts = 0.05*0.000005
 
   //------------------------------------------------------------------
   // Lógica del controlador
@@ -112,10 +111,10 @@ module pi_voltage (
   assign error = v_sc_ref - v_sc;  //33,20
 
   // 2. Calcular el término proporcional.
-  assign kp_mul = error * kp_i;  //33,20 * 25,21 = 58,41
+  assign kp_mul = error * kp_i;  //33,20 * 25,24 = 58,44
 
   // 3. Calcular el término a ser integrado.
-  assign ki_ts_mul = error * ki_ts;  //33,20 * 25,21 = 58,41
+  assign ki_ts_mul = error * ki_ts;  //33,20 * 25,24 = 58,44
 
   // 4. Sumar el término actual al valor anterior del integrador.
   assign discrete_time_integrator = discrete_time_integrator_reg + ki_ts_mul;
@@ -130,7 +129,7 @@ module pi_voltage (
   assign D = kp_mul + discrete_time_integrator_sat;
 
   // 7. Aplicar saturación final a la salida del PI y ajustar al formato de salida.
-  assign control_action = (reset == 1'b1) ? {NB_OUTPUT{1'b0}} : (~|D[NB_ADD - 1 -: NB_SAT_OUTPUT]||&D[NB_ADD - 1-: NB_SAT_OUTPUT]) ? D[(NBF_ADD-1) + NBI_OUTPUT -:NB_OUTPUT] :
+  assign control_action = (reset == 1'b1) ? {NB_OUTPUT{1'b0}} : (~|D[NB_ADD - 1 -: NB_SAT_OUTPUT]||&D[NB_ADD - 1-: NB_SAT_OUTPUT]) ? D[(NBF_ADD-1) + 2 -:NB_OUTPUT] :
     (D[NB_ADD-1]) ? {{1'b1},{NB_OUTPUT-1{1'b0}}} : {{1'b0},{NB_OUTPUT-1{1'b1}}};
 
 

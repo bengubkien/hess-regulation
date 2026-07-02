@@ -65,7 +65,8 @@
 // @port      SW              - Input,  10-bit, Switches para configuración estática del sistema.
 //                                              - SW[0]: Selección de visualización (0: medición, 1: referencia).
 //                                              - SW[1]: Selección de variable (0: corriente, 1: tensión).
-//                                              - SW[2]: Selección de convertidor (0: convertidor 1, 1: convertidor 2).
+//                                              - SW[2]: Selección de convertidor para display (0: convertidor 1, 1: convertidor 2);
+//                                                       también habilita el control Super-Twisting (STC) en lugar de PI en cascada.
 //                                              - SW[3]: Habilitación del PI de tensión del bus (0: deshabilitado, 1: habilitado).
 //                                              - SW[4]: Habilitación de regulación de tensión de los SC (0: ref. automática, 1: ref. manual).
 //                                              - SW[5]: Habilitación de la prealimentación (feedforward) (0: deshabilitado, 1: habilitado).
@@ -135,6 +136,11 @@ module boost (
   // Ciclo de trabajo calculado por el subsistema de control.
   wire        [11:0] d_1;
   wire        [11:0] d_2;
+
+  // Referencias de corriente efectivamente usadas por los lazos internos
+  // (para visualización cuando SW[3]/SW[4] seleccionan el modo PI-en-cascada).
+  wire signed [31:0] isc_ref_display;
+  wire signed [31:0] ibat_ref_display;
 
   // Señales de adquisición de datos
   wire        [11:0] adc_channel_1;
@@ -229,7 +235,11 @@ reset_controller RESET_CONTROLLER_INST (
 
       // Salidas de ciclo de trabajo
       .d_1(d_1),
-      .d_2(d_2)
+      .d_2(d_2),
+
+      // Salidas para visualización
+      .isc_ref_display (isc_ref_display),
+      .ibat_ref_display(ibat_ref_display)
   );
 
 
@@ -294,11 +304,11 @@ reset_controller RESET_CONTROLLER_INST (
       .unit_select(SW[1]),
       .decimal_point_select(SW[0]),
       .data_0(i_sc),
-      .data_1(Isc_ref_input_pi),
+      .data_1(isc_ref_display),
       .data_2(v_bus),
       .data_3(v_bus_ref),
       .data_4(i_bat),
-      .data_5(Ibat_ref_input_pi),
+      .data_5(ibat_ref_display),
       .data_6(v_sc),
       .data_7(v_sc_ref),
       .display_hex_0(HEX0),
@@ -307,6 +317,17 @@ reset_controller RESET_CONTROLLER_INST (
       .display_hex_3(HEX3),
       .display_hex_4(HEX4),
       .display_hex_5(HEX5)
+  );
+
+  //--------------------------------------------------------------------
+  // Indicador de actividad del lazo de control
+  //--------------------------------------------------------------------
+
+  // Togglea LEDR[9] a baja frecuencia a partir de loop_clk, como indicador
+  // visual de depuración de que el lazo de control sigue corriendo.
+  heartbeat_divider LOOP_CLK_HEARTBEAT_INST (
+      .clk_in(loop_clk),
+      .heartbeat(LEDR[9])
   );
 
 endmodule

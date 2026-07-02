@@ -41,6 +41,12 @@
 // @port      clk          	  - Entrada, Reloj para la lógica síncrona del control.
 // @port      reset_n    		  - Entrada, Reset principal del sistema.
 // @port      control_switches  - Entrada, Bus de 8 bits con las señales de los switches para configurar el control.
+//                                 control_switches[0] (SW[2]): Habilitación del STC (super-twisting).
+//                                 control_switches[1] (SW[3]): Habilitación del PI de tensión del bus.
+//                                 control_switches[2] (SW[4]): Habilitación de la regulación de tensión de SC.
+//                                 control_switches[3] (SW[5]): Habilitación de feedforward.
+//                                 control_switches[6] (SW[8]): Habilitación de acción integral en PI_I_BAT.
+//                                 control_switches[7] (SW[9]): Habilitación de gain-scheduling.
 //
 // @portgroup Entradas de Señales Medidas
 // @port      i_sc, i_bat, v_sc, v_bat, v_bus - Entradas de 32 bits con las señales filtradas.
@@ -50,6 +56,11 @@
 //
 // @portgroup Salidas de Ciclo de Trabajo
 // @port      d_1, d_2 - Salidas de 12 bits con los ciclos de trabajo finales para los PWMs.
+//
+// @portgroup Salidas de Visualización
+// @port      isc_ref_display, ibat_ref_display - Salidas de 32 bits con la referencia de corriente
+//            efectivamente utilizada por cada lazo interno (mux entre referencia externa y la
+//            generada por el lazo de tensión), para mostrar en el display.
 //======================================================================
 
 `timescale 1ns / 1ps
@@ -75,7 +86,11 @@ module control_subsystem (
 
     // --- Salidas ---
     output [11:0] d_1,
-    output [11:0] d_2
+    output [11:0] d_2,
+
+    // --- Salidas para visualización ---
+    output signed [31:0] isc_ref_display,
+    output signed [31:0] ibat_ref_display
 );
 
   //----------- Wires Internos para interconectar los módulos -----------
@@ -98,8 +113,11 @@ module control_subsystem (
   wire               stc_en;
   wire               stc_reset;
 
-  // SW6 (control_switches[4]) habilita el STC
-  assign stc_en = control_switches[4];
+  // SW2 (control_switches[0]) habilita el STC.
+  // Nota: no usar control_switches[4]/[5] (SW[6]/SW[7]) aquí, ya que esos bits
+  // ya controlan la habilitación física de las salidas PWM en pwm_subsystem;
+  // reutilizarlos también como selector de controlador acoplaría ambas funciones.
+  assign stc_en = control_switches[0];
   assign stc_reset = ~reset_n | ~stc_en; // Reset STC si el sistema está en reset o STC deshabilitado
 
   //----------- Lógica Interna del Subsistema -----------
@@ -109,6 +127,9 @@ module control_subsystem (
   // SW[4] -> control_switches[2]
   assign Isc_ref_input_pi  = (control_switches[1]) ? I_sc_ref_pi : i_sc_ref;
   assign Ibat_ref_input_pi = (control_switches[2]) ? I_bat_ref_pi : i_bat_ref;
+
+  assign isc_ref_display  = Isc_ref_input_pi;
+  assign ibat_ref_display = Ibat_ref_input_pi;
 
   //====================================================================
   // --- ARQUITECTURA CON CONTROLADORES PROPORCIONALES-INTEGRALES ---
@@ -202,7 +223,7 @@ module control_subsystem (
   // --- ENSAMBLAJE FINAL DE SALIDA ---
   //====================================================================
 
-  // Multiplexor de selección de controlador (SW6)
+  // Multiplexor de selección de controlador (SW2)
   assign w_D_feedback1 = (stc_en) ? w_D_feedback1_stc : w_D_feedback1_pi;
   assign w_D_feedback2 = (stc_en) ? w_D_feedback2_stc : w_D_feedback2_pi;
 

@@ -86,6 +86,8 @@ module communication_subsystem (
   wire [7:0] tx_ref;
   wire [79:0] wr_stream_klv;
   wire [7:0] klv_len;
+  wire uart_tx_active;
+  wire uart_tx_done;
 
   //--------------------------------------------------------------------
   // Instanciación de los módulos de comunicación
@@ -143,8 +145,8 @@ module communication_subsystem (
       .clk(clk),
       .reset_n(enable),
       .start_packet_tx(init_tx),
-      .uart_tx_active(),
-      .uart_tx_done(),
+      .uart_tx_active(uart_tx_active),
+      .uart_tx_done(uart_tx_done),
       .klv_packet(wr_stream_klv),
       .klv_packet_len(klv_len),
       .data_valid(wr),
@@ -159,9 +161,9 @@ module communication_subsystem (
       .clk(clk),
       .data_valid(wr),
       .byte_to_send(wr_data),
-      .tx_active(),
+      .tx_active(uart_tx_active),
       .serial_data(uart_tx_pin),
-      .tx_done()
+      .tx_done(uart_tx_done)
   );
 
 endmodule

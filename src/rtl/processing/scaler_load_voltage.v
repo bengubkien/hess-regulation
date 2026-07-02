@@ -50,9 +50,11 @@ module scaler_load_voltage (
   wire signed [31:0] Constant_out1;
   wire signed [31:0] Sum1_out1;
 
-  assign Gain1_mul_temp = 12'b101001111100 * v_bus_raw;
+  // Recalibrado 2026-07-02 contra mediciones de referencia (ver "Measurement errors.txt"):
+  // Ganancia = 8*2651/2^20 = 2.0226e-2 V/cuenta, Offset = 1935737/2^20 = +1.84606 V.
+  assign Gain1_mul_temp = 12'b101001011011 * v_bus_raw;
   assign Gain1_out1 = {5'b0, {Gain1_mul_temp, 3'b000}};
-  assign Constant_out1 = 32'sb00000000000000010100000110011011;
+  assign Constant_out1 = 32'sb00000000000111011000100101111001;
   assign Sum1_out1 = Gain1_out1 + Constant_out1;
   assign v_bus_scaled = Sum1_out1;
 

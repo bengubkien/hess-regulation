@@ -52,10 +52,12 @@ module scaler_sc_current (
     wire signed [31:0] Sum1_out1;       // Resultado final de la suma.
 
     assign Gain1_cast = {1'b0, i_sc_raw};
-    assign Gain1_mul_temp = 32'sb11111111111111111111110110101011 * Gain1_cast;
+    // Recalibrado 2026-07-02 contra mediciones de referencia (ver "Measurement errors.txt"):
+    // Ganancia = 16*(-537)/2^20 = -8.1940e-3 A/cuenta, Offset = 18161527/2^20 = +17.32018 A.
+    assign Gain1_mul_temp = 32'sb11111111111111111111110111100111 * Gain1_cast;
     assign Gain1_cast_1 = Gain1_mul_temp[43:0];
     assign Gain1_out1 = {Gain1_cast_1[27:0], 4'b0000};
-    assign Constant_out1 = 32'sb00000001001100101110110111100101;
+    assign Constant_out1 = 32'sb00000001000101010001111101110111;
     assign Sum1_out1 = Gain1_out1 + Constant_out1;
     assign i_sc_scaled = Sum1_out1;
 

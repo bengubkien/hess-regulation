@@ -49,21 +49,8 @@ module tb_communication_subsystem ();
   wire       pc_rx_dv;
   wire [7:0] pc_rx_byte;
 
-  // Interconexiones
-  wire rx_dv_pulse;
-  wire [7:0] rx_byte_bus;
-  wire [7:0] rx_command;
-  wire [7:0] tx_ref;
+  // Salidas del DUT
   wire [31:0] i_sc_ref, i_bat_ref, v_sc_ref, v_bus_ref;
-  
-  wire [79:0] klv_packet;
-  wire [7:0]  klv_len;
-  wire        init_tx;
-  wire        klv_uart_dv;
-  wire [7:0]  klv_tx_byte;
-  wire        klv_tx_active_wire;
-  wire        klv_tx_done_wire;
-  wire        bytes_sent;
 
   //--------------------------------------------------------------------
   // Infraestructura de pruebas
@@ -94,7 +81,7 @@ module tb_communication_subsystem ();
       pc_tx_dv = 1'b1;
       @(posedge clk);
       pc_tx_dv = 1'b0;
-      wait(RX_FPGA.data_valid);
+      wait(DUT.UART_RX_INST.data_valid);
       @(posedge clk);
     end
   endtask
