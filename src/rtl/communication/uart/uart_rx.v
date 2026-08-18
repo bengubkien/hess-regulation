@@ -144,10 +144,10 @@ module uart_rx #(
           r_Clock_Count <= r_Clock_Count + 9'd1;
           r_SM_Main     <= s_RX_STOP_BIT    ;
         end else begin
-          // El bit de parada debe ser '1'. Si no lo es, la trama es inválida,
-          // pero este diseño simple la acepta de todos modos.
-          // En un diseño más robusto, se podría añadir una bandera de error.
-          r_Rx_DV       <= 1'b1     ;  // Indica que un byte (potencialmente) válido está listo.
+          // El bit de parada debe ser '1'. Si la línea no está en alto la trama
+          // no es válida (típicamente ruido conmutado acoplado a la línea RX) y
+          // se descarta sin generar data_valid.
+          r_Rx_DV       <= (r_Rx_Data == 1'b1);
           r_Clock_Count <= 0        ;
           r_SM_Main     <= s_CLEANUP;
         end
@@ -155,9 +155,11 @@ module uart_rx #(
 
       // Presenta el byte recibido en la salida y genera el pulso de data_valid.
       s_CLEANUP: begin
-        r_SM_Main     <= s_IDLE   ;
-        r_Rx_DV       <= 1'b0     ;
-        received_byte <= r_Rx_Byte;
+        r_SM_Main     <= s_IDLE;
+        r_Rx_DV       <= 1'b0  ;
+        // r_Rx_DV todavía refleja el veredicto del bit de parada: una trama
+        // rechazada no debe dejar su byte en la salida.
+        if (r_Rx_DV) received_byte <= r_Rx_Byte;
       end
 
       default: begin

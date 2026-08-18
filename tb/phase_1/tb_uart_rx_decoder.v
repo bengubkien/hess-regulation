@@ -55,7 +55,7 @@ module tb_uart_rx_decoder ();
   integer total_tests = 0;
 
   task check;
-    input [255:0] name;
+    input [511:0] name;
     input         condition;
     begin
       total_tests = total_tests + 1;
@@ -173,6 +173,60 @@ module tb_uart_rx_decoder ();
     repeat (6000) @(posedge clk_loop);
     check("v_bus_ref llegó 10V", v_bus_ref == 32'h00A00000);
 
+
+    //------------------------------------------------------------------
+    // Prueba 4: Robustez ante bytes espurios en la línea RX
+    //------------------------------------------------------------------
+    // Un byte por encima de 0x0F no corresponde a ningún comando. Antes se
+    // cargaba en tx_ref, el empaquetador se quedaba sin caso válido y la
+    // telemetría se detenía por completo.
+    $display("  Enviando byte no reconocido (0x9A)...");
+    send_byte(8'h9A);
+    check("tx_ref no se carga con un byte invalido", tx_ref == 8'h00);
+    check("rx_command no se altera", rx_command == 8'h05);
+
+    // La FSM debe seguir aceptando comandos normales despues del byte espurio
+    send_byte(8'h03);
+    check("comando valido tras byte espurio", rx_command == 8'h03);
+
+    //------------------------------------------------------------------
+    // Prueba 5: Timeout de una referencia truncada
+    //------------------------------------------------------------------
+    // Un byte espurio en el rango 8-11 dejaba la FSM esperando cuatro bytes
+    // que nunca llegaban, sin salida posible salvo reprogramar la FPGA.
+    $display("  Enviando comando de referencia (0x09) sin los datos...");
+    send_byte(8'h09);
+    repeat (60000) @(posedge clk_50);   // > BYTE_TIMEOUT (50000 ciclos = 1 ms)
+
+    // Si la FSM se recupero, una referencia completa posterior debe cargarse
+    send_byte(8'h08);
+    send_byte(8'hAA);
+    send_byte(8'hBB);
+    send_byte(8'hCC);
+    send_byte(8'hDD);
+    ref_load = 1'b1;
+    @(posedge clk_loop);
+    ref_load = 1'b0;
+    repeat (4) @(posedge clk_loop);
+    check("la FSM se recupera de una referencia truncada",
+          i_sc_ref == 32'hAABBCCDD);
+
+    //------------------------------------------------------------------
+    // Prueba 6: Reset de la FSM
+    //------------------------------------------------------------------
+    // reset_n esta cableado al habilitador de comunicaciones: bajarlo debe
+    // devolver la FSM a IDLE aunque este esperando bytes de una referencia.
+    $display("  Dejando la FSM esperando y aplicando reset...");
+    send_byte(8'h0A);                   // pide referencia, no se envian datos
+    repeat (10) @(posedge clk_50);
+    reset_n = 1'b0;
+    repeat (4) @(posedge clk_50);
+    reset_n = 1'b1;
+    repeat (4) @(posedge clk_50);
+
+    check("rx_command se limpia con el reset", rx_command == 8'h00);
+    send_byte(8'h07);
+    check("la FSM responde tras el reset", rx_command == 8'h07);
 
     //------------------------------------------------------------------
     // Resumen

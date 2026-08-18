@@ -32,12 +32,13 @@ vlog tb/phase_1/tb_feedforward.v
 vlog tb/phase_1/tb_gain_scheduling.v
 vlog tb/phase_1/tb_uart_transceiver.v
 vlog tb/phase_1/tb_uart_rx_decoder.v
+vlog tb/phase_1/tb_uart_rx_framing.v
 vlog tb/phase_1/tb_klv_transmitter.v
 vlog tb/phase_1/tb_s_bat.v
 vlog tb/phase_1/tb_s_sc.v
 
 # Run each testbench sequentially
-foreach tb {tb_scalers tb_iir_filter tb_pwm_generator tb_feedforward tb_gain_scheduling tb_uart_transceiver tb_uart_rx_decoder tb_klv_transmitter tb_s_bat tb_s_sc} {
+foreach tb {tb_scalers tb_iir_filter tb_pwm_generator tb_feedforward tb_gain_scheduling tb_uart_transceiver tb_uart_rx_decoder tb_uart_rx_framing tb_klv_transmitter tb_s_bat tb_s_sc} {
     echo "============================================="
     echo "  Running TB: $tb"
     echo "============================================="

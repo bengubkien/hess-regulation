@@ -96,6 +96,17 @@ module uart_rx_decoder (
   localparam v_sc_ref_case  = 8'b0000_1010;  // Comando 10
   localparam v_bus_ref_case = 8'b0000_1011;  // Comando 11
 
+  // Comandos de lectura de referencia aceptados (12 a 15). Cualquier byte por
+  // encima de 15 no corresponde a ningún comando del protocolo: se ignora en
+  // lugar de cargarse en tx_ref, que dejaba al empaquetador sin caso válido y
+  // detenía la telemetría.
+  localparam MAX_TX_REF_CMD = 8'b0000_1111;  // Comando 15
+
+  // Tiempo máximo de espera entre bytes de una referencia. A 921600 baudios un
+  // byte tarda ~11 us; 50000 ciclos de clk_50 son 1 ms, de sobra para una trama
+  // legítima y suficiente para no quedar colgado ante una truncada.
+  localparam BYTE_TIMEOUT = 16'd50000;
+
   //------------------------------------------------------------------
   // Registros internos
   //------------------------------------------------------------------
@@ -105,6 +116,7 @@ module uart_rx_decoder (
   reg  [ 1:0] data_counter           ;  // Contador para los 4 bytes de una referencia
   reg  [23:0] data_temp              ;  // Búfer para los 3 primeros bytes de una referencia
   reg         sent                   ;
+  reg  [15:0] byte_timer             ;  // Vigila la llegada de los bytes de una referencia
 
   // Búferes temporales para las nuevas referencias (dominio clk_50)
   reg  [31:0] I_sc_ref  = 32'b0;
@@ -124,79 +136,111 @@ module uart_rx_decoder (
   //------------------------------------------------------------------
 
   always @(posedge clk_50) begin
-    case (case_command)
-      IDLE: begin
-        if (data_valid == 1) begin
-          case_command <= WAIT_NEW_DATA;
-        end else if (data_valid == 0 && ref_sent == 1) case_command <= IDLE;
-      end
+    if (!reset_n) begin
+      // Sin este reset la FSM no tenía forma de salir de un estado de espera:
+      // un byte espurio en el rango 8-11 la dejaba aguardando bytes que nunca
+      // llegaban y solo se recuperaba reprogramando la FPGA.
+      case_command <= IDLE ;
+      case_command_aux <= 8'b0;
+      data_counter <= 2'b00;
+      data_temp    <= 24'b0;
+      sent         <= 1'b0 ;
+      tx_ref       <= 8'b0 ;
+      rx_command   <= 8'b0 ;
+      byte_timer   <= 16'b0;
+    end else if ((case_command == READ_REF0 || case_command == READ_REF1 ||
+                  case_command == ASSIGN_REF0 || case_command == ASSIGN_REF1) &&
+                 byte_timer >= BYTE_TIMEOUT) begin
+      // Referencia truncada: se descarta y se vuelve a IDLE.
+      case_command <= IDLE ;
+      data_counter <= 2'b00;
+      byte_timer   <= 16'b0;
+    end else begin
+      // El temporizador corre mientras se espera un byte de referencia y se
+      // reinicia con cada byte que llega.
+      if (case_command == READ_REF0 || case_command == READ_REF1 ||
+          case_command == ASSIGN_REF0 || case_command == ASSIGN_REF1)
+        byte_timer <= (data_valid) ? 16'b0 : byte_timer + 16'd1;
+      else
+        byte_timer <= 16'b0;
 
-      WAIT_NEW_DATA: begin
-        if (data_valid == 0) begin
-          if (received_byte <= 8'b0000_0111) begin
-            rx_command   <= received_byte;
-            tx_ref       <= 8'b0000_0000 ;
-            case_command <= IDLE         ;
-          end else if (received_byte <= 8'b0000_1011) begin
-            tx_ref           <= 8'b0000_0000                     ;
-            case_command_aux <= received_byte                    ;
-            case_command     <= READ_REF0                        ;
-            data_counter     <= 2'b00                            ;
-            data_temp        <= 24'b0000_0000_0000_0000_0000_0000;
-          end else begin
-            tx_ref       <= received_byte;
-            sent         <= 1'b0         ;
-            case_command <= REF          ;
-          end
-        end else case_command <= WAIT_NEW_DATA;
-      end
-
-      REF: begin
-        if (ref_sent == 1) begin
-          sent <= 1'b1;
-        end else if (sent == 1'b1 && ref_sent == 0) begin
-          tx_ref       <= 8'b0000_0000;
-          case_command <= IDLE        ;
-        end else if (ref_sent == 0) begin
-          case_command <= REF         ;
+      case (case_command)
+        IDLE: begin
+          if (data_valid == 1) begin
+            case_command <= WAIT_NEW_DATA;
+          end else if (data_valid == 0 && ref_sent == 1) case_command <= IDLE;
         end
-      end
 
-      READ_REF0: begin
-        if (data_valid == 1) case_command <= READ_REF1;
-        else case_command <= READ_REF0;
-      end
+        WAIT_NEW_DATA: begin
+          if (data_valid == 0) begin
+            if (received_byte <= 8'b0000_0111) begin
+              rx_command   <= received_byte;
+              tx_ref       <= 8'b0000_0000 ;
+              case_command <= IDLE         ;
+            end else if (received_byte <= 8'b0000_1011) begin
+              tx_ref           <= 8'b0000_0000                     ;
+              case_command_aux <= received_byte                    ;
+              case_command     <= READ_REF0                        ;
+              data_counter     <= 2'b00                            ;
+              data_temp        <= 24'b0000_0000_0000_0000_0000_0000;
+            end else if (received_byte <= MAX_TX_REF_CMD) begin
+              tx_ref       <= received_byte;
+              sent         <= 1'b0         ;
+              case_command <= REF          ;
+            end else begin
+              // Byte no reconocido (ruido en la línea RX): se descarta.
+              case_command <= IDLE;
+            end
+          end else case_command <= WAIT_NEW_DATA;
+        end
 
-      READ_REF1: begin
-        if (data_valid == 0) begin
-          data_temp[23-8*data_counter-:8] <= received_byte       ;
-          data_counter                    <= data_counter + 2'b01;
-          if (data_counter == 2'b10) case_command <= ASSIGN_REF0;
-          else case_command   <= READ_REF0;
-        end else case_command <= READ_REF1;
-      end
+        REF: begin
+          if (ref_sent == 1) begin
+            sent <= 1'b1;
+          end else if (sent == 1'b1 && ref_sent == 0) begin
+            tx_ref       <= 8'b0000_0000;
+            case_command <= IDLE        ;
+          end else if (ref_sent == 0) begin
+            case_command <= REF         ;
+          end
+        end
+
+        READ_REF0: begin
+          if (data_valid == 1) case_command <= READ_REF1;
+          else case_command <= READ_REF0;
+        end
+
+        READ_REF1: begin
+          if (data_valid == 0) begin
+            data_temp[23-8*data_counter-:8] <= received_byte       ;
+            data_counter                    <= data_counter + 2'b01;
+            if (data_counter == 2'b10) case_command <= ASSIGN_REF0;
+            else case_command   <= READ_REF0;
+          end else case_command <= READ_REF1;
+        end
 
 
-      ASSIGN_REF0: begin
-        if (data_valid == 1) case_command <= ASSIGN_REF1;
-        else case_command <= ASSIGN_REF0;
-      end
+        ASSIGN_REF0: begin
+          if (data_valid == 1) case_command <= ASSIGN_REF1;
+          else case_command <= ASSIGN_REF0;
+        end
 
 
-      ASSIGN_REF1: begin
-        if (data_valid == 0) begin
-          case (case_command_aux)
-            i_sc_ref_case :  I_sc_ref <= {data_temp, received_byte};
-            i_bat_ref_case: I_bat_ref <= {data_temp, received_byte};
-            v_sc_ref_case :  V_sc_ref <= {data_temp, received_byte};
-            v_bus_ref_case: V_bus_ref <= {data_temp, received_byte};
-          endcase
-          case_command <= IDLE;
-        end else case_command <= ASSIGN_REF1;
-      end
+        ASSIGN_REF1: begin
+          if (data_valid == 0) begin
+            case (case_command_aux)
+              i_sc_ref_case :  I_sc_ref <= {data_temp, received_byte};
+              i_bat_ref_case: I_bat_ref <= {data_temp, received_byte};
+              v_sc_ref_case :  V_sc_ref <= {data_temp, received_byte};
+              v_bus_ref_case: V_bus_ref <= {data_temp, received_byte};
+            endcase
+            case_command <= IDLE;
+          end else case_command <= ASSIGN_REF1;
+        end
 
-      default: case_command <= IDLE;
-    endcase
+        default: case_command <= IDLE;
+      endcase
+    end
   end
 
   always @(posedge clk) begin
