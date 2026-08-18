@@ -114,7 +114,7 @@ module pi_gs_voltage (
   //------------------------------------------------------------------
   assign Kp_fixed = 32'h175C29;  // Kp = 1.46 en sfix32_En20
   assign Ki_fixed = 32'h6300000;  // Ki = 99 en sfix32_En20
-  assign Ts = 25'h000054;  // Ts = 5e-6 en sfix25_En24
+  assign Ts = 25'h0000043;  // Ts = 4e-6 en sfix25_En24 (67/2^24 = 3.9935e-6)
 
   //------------------------------------------------------------------
   // Lógica del controlador

@@ -100,7 +100,7 @@ module pi_voltage (
   // Coeficientes del controlador
   //------------------------------------------------------------------
   assign kp_i  = 25'h8000000;  // kp_i = 0.5
-  assign ki_ts = 25'h0000004;  // ki_i * Ts = 0.05*0.000005
+  assign ki_ts = 25'h0000003;  // Ki*Ts @ Ts=4us -> Ki efectivo ~= 45.8 (1 LSB = 15.3 en Ki, ver nota)
 
   //------------------------------------------------------------------
   // Lógica del controlador

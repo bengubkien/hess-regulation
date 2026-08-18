@@ -93,8 +93,8 @@ module iir_filter (
 	 
     // Coeficientes precalculados para una frecuencia de corte específica.
     // Formato: sfix32_En30 (Q2.30)
-    assign b0 = 32'h030413EB; // Valor decimal original: 0.0471238898
-    assign a1 = 32'h3CFBEC14; // Valor decimal original: 0.9528761102
+    assign b0 = 32'h0269A989; // 2*pi*1500*4e-6 = 0.0376991118 (fc=1500 Hz @ Ts=4us)
+    assign a1 = 32'h3D965677; // 1 - b0 = 0.9623008882 (b0+a1 = 2^30 exacto)
 
     //------------------------------------------------------------------
     // Lógica del filtro
@@ -126,4 +126,4 @@ module iir_filter (
         end
     end
 
-endmodule
+endmodule

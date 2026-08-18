@@ -96,7 +96,7 @@ module pi_current (
   //------------------------------------------------------------------ 
   // Ganancias precalculadas en formato de punto fijo sfix25_En24 (Q1.24).
   assign kp_i = 25'h00DD2F1;  // Kp = 0.027
-  assign ki_ts = (integral_action_en) ? 25'h000183F : 25'b0; // Ki*Ts = 6207 / 2^24 (si está habilitado)
+  assign ki_ts = (integral_action_en) ? 25'h0001366 : 25'b0; // Ki*Ts = 4966 / 2^24 -> Ki = 37 @ Ts=4us (si está habilitado)
   
   //------------------------------------------------------------------
   // Lógica del controlador
