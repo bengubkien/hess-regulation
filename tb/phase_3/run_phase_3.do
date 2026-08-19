@@ -31,6 +31,7 @@ vlog src/rtl/communication/uart/uart_rx.v
 vlog src/rtl/communication/uart/uart_rx_decoder.v
 vlog src/rtl/communication/klv/klv_tx.v
 vlog src/rtl/communication/klv/klv_packer.v
+vlog src/rtl/communication/communication_subsystem.v
 
 # Compile testbenches
 vlog tb/phase_3/tb_processing_subsystem.v
@@ -38,9 +39,10 @@ vlog tb/phase_3/tb_control_subsystem.v
 vlog tb/phase_3/tb_communication_subsystem.v
 
 # Run each testbench sequentially in the current vsim session
-echo "============================================="
-echo "  Running TB 3.2: Control Subsystem"
-echo "============================================="
-vsim -c work.tb_control_subsystem
-run -all
-quit -f
+foreach tb {tb_processing_subsystem tb_communication_subsystem tb_control_subsystem} {
+    echo "============================================="
+    echo "  Running TB: $tb"
+    echo "============================================="
+    vsim -c work.$tb
+    run -all
+}

@@ -40,9 +40,9 @@
 // @port      ref_command    - Entrada,  8-bit, Comando para solicitar el envío de una referencia. Tiene prioridad sobre `command`.
 // @port      pack_trigger   - Entrada,  1-bit, Pulso de habilitación que inicia el proceso de empaquetado.
 // @port      i_sc           - Entrada, 16-bit, Dato de la corriente de los SC a empaquetar.
-// @port      v_sc           - Entrada, 16-bit, Dato de la tensión de los SC a empaquetar.
-// @port      i_bat          - Entrada, 16-bit, Dato de la corriente de LFP a empaquetar.
 // @port      v_bus          - Entrada, 16-bit, Dato de la tensión del bus a empaquetar.
+// @port      i_bat          - Entrada, 16-bit, Dato de la corriente de LFP a empaquetar.
+// @port      v_sc           - Entrada, 16-bit, Dato de la tensión de los SC a empaquetar.
 // @port      i_sc_ref       - Entrada, 32-bit, Dato de la referencia de corriente de los SC a empaquetar.
 // @port      v_sc_ref       - Entrada, 32-bit, Dato de la referencia de tensión de los SC a empaquetar.
 // @port      i_bat_ref      - Entrada, 32-bit, Dato de la referencia de corriente de la LFP a empaquetar.
@@ -60,9 +60,9 @@ module klv_packer (
     input      [7     :0] ref_command   ,
     input                 pack_trigger  ,
     input      [2*8-1 :0] i_sc          ,
-    input      [2*8-1 :0] v_sc          ,
-    input      [2*8-1 :0] i_bat         ,
     input      [2*8-1 :0] v_bus         ,
+    input      [2*8-1 :0] i_bat         ,
+    input      [2*8-1 :0] v_sc          ,
     input      [4*8-1 :0] i_sc_ref      ,
     input      [4*8-1 :0] v_sc_ref      ,
     input      [4*8-1 :0] i_bat_ref     ,
@@ -78,14 +78,14 @@ module klv_packer (
   localparam IDLE            = 8'h00;  // 0: Sin operación
   localparam KLV_i_sc        = 8'h01;  // 1: Enviar i_sc
   localparam KLV_i_bat       = 8'h02;  // 2: Enviar i_bat
-  localparam KLV_v_sc        = 8'h03;  // 3: Enviar v_sc
-  localparam KLV_v_bus       = 8'h04;  // 4: Enviar v_bus
-  localparam KLV_i_sc_v_sc   = 8'h05;  // 5: Enviar i_sc y v_sc
-  localparam KLV_i_bat_v_bus = 8'h06;  // 6: Enviar i_bat y v_bus
+  localparam KLV_v_bus       = 8'h03;  // 3: Enviar v_bus
+  localparam KLV_v_sc        = 8'h04;  // 4: Enviar v_sc
+  localparam KLV_i_sc_v_bus  = 8'h05;  // 5: Enviar i_sc y v_bus
+  localparam KLV_i_bat_v_sc  = 8'h06;  // 6: Enviar i_bat y v_sc
   localparam KLV_all         = 8'h07;  // 7: Enviar todas las mediciones
   localparam KLV_i_sc_ref    = 8'h0C;  // 12: Enviar referencia de i_sc
   localparam KLV_i_bat_ref   = 8'h0D;  // 13: Enviar referencia de i_bat
-  localparam KLV_v_sc_ref    = 8'h0E;  // 14: Enviar referencia de v_bus
+  localparam KLV_v_sc_ref    = 8'h0E;  // 14: Enviar referencia de v_sc
   localparam KLV_v_bus_ref   = 8'h0F;  // 15: Enviar referencia de v_bus
 
   //------------------------------------------------------------------
@@ -97,14 +97,14 @@ module klv_packer (
 
   // Wires intermedios para pasar las entradas a la lógica de empaquetado.
   wire [15:0] i_sc_wr ;
-  wire [15:0] v_sc_wr ;
-  wire [15:0] i_bat_wr;
   wire [15:0] v_bus_wr;
+  wire [15:0] i_bat_wr;
+  wire [15:0] v_sc_wr ;
 
   assign i_sc_wr        = i_sc;
-  assign v_sc_wr        = v_sc;
-  assign i_bat_wr       = i_bat;
   assign v_bus_wr       = v_bus;
+  assign i_bat_wr       = i_bat;
+  assign v_sc_wr        = v_sc;
 
   //------------------------------------------------------------------
   // Asignación de salidas desde los registros internos
@@ -166,26 +166,11 @@ module klv_packer (
             };
             send_trigger <= 1'b1;
           end
-          KLV_v_sc: begin
-            klv_packet_len_r <= 8'b00000100;
-            klv_packet_r <= {
-              8'b1111_1111,
-              8'b0011_0010,
-              v_sc_wr[2*8-1:0],
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000
-            };
-            send_trigger <= 1'b1;
-          end
           KLV_v_bus: begin
             klv_packet_len_r <= 8'b00000100;
             klv_packet_r <= {
               8'b1111_1111,
-              8'b0100_0010,
+              8'b0011_0010,
               v_bus_wr[2*8-1:0],
               8'b00000000,
               8'b00000000,
@@ -196,13 +181,28 @@ module klv_packer (
             };
             send_trigger <= 1'b1;
           end
-          KLV_i_sc_v_sc: begin
+          KLV_v_sc: begin
+            klv_packet_len_r <= 8'b00000100;
+            klv_packet_r <= {
+              8'b1111_1111,
+              8'b0100_0010,
+              v_sc_wr[2*8-1:0],
+              8'b00000000,
+              8'b00000000,
+              8'b00000000,
+              8'b00000000,
+              8'b00000000,
+              8'b00000000
+            };
+            send_trigger <= 1'b1;
+          end
+          KLV_i_sc_v_bus: begin
             klv_packet_len_r <= 8'b00000110;
             klv_packet_r <= {
               8'b1111_1111,
               8'b0101_0100,
               i_sc_wr[2*8-1:0],
-              v_sc_wr[2*8-1:0],
+              v_bus_wr[2*8-1:0],
               8'b00000000,
               8'b00000000,
               8'b00000000,
@@ -210,13 +210,13 @@ module klv_packer (
             };
             send_trigger <= 1'b1;
           end
-          KLV_i_bat_v_bus: begin
+          KLV_i_bat_v_sc: begin
             klv_packet_len_r <= 8'b00000110;
             klv_packet_r <= {
               8'b1111_1111,
               8'b0110_0100,
               i_bat_wr[2*8-1:0],
-              v_bus_wr[2*8-1:0],
+              v_sc_wr[2*8-1:0],
               8'b00000000,
               8'b00000000,
               8'b00000000,
@@ -231,8 +231,8 @@ module klv_packer (
               8'b0111_1000,
               i_sc_wr[2*8-1:0],
               i_bat_wr[2*8-1:0],
-              v_sc_wr[2*8-1:0],
-              v_bus_wr[2*8-1:0]
+              v_bus_wr[2*8-1:0],
+              v_sc_wr[2*8-1:0]
             };
             send_trigger <= 1'b1;
           end

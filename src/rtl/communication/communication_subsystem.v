@@ -127,10 +127,16 @@ module communication_subsystem (
       .data_command(Rx_command),
       .ref_command(tx_ref),
       .pack_trigger(bytes_sent),
-      .i_sc(adc_channel_1),
-      .v_sc(adc_channel_2),
-      .i_bat(adc_channel_3),
-      .v_bus(adc_channel_4),
+      // El orden de los canales del ADC lo fija acquisition_subsystem:
+      // 1=i_sc, 2=v_bus, 3=i_bat, 4=v_sc (igual que en processing_subsystem).
+      // Los canales del ADC son de 12 bits y los puertos de datos del
+      // empaquetador de 16: la extension con ceros se hace explicita. Sin
+      // ella los cuatro bits altos de cada muestra quedan sin conectar
+      // (z en simulacion, atados a masa por el sintetizador).
+      .i_sc({4'b0, adc_channel_1}),
+      .v_bus({4'b0, adc_channel_2}),
+      .i_bat({4'b0, adc_channel_3}),
+      .v_sc({4'b0, adc_channel_4}),
       .i_sc_ref(i_sc_ref),
       .v_sc_ref(v_sc_ref),
       .i_bat_ref(i_bat_ref),

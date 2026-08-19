@@ -102,9 +102,9 @@ module tb_communication_subsystem ();
     .uart_tx_pin      (fpga_to_pc_serial),
     // Datos de prueba estáticos para telemetría
     .adc_channel_1    (12'hAAA), // i_sc
-    .adc_channel_2    (12'hBBB), // v_sc
+    .adc_channel_2    (12'hBBB), // v_bus
     .adc_channel_3    (12'hCCC), // i_bat
-    .adc_channel_4    (12'hDDD), // v_bus
+    .adc_channel_4    (12'hDDD), // v_sc
     // Salidas de referencia
     .i_sc_ref         (i_sc_ref),
     .i_bat_ref        (i_bat_ref),
@@ -159,7 +159,7 @@ module tb_communication_subsystem ();
     //------------------------------------------------------------------
     // Prueba 1: Solicitud de datos
     //------------------------------------------------------------------
-    // Esperado: 0xFF, 0x12, 0xAA, 0xAA
+    // Esperado: 0xFF, 0x12, 0x0A, 0xAA (el ADC es de 12 bits: el nibble alto es cero)
     $display("  Sending Req: i_sc (0x01)...");
     pc_send_byte(8'h01);
     
@@ -176,7 +176,7 @@ module tb_communication_subsystem ();
 
     wait(pc_rx_dv);
     repeat (2) @(posedge clk);
-    check("Resp Part 3: Data MSB 0xAA", pc_rx_byte == 8'hAA);
+    check("Resp Part 3: Data MSB 0x0A", pc_rx_byte == 8'h0A);
     wait(!pc_rx_dv);
 
     wait(pc_rx_dv);
