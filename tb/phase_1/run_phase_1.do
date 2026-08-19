@@ -5,11 +5,7 @@
 vlib work
 
 # Compile DUTs (source files)
-vlog src/rtl/processing/scaler_sc_current.v
-vlog src/rtl/processing/scaler_load_voltage.v
-vlog src/rtl/processing/scaler_fp_current.v
-vlog src/rtl/processing/scaler_sc_voltage.v
-vlog src/rtl/processing/scaler_bat_voltage.v
+vlog src/rtl/processing/adc_scaler.v
 vlog src/rtl/processing/iir_filter.v
 vlog src/rtl/peripherals/pwm/pwm_generator.v
 vlog src/rtl/control/feedforward/feedforward_voltage.v

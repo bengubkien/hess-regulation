@@ -7,11 +7,7 @@ vlib work
 # Compile all source files (subsystems need all their children)
 
 # Processing subsystem and dependencies
-vlog src/rtl/processing/scaler_sc_current.v
-vlog src/rtl/processing/scaler_load_voltage.v
-vlog src/rtl/processing/scaler_fp_current.v
-vlog src/rtl/processing/scaler_sc_voltage.v
-vlog src/rtl/processing/scaler_bat_voltage.v
+vlog src/rtl/processing/adc_scaler.v
 vlog src/rtl/processing/iir_filter.v
 vlog src/rtl/processing/processing_subsystem.v
 

@@ -74,32 +74,57 @@ module processing_subsystem (
   wire signed [31:0] v_bat_scaled;
 
   //--------------------------------------------------------------------
-  // Etapa 1: Escalado (conversión de ADC a punto Fijo)
+  // Etapa 1: Escalado (conversión de ADC a punto fijo)
   //--------------------------------------------------------------------
+  // Recta de calibración de cada canal: valor = GAIN * cuenta + OFFSET, con
+  // ambas constantes en sfix32_En20. GAIN/2^20 son unidades de ingeniería por
+  // cuenta del ADC y OFFSET/2^20 el valor correspondiente a la cuenta cero.
+  // Los canales de corriente tienen pendiente negativa: el sensor está
+  // invertido y entrega su fondo de escala positivo en la cuenta baja.
+  //
+  //   canal   pendiente          origen        procedencia
+  //   i_sc    -9.0179e-3 A/cta   +19.0686 A    recalibrado 2026-08-18
+  //   v_bus    2.0462e-2 V/cta   + 0.8624 V    recalibrado 2026-08-18
+  //   i_bat   -8.9722e-3 A/cta   +19.0086 A    heredado de hss-vehicular
+  //   v_sc     7.3719e-3 V/cta   + 0.4516 V    recalibrado 2026-07-02
+  //   v_bat    7.5703e-3 V/cta   - 0.0564 V    heredado de hss-vehicular
+  //
+  // Estos valores deben coincidir con los de interfaz-python/calibration.py:
+  // allí COEFF = GAIN/2^20 y OFFSET_py = OFFSET/2^20.
+  localparam signed [31:0] GAIN_I_SC  = -32'sd9456;
+  localparam signed [31:0] OFF_I_SC   =  32'sd19994879;
+  localparam signed [31:0] GAIN_V_BUS =  32'sd21456;
+  localparam signed [31:0] OFF_V_BUS  =  32'sd904320;
+  localparam signed [31:0] GAIN_I_BAT = -32'sd9408;
+  localparam signed [31:0] OFF_I_BAT  =  32'sd19931931;
+  localparam signed [31:0] GAIN_V_SC  =  32'sd7730;
+  localparam signed [31:0] OFF_V_SC   =  32'sd473560;
+  localparam signed [31:0] GAIN_V_BAT =  32'sd7938;
+  localparam signed [31:0] OFF_V_BAT  = -32'sd59165;
 
   // Canal 1: Corriente del supercapacitor (i_sc)
-  scaler_sc_current SCALER_I_SC_INST(
-      .i_sc_raw(adc_ch_1_raw), .i_sc_scaled(i_sc_scaled)
+  adc_scaler #(.GAIN(GAIN_I_SC), .OFFSET(OFF_I_SC)) SCALER_I_SC_INST (
+      .adc_raw(adc_ch_1_raw), .scaled(i_sc_scaled)
   );
 
   // Canal 2: Tensión del bus (v_bus)
-  scaler_load_voltage SCALER_V_BUS_INST(
-      .v_bus_raw(adc_ch_2_raw), .v_bus_scaled(v_bus_scaled)
+  adc_scaler #(.GAIN(GAIN_V_BUS), .OFFSET(OFF_V_BUS)) SCALER_V_BUS_INST (
+      .adc_raw(adc_ch_2_raw), .scaled(v_bus_scaled)
   );
 
   // Canal 3: Corriente de la batería (i_bat)
-  scaler_bat_current SCALER_I_BAT_INST(
-      .i_bat_raw(adc_ch_3_raw), .i_bat_scaled(i_bat_scaled)
+  adc_scaler #(.GAIN(GAIN_I_BAT), .OFFSET(OFF_I_BAT)) SCALER_I_BAT_INST (
+      .adc_raw(adc_ch_3_raw), .scaled(i_bat_scaled)
   );
 
   // Canal 4: Tensión del supercapacitor (v_sc)
-  scaler_sc_voltage SCALER_V_SC_INST(
-      .v_sc_raw(adc_ch_4_raw), .v_sc_scaled(v_sc_scaled)
+  adc_scaler #(.GAIN(GAIN_V_SC), .OFFSET(OFF_V_SC)) SCALER_V_SC_INST (
+      .adc_raw(adc_ch_4_raw), .scaled(v_sc_scaled)
   );
 
-  // Canal 5: Tensión de la Batería (V_bat)	 
-  scaler_bat_voltage SCALER_V_BAT_INST(
-      .v_bat_raw(adc_ch_5_raw), .v_bat_scaled(v_bat_scaled)
+  // Canal 5: Tensión de la batería (v_bat)
+  adc_scaler #(.GAIN(GAIN_V_BAT), .OFFSET(OFF_V_BAT)) SCALER_V_BAT_INST (
+      .adc_raw(adc_ch_5_raw), .scaled(v_bat_scaled)
   );
 
   //--------------------------------------------------------------------

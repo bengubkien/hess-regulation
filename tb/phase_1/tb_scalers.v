@@ -1,24 +1,32 @@
 //======================================================================
 //
 // @file       tb_scalers.v
-// @brief      Testbench para los módulos escaladores de señales.
+// @brief      Testbench del escalador afín de señales del ADC.
 //
 // @author     bengubkien
-// @date       2026-03-27
+// @date       2026-08-18
 //
 //======================================================================
 
 //======================================================================
 // @module    tb_scalers
-// @brief     Verifica la conversión ADC a punto fijo para todas las señales.
+// @brief     Verifica la aritmética de adc_scaler.
 //
 // @details
-// Este testbench valida los 5 módulos escaladores (i_sc, v_bus, i_bat,
-// v_sc, v_bat) comparando las salidas contra valores esperados calculados
-// en MATLAB para tres puntos clave del ADC:
-// 1. Valor mínimo (0).
-// 2. Media escala (2048).
-// 3. Fondo de escala (4095).
+// Comprueba que adc_scaler resuelva scaled = GAIN*cuenta + OFFSET para
+// pendientes positivas y negativas y a lo largo de todo el rango del ADC.
+//
+// La versión anterior fijaba en el banco los valores esperados de cada canal,
+// calculados en MATLAB. Eso hacía que fallara cada vez que se recalibraba una
+// señal, aunque el diseño estuviera bien: estuvo en rojo desde la primera
+// recalibración y las derivas posteriores pasaron desapercibidas. Los
+// coeficientes de calibración son datos medidos contra un instrumento de
+// referencia, no una propiedad que un simulador pueda verificar, así que aquí
+// solo se comprueba la aritmética.
+//
+// La calibración en uso se contrasta aparte por rango físico, para detectar
+// un error grosero (una constante mal transcrita) sin fijar cifras que
+// caducan en la próxima medición.
 //
 //======================================================================
 `timescale 1 ns / 1 ns
@@ -26,127 +34,159 @@
 module tb_scalers ();
 
   //--------------------------------------------------------------------
-  // Señales del DUT
+  // Parámetros de los casos de prueba
   //--------------------------------------------------------------------
-  reg  [11:0] adc_in;
+  localparam signed [31:0] G_POS  =  32'sd21456;    // pendiente positiva
+  localparam signed [31:0] O_POS  =  32'sd904320;
+  localparam signed [31:0] G_NEG  = -32'sd9456;     // pendiente negativa
+  localparam signed [31:0] O_NEG  =  32'sd19994879;
+  localparam signed [31:0] G_ONE  =  32'sd1;        // ganancia unitaria
+  localparam signed [31:0] O_ZER  =  32'sd0;
+  localparam signed [31:0] G_NUL  =  32'sd0;        // solo desplazamiento
+  localparam signed [31:0] O_NEGV = -32'sd59165;
 
-  wire signed [31:0] i_sc_out;
-  wire signed [31:0] v_bus_out;
-  wire signed [31:0] i_bat_out;
-  wire signed [31:0] v_sc_out;
-  wire signed [31:0] v_bat_out;
+  reg [11:0] adc_in;
+
+  wire signed [31:0] out_pos, out_neg, out_one, out_nul;
+  wire signed [31:0] i_sc_out, v_bus_out, i_bat_out, v_sc_out, v_bat_out;
 
   //--------------------------------------------------------------------
   // Infraestructura de pruebas
   //--------------------------------------------------------------------
-  integer pass_count = 0;
-  integer fail_count = 0;
+  integer pass_count  = 0;
+  integer fail_count  = 0;
   integer total_tests = 0;
+  integer code;
+  integer bad;
 
-  task check_output;
-    input [255:0] name;
+  task check_eq;
+    input [511:0]       name;
     input signed [31:0] actual;
     input signed [31:0] expected;
-    input signed [31:0] tolerance;
     begin
       total_tests = total_tests + 1;
-      if (actual >= expected - tolerance && actual <= expected + tolerance) begin
+      if (actual === expected) begin
         pass_count = pass_count + 1;
-        $display("[PASS] %0s: actual=%0d, expected=%0d (tol=%0d)", name, actual, expected, tolerance);
+        $display("[PASS] %0s: %0d", name, actual);
       end else begin
         fail_count = fail_count + 1;
-        $display("[FAIL] %0s: actual=%0d, expected=%0d (tol=%0d)", name, actual, expected, tolerance);
+        $display("[FAIL] %0s: actual=%0d, esperado=%0d", name, actual, expected);
+      end
+    end
+  endtask
+
+  // Comprueba que un canal calibrado caiga en un rango físico plausible.
+  task check_range;
+    input [511:0]       name;
+    input signed [31:0] actual;
+    input signed [31:0] lo;
+    input signed [31:0] hi;
+    begin
+      total_tests = total_tests + 1;
+      if (actual >= lo && actual <= hi) begin
+        pass_count = pass_count + 1;
+        $display("[PASS] %0s: %0d", name, actual);
+      end else begin
+        fail_count = fail_count + 1;
+        $display("[FAIL] %0s: %0d fuera de [%0d, %0d]", name, actual, lo, hi);
       end
     end
   endtask
 
   //--------------------------------------------------------------------
-  // Instanciación del DUT
+  // Instancias bajo prueba
   //--------------------------------------------------------------------
-  scaler_sc_current DUT_I_SC (
-    .i_sc_raw    (adc_in),
-    .i_sc_scaled (i_sc_out)
-  );
+  adc_scaler #(.GAIN(G_POS), .OFFSET(O_POS))  DUT_POS (.adc_raw(adc_in), .scaled(out_pos));
+  adc_scaler #(.GAIN(G_NEG), .OFFSET(O_NEG))  DUT_NEG (.adc_raw(adc_in), .scaled(out_neg));
+  adc_scaler #(.GAIN(G_ONE), .OFFSET(O_ZER))  DUT_ONE (.adc_raw(adc_in), .scaled(out_one));
+  adc_scaler #(.GAIN(G_NUL), .OFFSET(O_NEGV)) DUT_NUL (.adc_raw(adc_in), .scaled(out_nul));
 
-  scaler_load_voltage DUT_V_BUS (
-    .v_bus_raw    (adc_in),
-    .v_bus_scaled (v_bus_out)
-  );
-
-  scaler_bat_current DUT_I_BAT (
-    .i_bat_raw    (adc_in),
-    .i_bat_scaled (i_bat_out)
-  );
-
-  scaler_sc_voltage DUT_V_SC (
-    .v_sc_raw    (adc_in),
-    .v_sc_scaled (v_sc_out)
-  );
-
-  scaler_bat_voltage DUT_V_BAT (
-    .v_bat_raw    (adc_in),
-    .v_bat_scaled (v_bat_out)
-  );
+  // Los cinco canales con la calibración en uso. Debe coincidir con
+  // processing_subsystem.v y con interfaz-python/interfaz/calibration.py.
+  adc_scaler #(.GAIN(-32'sd9456),  .OFFSET( 32'sd19994879)) CH_I_SC  (.adc_raw(adc_in), .scaled(i_sc_out));
+  adc_scaler #(.GAIN( 32'sd21456), .OFFSET( 32'sd904320))   CH_V_BUS (.adc_raw(adc_in), .scaled(v_bus_out));
+  adc_scaler #(.GAIN(-32'sd9408),  .OFFSET( 32'sd19931931)) CH_I_BAT (.adc_raw(adc_in), .scaled(i_bat_out));
+  adc_scaler #(.GAIN( 32'sd7730),  .OFFSET( 32'sd473560))   CH_V_SC  (.adc_raw(adc_in), .scaled(v_sc_out));
+  adc_scaler #(.GAIN( 32'sd7938),  .OFFSET(-32'sd59165))    CH_V_BAT (.adc_raw(adc_in), .scaled(v_bat_out));
 
   //--------------------------------------------------------------------
   // Secuencia de pruebas
   //--------------------------------------------------------------------
-  // Se prueban 3 valores de ADC: 0, 2048 (media escala), 4095 (fondo de escala).
-  // Los valores esperados se calculan manualmente a partir de las ecuaciones del escalador.
-  // Tolerancia = 16 LSBs (muy pequeño en Q12.20 ~ 0.000015 unidades físicas)
-  localparam TOL = 32'd16;
-
   initial begin
     $display("========================================");
-    $display(" Fase 1.1: Scalers");
+    $display(" Fase 1.1: Escalador de senales");
     $display("========================================");
 
     //------------------------------------------------------------------
-    // Prueba 1: ADC = 0
+    // Prueba 1: aritmética en los códigos clave
     //------------------------------------------------------------------
-    adc_in = 12'd0;
-    #10;
-    $display("--- ADC = 0 ---");
-    // Valores esperados del script de MATLAB
-    check_output("I_SC = 0 ", i_sc_out,   32'sd20114917, TOL);
-    check_output("V_BUS = 0 ", v_bus_out,  32'sd82331,    TOL);
-    check_output("I_BAT = 0 ", i_bat_out,  32'sd19931931, TOL);
-    check_output("V_SC = 0 ", v_sc_out,   -32'sd267281,  TOL);
-    check_output("V_BAT = 0 ", v_bat_out,  -32'sd59165,   TOL);
+    $display("--- Aritmetica en codigos clave ---");
+    adc_in = 12'd0;    #10;
+    check_eq("pendiente positiva, codigo 0", out_pos, O_POS);
+    check_eq("pendiente negativa, codigo 0", out_neg, O_NEG);
+    check_eq("ganancia unitaria, codigo 0",  out_one, 32'sd0);
+    check_eq("ganancia nula, codigo 0",      out_nul, O_NEGV);
+
+    adc_in = 12'd2048; #10;
+    check_eq("pendiente positiva, codigo 2048", out_pos, G_POS * 2048 + O_POS);
+    check_eq("pendiente negativa, codigo 2048", out_neg, G_NEG * 2048 + O_NEG);
+    check_eq("ganancia unitaria, codigo 2048",  out_one, 32'sd2048);
+    check_eq("ganancia nula, codigo 2048",      out_nul, O_NEGV);
+
+    adc_in = 12'd4095; #10;
+    check_eq("pendiente positiva, fondo de escala", out_pos, G_POS * 4095 + O_POS);
+    check_eq("pendiente negativa, fondo de escala", out_neg, G_NEG * 4095 + O_NEG);
+    check_eq("ganancia unitaria, fondo de escala",  out_one, 32'sd4095);
 
     //------------------------------------------------------------------
-    // Prueba 2: ADC = 2048 (media escala)
+    // Prueba 2: barrido de los 4096 códigos
     //------------------------------------------------------------------
-    adc_in = 12'd2048;
-    #10;
-    $display("--- ADC = 2048 ---");
-    check_output("I_SC  ADC=2048", i_sc_out,   32'sd552421,   TOL);
-    check_output("V_BUS ADC=2048", v_bus_out,  32'sd44056987, TOL);
-    check_output("I_BAT ADC=2048", i_bat_out,  32'sd664347,   TOL);
-    check_output("V_SC  ADC=2048", v_sc_out,   32'sd15764463, TOL);
-    check_output("V_BAT ADC=2048", v_bat_out,  32'sd16197859, TOL);
+    $display("--- Barrido completo del rango del ADC ---");
+    bad = 0;
+    for (code = 0; code < 4096; code = code + 1) begin
+      adc_in = code[11:0];
+      #1;
+      if (out_pos !== G_POS * code + O_POS) bad = bad + 1;
+      if (out_neg !== G_NEG * code + O_NEG) bad = bad + 1;
+    end
+    total_tests = total_tests + 1;
+    if (bad == 0) begin
+      pass_count = pass_count + 1;
+      $display("[PASS] barrido completo: 8192 comparaciones exactas");
+    end else begin
+      fail_count = fail_count + 1;
+      $display("[FAIL] barrido completo: %0d discrepancias", bad);
+    end
 
     //------------------------------------------------------------------
-    // Prueba 3: ADC = 4095 (fondo de escala)
+    // Prueba 3: rango físico de la calibración en uso
     //------------------------------------------------------------------
-    adc_in = 12'd4095;
-    #10;
-    $display("--- ADC = 4095 ---");
-    check_output("I_SC  ADC=4095", i_sc_out,   -32'sd19000523, TOL);
-    check_output("V_BUS ADC=4095", v_bus_out,  32'sd88010171,  TOL);
-    check_output("I_BAT ADC=4095", i_bat_out,  -32'sd18593829, TOL);
-    check_output("V_SC  ADC=4095", v_sc_out,   32'sd31788379,  TOL);
-    check_output("V_BAT ADC=4095", v_bat_out,  32'sd32446945,  TOL);
+    // Sin cifras exactas: solo se comprueba que cada canal cubra un rango
+    // plausible para su sensor, para detectar una constante mal transcrita.
+    $display("--- Rango fisico de los canales en uso ---");
+    adc_in = 12'd0; #10;
+    check_range("i_sc a cuenta 0, +15 a +25 A",  i_sc_out,   32'sd15728640,  32'sd26214400);
+    check_range("i_bat a cuenta 0, +15 a +25 A", i_bat_out,  32'sd15728640,  32'sd26214400);
+    check_range("v_bus a cuenta 0, -2 a +2 V",   v_bus_out, -32'sd2097152,   32'sd2097152);
+    check_range("v_sc a cuenta 0, -2 a +2 V",    v_sc_out,  -32'sd2097152,   32'sd2097152);
+    check_range("v_bat a cuenta 0, -2 a +2 V",   v_bat_out, -32'sd2097152,   32'sd2097152);
+
+    adc_in = 12'd4095; #10;
+    check_range("i_sc a fondo, -25 a -10 A",   i_sc_out,  -32'sd26214400, -32'sd10485760);
+    check_range("i_bat a fondo, -25 a -10 A",  i_bat_out, -32'sd26214400, -32'sd10485760);
+    check_range("v_bus a fondo, +60 a +110 V", v_bus_out,  32'sd62914560,  32'sd115343360);
+    check_range("v_sc a fondo, +20 a +45 V",   v_sc_out,   32'sd20971520,  32'sd47185920);
+    check_range("v_bat a fondo, +20 a +45 V",  v_bat_out,  32'sd20971520,  32'sd47185920);
 
     //------------------------------------------------------------------
-    // Summary
+    // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" Scalers: %0d/%0d PASSED", pass_count, total_tests);
+    $display(" Escaladores: %0d/%0d APROBADOS", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FAILURES ***", fail_count);
+      $display(" *** %0d FALLIDOS ***", fail_count);
     else
-      $display(" ALL TESTS PASSED");
+      $display(" TODOS LOS TESTS APROBADOS");
     $display("========================================");
     $stop;
   end

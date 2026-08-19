@@ -341,11 +341,7 @@ set_global_assignment -name VERILOG_FILE src/rtl/control/stc/s_sc.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/stc/s_bat.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/feedforward/feedforward_voltage.v
 set_global_assignment -name VERILOG_FILE src/rtl/processing/processing_subsystem.v
-set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_sc_voltage.v
-set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_load_voltage.v
-set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_bat_voltage.v
-set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_sc_current.v
-set_global_assignment -name VERILOG_FILE src/rtl/processing/scaler_fp_current.v
+set_global_assignment -name VERILOG_FILE src/rtl/processing/adc_scaler.v
 set_global_assignment -name VERILOG_FILE src/rtl/processing/iir_filter.v
 set_global_assignment -name VERILOG_FILE src/rtl/utils/reset_controller.v
 set_global_assignment -name VERILOG_FILE src/rtl/utils/heartbeat_divider.v
