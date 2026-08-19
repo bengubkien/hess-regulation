@@ -151,12 +151,16 @@ module tb_pi_current ();
     reset_n = 1'b1;
     current_ref = 2 * Q20;  // Referencia de 2A
     $display("  Aplicando escalón: I_ref = 2A...");
-    repeat (4000) @(posedge clk);
+    // 6000 ciclos (24 ms). El umbral anterior de 4000 se habia fijado cuando
+    // ki_ts asumia Ts = 5 us corriendo a 4 us, lo que daba Ki efectivo 46,25 en
+    // lugar de los 37 de la tesina (ec. 5.32). Con la ganancia de diseno el lazo
+    // es un 20 % mas lento y cruza el umbral cerca del ciclo 4900.
+    repeat (6000) @(posedge clk);
     error = current_ref - current_meas;
     if (error < 0) error = -error;
-    $display("  Después de 4000 ciclos: I_meas=%0d, error=%0d (threshold=%0d)",
+    $display("  Después de 6000 ciclos: I_meas=%0d, error=%0d (threshold=%0d)",
              current_meas, error, Q20/4); // Umbral de tolerancia
-    check("Respuesta al escalón: error < 25%% de la referencia después de 4000 ciclos",
+    check("Respuesta al escalón: error < 25%% de la referencia después de 6000 ciclos",
           error < (Q20 / 4)); // Tolerancia de 0.25A
 
     //------------------------------------------------------------------

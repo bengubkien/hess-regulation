@@ -191,15 +191,6 @@ module tb_control_subsystem ();
     $fdisplay(log_file, "time,v_bus_ref,v_bus,i_sc_ref,i_sc,d1,v_sc_ref,v_sc,i_bat_ref,i_bat,d2,w_s1,w_s2");
   end
 
-  // Solución RTL: PI_V_SC tiene un reset invertido en el código generado
-  // Solo forzamos a 0 cuando el modo PI está activo.
-  always @(*) begin
-    if (control_switches[4] == 1'b0) 
-      force DUT.PI_V_SC_INST.reset = 1'b0;
-    else 
-      release DUT.PI_V_SC_INST.reset;
-  end
-
   always @(posedge clk) begin
     if (reset_n) begin
       // Exportar todas las señales de control relevantes directamente de los nodos internos
@@ -234,7 +225,10 @@ module tb_control_subsystem ();
     repeat (100) @(posedge clk);
     
     reset_n = 1'b1;
-    control_switches = 8'b1100_0010; // Modo PI (SW6=0, SW5=0 Feedforward OFF)
+    // bit1 (SW3) habilita la cascada del bus; bit2 (SW4) la de tension de SC.
+    // Antes bit2 quedaba en 0 y el banco forzaba el reset del PI a mano para
+    // sortear la polaridad invertida; con el RTL corregido ya no hace falta.
+    control_switches = 8'b1100_0110; // Modo PI, ambas cascadas activas, FF OFF
     
     // Escenario de prueba completo: 150W -> 400 -> 150 -> 100 -> 150 -> 500 -> 150 -> -50 -> 150
     $display("  [PI: 0ms]   Carga base = 150W");

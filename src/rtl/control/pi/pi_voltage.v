@@ -43,7 +43,7 @@
 // se definen mediante los parámetros `NB_*` y `NBF_*`.
 //
 // @port      clk       		 - Entrada, 1-bit,  Reloj del sistema para la lógica síncrona.
-// @port      reset     		 - Entrada, 1-bit,  Reset síncrono activo en alto. Pone a cero el integrador.
+// @port      reset_n   		 - Entrada, 1-bit,  Reset asíncrono activo en bajo. Pone a cero el integrador.
 // @port      v_sc_ref  		 - Entrada, 32-bit, Valor de referencia de la tensión (formato sfix32_En20).
 // @port      v_sc  			    - Entrada, 32-bit, Valor medido de la tensión (formato sfix32_En20).
 // @port      control_action   - Salida,  32-bit, Salida del controlador PI (formato sfix32_En20).
@@ -53,7 +53,7 @@
 
 module pi_voltage (
     input                clk,
-    input                reset,
+    input                reset_n,
     input  signed [31:0] v_sc_ref,
     input  signed [31:0] v_sc,
     output signed [31:0] control_action
@@ -99,8 +99,8 @@ module pi_voltage (
   //------------------------------------------------------------------
   // Coeficientes del controlador
   //------------------------------------------------------------------
-  assign kp_i  = 25'h8000000;  // kp_i = 0.5
-  assign ki_ts = 25'h0000003;  // Ki*Ts @ Ts=4us -> Ki efectivo ~= 45.8 (1 LSB = 15.3 en Ki, ver nota)
+  assign kp_i  = 25'h0800000;  // Kp = 0.5 en sfix25_En24 (8388608 = 0.5*2^24)
+  assign ki_ts = 25'h0000003;  // Ki*Ts = 3/2^24 -> Ki = 0.0447 @ Ts=4us (diseño: 0.05)
 
   //------------------------------------------------------------------
   // Lógica del controlador
@@ -129,13 +129,13 @@ module pi_voltage (
   assign D = kp_mul + discrete_time_integrator_sat;
 
   // 7. Aplicar saturación final a la salida del PI y ajustar al formato de salida.
-  assign control_action = (reset == 1'b1) ? {NB_OUTPUT{1'b0}} : (~|D[NB_ADD - 1 -: NB_SAT_OUTPUT]||&D[NB_ADD - 1-: NB_SAT_OUTPUT]) ? D[(NBF_ADD-1) + 2 -:NB_OUTPUT] :
+  assign control_action = (~reset_n) ? {NB_OUTPUT{1'b0}} : (~|D[NB_ADD - 1 -: NB_SAT_OUTPUT]||&D[NB_ADD - 1-: NB_SAT_OUTPUT]) ? D[(NBF_ADD-1) + NBI_OUTPUT -:NB_OUTPUT] :
     (D[NB_ADD-1]) ? {{1'b1},{NB_OUTPUT-1{1'b0}}} : {{1'b0},{NB_OUTPUT-1{1'b1}}};
 
 
   // 8. Registro del integrador (implementa el retardo z^-1).
-  always @(posedge clk or posedge reset) begin : Discrete_Time_Integrator_reg_process
-    if (reset == 1'b1) begin
+  always @(posedge clk or negedge reset_n) begin : Discrete_Time_Integrator_reg_process
+    if (~reset_n) begin
       discrete_time_integrator_reg <= {NB_MUL{1'b0}};
     end else begin
       discrete_time_integrator_reg <= discrete_time_integrator_sat;

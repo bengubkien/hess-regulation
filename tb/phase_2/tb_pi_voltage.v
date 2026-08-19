@@ -1,22 +1,35 @@
 //======================================================================
 //
 // @file       tb_pi_voltage.v
-// @brief      Testbench para el controlador PI de tensión (Lazo V_sc).
+// @brief      Testbench del PI de tension de supercapacitores.
 //
 // @author     bengubkien
-// @date       2026-03-27
+// @date       2026-08-19
 //
 //======================================================================
 
 //======================================================================
 // @module    tb_pi_voltage
-// @brief     Verifica el control de tensión del supercapacitor (V_sc).
+// @brief     Mide directamente Kp y Ki del lazo externo de tension de SC.
 //
 // @details
-// Valida el seguimiento de referencia para la tensión del supercapacitor:
-// 1. Integración con el controlador de corriente interno.
-// 2. Estabilidad y convergencia utilizando un modelo de planta Boost.
-// 3. Verificación de la dinámica de carga/descarga bajo control PI.
+// Este lazo es deliberadamente lento: la tesina (seccion 5.4.1) especifica
+// una dinamica "del orden de los minutos" para no maltratar las baterias de
+// litio. Por eso no se verifica en lazo cerrado: alcanzar el regimen
+// permanente exigiria simular minutos de tiempo, y una prueba de unos pocos
+// miles de ciclos solo puede comprobar que la salida se mueve, no que las
+// ganancias sean las correctas.
+//
+// La version anterior hacia exactamente eso y daba 6/6 sobre un controlador
+// que tenia la ganancia proporcional truncada a cero y la salida escalada
+// 1024 veces. Aqui se mide la caracteristica del controlador en lazo abierto,
+// que es lo que si se puede verificar con exactitud:
+//
+//   - escalon proporcional:  salida(t=0) = Kp * error
+//   - rampa integral:        d(salida)/dt = Ki * error
+//
+// Valores de diseno: Kp = 0.5, Ki = 0.05 (la cuantizacion de ki_ts en Q24
+// con Ts = 4 us da 0.0447, el entero mas proximo).
 //
 //======================================================================
 `timescale 1 ns / 1 ns
@@ -24,87 +37,38 @@
 module tb_pi_voltage ();
 
   //--------------------------------------------------------------------
-  // Parámetros
+  // Parametros
   //--------------------------------------------------------------------
-  parameter CLK_PERIOD = 4000;  // 4 us
-  parameter Q20 = 1 << 20;
+  parameter CLK_PERIOD = 4000;              // 4 us -> 250 kHz
+  parameter Q20        = 1 << 20;
+  parameter real TS    = 4.0e-6;
+
+  // Diseno esperado
+  parameter real KP_DIS = 0.5;
+  parameter real KI_DIS = 3.0 / 16777216.0 / TS;   // ki_ts / 2^24 / Ts = 0.0447
 
   //--------------------------------------------------------------------
-  // Señales del DUT
+  // Senales del DUT
   //--------------------------------------------------------------------
-  reg                clk;
-  reg                reset;
+  reg                clk = 1'b0;
+  reg                reset_n;
   reg  signed [31:0] v_sc_ref;
-  reg  signed [31:0] v_sc_meas;
-  reg  signed [31:0] current_meas;
-  wire signed [31:0] control_action; // Salida del PI de tensión (I_ref)
-  wire signed [20:0] duty_cycle;     // Salida del PI de corriente
+  reg  signed [31:0] v_sc;
+  wire signed [31:0] control_action;
 
-  //--------------------------------------------------------------------
-  // Controlador de corriente interno
-  //--------------------------------------------------------------------
-  pi_current PI_INNER (
-    .clk                (clk),
-    .reset_n            (~reset),
-    .integral_action_en (1'b1),
-    .current_ref        (control_action), // I_ref del lazo externo
-    .current            (current_meas),
-    .control_action     (duty_cycle)
-  );
-
-  //--------------------------------------------------------------------
-  // Modelo de planta: Convertidor DC/DC boost real
-  // L = 200uH, C = 2200uF, V_in = 12V, R_load = 24ohm
-  //--------------------------------------------------------------------
-  localparam signed [31:0] V_IN = 32'sd12582912;   // 12V en Q20 (12 * 1048576)
-  localparam signed [31:0] TS_OVER_L = 32'sd20972; // (4us / 200uH) en Q20
-  localparam signed [31:0] TS_OVER_C = 32'sd1907;  // (4us / 2200uF) en Q20
-  localparam signed [31:0] TS_OVER_CR = 32'sd79;   // (4us / (2200uF * 24)) en Q20
-  localparam signed [31:0] ONE_Q20 = 32'sd1048576; // 1.0 en Q20
-
-  reg signed [31:0] d_sat;
-  reg signed [31:0] one_minus_d;
-  
-  reg signed [63:0] term_vout_d;
-  reg signed [63:0] term_i_delta;
-  reg signed [63:0] term_i_d;
-  reg signed [63:0] term_v_delta;
-  reg signed [63:0] term_v_leak;
-
-  always @(posedge clk) begin
-    if (reset) begin
-      current_meas <= 32'sd0;
-      v_sc_meas <= V_IN; // Los capacitores suelen empezar pre-cargados a V_in
-    end else begin
-      // Saturar el ciclo de trabajo a [0, 0.95]
-      if (duty_cycle < 0) d_sat = 0;
-      else if (duty_cycle > 32'sd996147) d_sat = 32'sd996147; // 0.95 en Q20
-      else d_sat = duty_cycle;
-      
-      one_minus_d = ONE_Q20 - d_sat;
-      
-      // Ecuación de corriente del inductor: i_L(k+1) = i_L(k) + (V_in - (1-D)*V_out) * (Ts/L)
-      term_vout_d = (one_minus_d * v_sc_meas) >>> 20;
-      term_i_delta = ((V_IN - term_vout_d) * TS_OVER_L) >>> 20;
-      current_meas <= current_meas + term_i_delta[31:0];
-      
-      // Ecuación de tensión de salida: v_out(k+1) = v_out(k) + ((1-D)*i_L * Ts/C) - (v_out * Ts/CR)
-      term_i_d = (one_minus_d * current_meas) >>> 20;
-      term_v_delta = (term_i_d * TS_OVER_C) >>> 20;
-      term_v_leak = (v_sc_meas * TS_OVER_CR) >>> 20;
-      v_sc_meas <= v_sc_meas + term_v_delta[31:0] - term_v_leak[31:0];
-    end
-  end
-
-  //--------------------------------------------------------------------
-  // Infraestructura de pruebas
-  //--------------------------------------------------------------------
-  integer pass_count = 0;
-  integer fail_count = 0;
+  integer pass_count  = 0;
+  integer fail_count  = 0;
   integer total_tests = 0;
 
+  integer n;
+  integer salida_ini, salida_fin;
+  real    kp_medido, ki_medido;
+
+  //--------------------------------------------------------------------
+  // Infraestructura
+  //--------------------------------------------------------------------
   task check;
-    input [255:0] name;
+    input [511:0] name;
     input         condition;
     begin
       total_tests = total_tests + 1;
@@ -118,110 +82,106 @@ module tb_pi_voltage ();
     end
   endtask
 
+  // Deja el integrador en cero y aplica un error constante
+  task aplicar_error;
+    input signed [31:0] err_q20;
+    begin
+      reset_n  = 1'b0;
+      v_sc_ref = 32'sd0;
+      v_sc     = 32'sd0;
+      repeat (4) @(posedge clk);
+      v_sc_ref = err_q20;
+      reset_n  = 1'b1;
+      @(posedge clk);
+    end
+  endtask
+
   //--------------------------------------------------------------------
-  // Instanciación del DUT
+  // DUT
   //--------------------------------------------------------------------
   pi_voltage DUT (
-    .clk            (clk),
-    .reset          (reset),
-    .v_sc_ref       (v_sc_ref),
-    .v_sc           (v_sc_meas),
-    .control_action (control_action)
+    .clk           (clk),
+    .reset_n       (reset_n),
+    .v_sc_ref      (v_sc_ref),
+    .v_sc          (v_sc),
+    .control_action(control_action)
   );
 
-  //--------------------------------------------------------------------
-  // Generación del reloj
-  //--------------------------------------------------------------------
-  initial clk = 1'b0;
-  always #(CLK_PERIOD/2) clk = ~clk;
-
-  //--------------------------------------------------------------------
-  // Registro de datos para graficado externo
-  //--------------------------------------------------------------------
-  integer log_file;
-  initial begin
-    log_file = $fopen("scripts/matlab/data/tb_pi_voltage_data.txt", "w");
-    $fdisplay(log_file, "time,v_ref,v_meas,i_ref");
-  end
-
-  always @(posedge clk) begin
-    if (!reset) begin
-      $fdisplay(log_file, "%t,%d,%d,%d", $time, v_sc_ref, v_sc_meas, control_action);
-    end
-  end
+  always #(CLK_PERIOD / 2) clk = ~clk;
 
   //--------------------------------------------------------------------
   // Secuencia de pruebas
   //--------------------------------------------------------------------
-  reg signed [31:0] error;
-
   initial begin
     $display("========================================");
-    $display(" Fase 2.2: Controlador PI de tensión");
+    $display(" Fase 2.2: PI de tension de SC");
     $display("========================================");
 
     //------------------------------------------------------------------
-    // Prueba 1: Reset — salida e integrador = 0
+    // Prueba 1: reset
     //------------------------------------------------------------------
-    reset = 1'b1;
-    v_sc_ref = 30 * Q20; // Referencia de 30V
-    repeat (5) @(posedge clk);
+    reset_n  = 1'b0;
+    v_sc_ref = 32'sd10 * Q20;
+    v_sc     = 32'sd0;
+    repeat (4) @(posedge clk);
     check("Reset: control_action = 0", control_action == 32'sd0);
-    check("Reset: current_meas = 0", current_meas == 32'sd0);
 
     //------------------------------------------------------------------
-    // Prueba 2: Respuesta al escalón — seguimiento de referencia
+    // Prueba 2: ganancia proporcional
     //------------------------------------------------------------------
-    reset = 1'b0;
-    v_sc_ref = 30 * Q20; // Referencia de 30V
-    $display("  Aplicando escalón: V_ref = 30V...");
-    repeat (4000) @(posedge clk);
-    error = v_sc_ref - v_sc_meas;
-    if (error < 0) error = -error;
-    $display("  Después de 4000 ciclos: V_meas=%0d, error=%0d", v_sc_meas, error);
-    // Como el lazo de tensión es más lento, el error puede ser grande después de 4000 ciclos. 
-    // Solo adaptando a la estructura de prueba actual:
-    check("Respuesta al escalón: verificación temprana", error < (10 * Q20));
+    // Con el integrador en cero, la salida inmediata es Kp * error.
+    aplicar_error(32'sd1 * Q20);              // error = 1.0 V
+    salida_ini = control_action;
+    kp_medido  = salida_ini / 1048576.0;      // el error es de 1.0 V
+    $display("  Kp medido = %f  (diseno %f)", kp_medido, KP_DIS);
+    check("Ganancia proporcional = 0.5",
+          kp_medido > 0.49 && kp_medido < 0.51);
 
     //------------------------------------------------------------------
-    // Prueba 3: Continuar — debería converger más
+    // Prueba 3: ganancia integral
     //------------------------------------------------------------------
-    repeat (160000) @(posedge clk); 
-    error = v_sc_ref - v_sc_meas;
-    if (error < 0) error = -error;
-    $display("  Después de 164000 ciclos totales: V_meas=%0d, error=%0d", v_sc_meas, error);
-    check("Estado estacionario: error < 7%% de la referencia", error < (30 * Q20 / 14));
+    // Manteniendo el error, la salida crece a razon de Ki * error.
+    n = 100000;                               // 100000 * 4 us = 0.4 s
+    repeat (n) @(posedge clk);
+    salida_fin = control_action;
+    ki_medido  = ((salida_fin - salida_ini) / 1048576.0) / (n * TS);
+    $display("  Ki medido = %f  (diseno %f)", ki_medido, KI_DIS);
+    check("Ganancia integral ~ 0.045",
+          ki_medido > KI_DIS * 0.98 && ki_medido < KI_DIS * 1.02);
 
     //------------------------------------------------------------------
-    // Prueba 4: Cambio de referencia — seguimiento de nueva referencia
+    // Prueba 4: la dinamica es del orden de los minutos
     //------------------------------------------------------------------
-    v_sc_ref = 20 * Q20;  // Salto a 20V
-    $display("  Aplicando nuevo escalón: V_ref = 20V...");
-    repeat (100000) @(posedge clk);
-    error = v_sc_ref - v_sc_meas;
-    if (error < 0) error = -error;
-    $display("  Después de 100000 ciclos para el nuevo escalón: V_meas=%0d, error=%0d", v_sc_meas, error);
-    check("Seguimiento de cambio de referencia: error < 5%%", error < (20 * Q20 / 20));
+    // Con 1 V de error la referencia de corriente debe tardar mas de un
+    // minuto en recorrer 10 A. Si alguien reintroduce el recorte de salida
+    // equivocado (x1024) esta comprobacion lo detecta de inmediato.
+    $display("  Tiempo para 10 A con 1 V de error: %f s", 10.0 / ki_medido);
+    check("Dinamica lenta: mas de 60 s para 10 A", (10.0 / ki_medido) > 60.0);
 
     //------------------------------------------------------------------
-    // Prueba 5: Reset en medio de operaciòn — borra el integrador
+    // Prueba 5: signo
     //------------------------------------------------------------------
-    reset = 1'b1;
-    repeat (3) @(posedge clk);
-    check("Reset en medio de operaciòn: control_action = 0", control_action == 32'sd0);
-    reset = 1'b0;
+    aplicar_error(-32'sd1 * Q20);             // error = -1.0 V
+    check("Error negativo produce accion negativa", control_action < 0);
+
+    //------------------------------------------------------------------
+    // Prueba 6: reset en medio de la operacion
+    //------------------------------------------------------------------
+    reset_n = 1'b0;
+    repeat (2) @(posedge clk);
+    check("Reset durante la operacion: control_action = 0",
+          control_action == 32'sd0);
 
     //------------------------------------------------------------------
     // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" PI de tensión: %0d/%0d APROBADOS", pass_count, total_tests);
+    $display(" PI de tension: %0d/%0d APROBADOS", pass_count, total_tests);
     if (fail_count > 0)
       $display(" *** %0d FALLIDOS ***", fail_count);
     else
       $display(" TODOS LOS TESTS APROBADOS");
     $display("========================================");
-    $fclose(log_file);
     $stop;
   end
 

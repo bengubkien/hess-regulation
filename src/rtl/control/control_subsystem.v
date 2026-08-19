@@ -159,7 +159,7 @@ module control_subsystem (
   // Lazo de control de tensión de supercapacitores (genera referencia de corriente para convertidor 2)
   pi_voltage PI_V_SC_INST (
       .clk           (clk),
-      .reset         (control_switches[2] & ~stc_en),  
+      .reset_n       (control_switches[2] & ~stc_en),
       .v_sc_ref      (v_sc_ref),
       .v_sc          (v_sc),
       .control_action(I_bat_ref_pi)
