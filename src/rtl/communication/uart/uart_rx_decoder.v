@@ -102,10 +102,14 @@ module uart_rx_decoder (
   // detenía la telemetría.
   localparam MAX_TX_REF_CMD = 8'b0000_1111;  // Comando 15
 
-  // Tiempo máximo de espera entre bytes de una referencia. A 921600 baudios un
-  // byte tarda ~11 us; 50000 ciclos de clk_50 son 1 ms, de sobra para una trama
-  // legítima y suficiente para no quedar colgado ante una truncada.
-  localparam BYTE_TIMEOUT = 16'd50000;
+  // Tiempo máximo de espera entre bytes de una referencia.
+  //
+  // En el cable un byte tarda ~11 us a 921600 baudios, pero eso no acota el
+  // hueco entre bytes: el anfitrión los entrega en transacciones USB separadas
+  // y el adaptador serie retiene cada una entre 1 y 16 ms. Un timeout de 1 ms
+  // abortaba toda carga de referencia legítima. 100 ms no lo alcanza ningún
+  // envío real y sigue liberando la FSM enseguida ante una trama truncada.
+  localparam BYTE_TIMEOUT = 23'd5000000;   // 100 ms a 50 MHz
 
   //------------------------------------------------------------------
   // Registros internos
@@ -116,7 +120,7 @@ module uart_rx_decoder (
   reg  [ 1:0] data_counter           ;  // Contador para los 4 bytes de una referencia
   reg  [23:0] data_temp              ;  // Búfer para los 3 primeros bytes de una referencia
   reg         sent                   ;
-  reg  [15:0] byte_timer             ;  // Vigila la llegada de los bytes de una referencia
+  reg  [22:0] byte_timer             ;  // Vigila la llegada de los bytes de una referencia
 
   // Búferes temporales para las nuevas referencias (dominio clk_50)
   reg  [31:0] I_sc_ref  = 32'b0;
@@ -147,22 +151,22 @@ module uart_rx_decoder (
       sent         <= 1'b0 ;
       tx_ref       <= 8'b0 ;
       rx_command   <= 8'b0 ;
-      byte_timer   <= 16'b0;
+      byte_timer   <= 23'b0;
     end else if ((case_command == READ_REF0 || case_command == READ_REF1 ||
                   case_command == ASSIGN_REF0 || case_command == ASSIGN_REF1) &&
                  byte_timer >= BYTE_TIMEOUT) begin
       // Referencia truncada: se descarta y se vuelve a IDLE.
       case_command <= IDLE ;
       data_counter <= 2'b00;
-      byte_timer   <= 16'b0;
+      byte_timer   <= 23'b0;
     end else begin
       // El temporizador corre mientras se espera un byte de referencia y se
       // reinicia con cada byte que llega.
       if (case_command == READ_REF0 || case_command == READ_REF1 ||
           case_command == ASSIGN_REF0 || case_command == ASSIGN_REF1)
-        byte_timer <= (data_valid) ? 16'b0 : byte_timer + 16'd1;
+        byte_timer <= (data_valid) ? 23'b0 : byte_timer + 23'd1;
       else
-        byte_timer <= 16'b0;
+        byte_timer <= 23'b0;
 
       case (case_command)
         IDLE: begin

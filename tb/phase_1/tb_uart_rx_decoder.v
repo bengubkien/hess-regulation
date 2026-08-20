@@ -196,7 +196,7 @@ module tb_uart_rx_decoder ();
     // que nunca llegaban, sin salida posible salvo reprogramar la FPGA.
     $display("  Enviando comando de referencia (0x09) sin los datos...");
     send_byte(8'h09);
-    repeat (60000) @(posedge clk_50);   // > BYTE_TIMEOUT (50000 ciclos = 1 ms)
+    repeat (5100000) @(posedge clk_50); // > BYTE_TIMEOUT (5000000 ciclos = 100 ms)
 
     // Si la FSM se recupero, una referencia completa posterior debe cargarse
     send_byte(8'h08);
