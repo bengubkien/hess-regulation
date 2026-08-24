@@ -105,7 +105,7 @@ module tb_scalers ();
   // processing_subsystem.v y con interfaz-python/interfaz/calibration.py.
   adc_scaler #(.GAIN(-32'sd9456),  .OFFSET( 32'sd19994879)) CH_I_SC  (.adc_raw(adc_in), .scaled(i_sc_out));
   adc_scaler #(.GAIN( 32'sd21456), .OFFSET( 32'sd904320))   CH_V_BUS (.adc_raw(adc_in), .scaled(v_bus_out));
-  adc_scaler #(.GAIN(-32'sd9408),  .OFFSET( 32'sd19931931)) CH_I_BAT (.adc_raw(adc_in), .scaled(i_bat_out));
+  adc_scaler #(.GAIN(-32'sd9512),  .OFFSET( 32'sd20014668)) CH_I_BAT (.adc_raw(adc_in), .scaled(i_bat_out));
   adc_scaler #(.GAIN( 32'sd7730),  .OFFSET( 32'sd473560))   CH_V_SC  (.adc_raw(adc_in), .scaled(v_sc_out));
   adc_scaler #(.GAIN( 32'sd7938),  .OFFSET(-32'sd59165))    CH_V_BAT (.adc_raw(adc_in), .scaled(v_bat_out));
 
