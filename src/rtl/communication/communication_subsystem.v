@@ -43,7 +43,7 @@
 // @port      uart_tx_pin       - Salida,  Pin físico de transmisión UART (hacia ARDUINO_IO[1]).
 //
 // @portgroup Datos desde el sistema (para empaquetar y enviar)
-// @port      adc_channel_1 a adc_channel_4  - Entrada, Datos crudos del ADC para enviar.
+// @port      adc_channel_1 a adc_channel_5  - Entrada, Datos crudos del ADC para enviar.
 //
 // @portgroup Referencias hacia el sistema (actualizadas por comunicación)
 // @port      i_sc_ref a v_bus_ref 				- Salida,  Nuevas referencias de control decodificadas desde UART.
@@ -67,6 +67,7 @@ module communication_subsystem (
     input [11:0] adc_channel_2,
     input [11:0] adc_channel_3,
     input [11:0] adc_channel_4,
+    input [11:0] adc_channel_5,
 
     // Salidas de referencias actualizadas
     output signed [31:0] i_sc_ref,
@@ -84,7 +85,7 @@ module communication_subsystem (
   wire bytes_sent;
   wire [7:0] Rx_command;
   wire [7:0] tx_ref;
-  wire [79:0] wr_stream_klv;
+  wire [95:0] wr_stream_klv;
   wire [7:0] klv_len;
   wire uart_tx_active;
   wire uart_tx_done;
@@ -128,7 +129,8 @@ module communication_subsystem (
       .ref_command(tx_ref),
       .pack_trigger(bytes_sent),
       // El orden de los canales del ADC lo fija acquisition_subsystem:
-      // 1=i_sc, 2=v_bus, 3=i_bat, 4=v_sc (igual que en processing_subsystem).
+      // 1=i_sc, 2=v_bus, 3=i_bat, 4=v_sc, 5=v_bat (igual que en
+      // processing_subsystem).
       // Los canales del ADC son de 12 bits y los puertos de datos del
       // empaquetador de 16: la extension con ceros se hace explicita. Sin
       // ella los cuatro bits altos de cada muestra quedan sin conectar
@@ -137,6 +139,7 @@ module communication_subsystem (
       .v_bus({4'b0, adc_channel_2}),
       .i_bat({4'b0, adc_channel_3}),
       .v_sc({4'b0, adc_channel_4}),
+      .v_bat({4'b0, adc_channel_5}),
       .i_sc_ref(i_sc_ref),
       .v_sc_ref(v_sc_ref),
       .i_bat_ref(i_bat_ref),

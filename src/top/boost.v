@@ -285,6 +285,7 @@ reset_controller RESET_CONTROLLER_INST (
       .adc_channel_2(adc_channel_2),
       .adc_channel_3(adc_channel_3),
       .adc_channel_4(adc_channel_4),
+      .adc_channel_5(adc_channel_5),
 
       // Salidas de referencias actualizadas
       .i_sc_ref (i_sc_ref),   // La salida actualiza el wire de la referencia

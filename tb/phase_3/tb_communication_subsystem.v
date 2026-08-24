@@ -105,6 +105,7 @@ module tb_communication_subsystem ();
     .adc_channel_2    (12'hBBB), // v_bus
     .adc_channel_3    (12'hCCC), // i_bat
     .adc_channel_4    (12'hDDD), // v_sc
+    .adc_channel_5    (12'hEEE), // v_bat
     // Salidas de referencia
     .i_sc_ref         (i_sc_ref),
     .i_bat_ref        (i_bat_ref),

@@ -37,10 +37,10 @@ module tb_klv_transmitter ();
   reg  [7:0]  ref_command;
   reg         pack_trigger;
   
-  reg  [15:0] i_sc, v_sc, i_bat, v_bus;
+  reg  [15:0] i_sc, v_sc, i_bat, v_bus, v_bat;
   reg  [31:0] i_sc_ref, v_sc_ref, i_bat_ref, v_bus_ref;
 
-  wire [79:0] klv_packet;
+  wire [95:0] klv_packet;
   wire [7:0]  klv_packet_len;
   wire        send_trigger;
   
@@ -87,6 +87,7 @@ module tb_klv_transmitter ();
     .v_sc           (v_sc),
     .i_bat          (i_bat),
     .v_bus          (v_bus),
+    .v_bat          (v_bat),
     .i_sc_ref       (i_sc_ref),
     .v_sc_ref       (v_sc_ref),
     .i_bat_ref      (i_bat_ref),
@@ -130,6 +131,7 @@ module tb_klv_transmitter ();
     uart_tx_active = 1'b0;
     uart_tx_done = 1'b0;
     i_sc = 16'h1111; v_sc = 16'h2222; i_bat = 16'h3333; v_bus = 16'h4444;
+    v_bat = 16'h5555;
     repeat (10) @(posedge clk);
     reset_n = 1'b1;
 
@@ -142,7 +144,7 @@ module tb_klv_transmitter ();
     
     @(posedge send_trigger);
     check("Packer initiated send", send_trigger == 1'b1);
-    check("Packet length is 10 bytes", klv_packet_len == 8'd10);
+    check("Packet length is 12 bytes", klv_packet_len == 8'd12);
     
     // Test 2: Handshake de serialización
     $display("  Verifying Serialization...");
@@ -156,10 +158,14 @@ module tb_klv_transmitter ();
     uart_tx_done = 1'b0;
     
     wait(uart_data_valid);
-    check("Segundo byte listo (key/length 0x78)", klv_tx_byte == 8'h78);
+    check("Segundo byte listo (key/length 0x7A)", klv_tx_byte == 8'h7A);
+
+    // El paquete completo: cabecera, clave/longitud y las cinco muestras.
+    check("Paquete KLV: 5 senales, v_bat",
+          klv_packet == {8'hFF, 8'h7A, 16'h1111, 16'h3333, 16'h4444, 16'h2222, 16'h5555});
 
     // Omitir el resto por brevedad en la simulación
-    force TX_GEN.byte_index = 9;
+    force TX_GEN.byte_index = 11;
     uart_tx_done = 1'b1; @(posedge clk);
     uart_tx_done = 1'b0;
     release TX_GEN.byte_index;

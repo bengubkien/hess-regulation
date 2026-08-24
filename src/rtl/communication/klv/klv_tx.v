@@ -51,7 +51,7 @@ module klv_tx (
     input                 start_packet_tx,
     input                 uart_tx_active ,
     input                 uart_tx_done   ,
-    input      [10*8-1:0] klv_packet     ,
+    input      [12*8-1:0] klv_packet     ,
     input      [     7:0] klv_packet_len ,
     output reg            data_valid     ,
     output reg            packet_tx_done ,
@@ -71,12 +71,12 @@ module klv_tx (
   //------------------------------------------------------------------
   reg  [ 4:0] byte_index       = 0   ;  // Índice del byte actual a transmitir.
   reg  [ 2:0] state            = IDLE;  // Estado actual de la FSM.
-  reg  [79:0] klv_packet_r           ;  // Registro para almacenar el paquete a transmitir.
+  reg  [95:0] klv_packet_r           ;  // Registro para almacenar el paquete a transmitir.
   reg  [ 7:0] klv_packet_len_r       ;  // Registro para almacenar la longitud del paquete.
   reg  [ 7:0] klv_tx_byte_r          ;  // Registro para el byte de salida.
 
   // Wires intermedios
-  wire [79:0] klv_packet_data_valid;
+  wire [95:0] klv_packet_data_valid;
   wire [ 7:0] klv_packet_len_data_valid;
   
   assign klv_packet_data_valid     = klv_packet    ;
@@ -111,7 +111,7 @@ module klv_tx (
 
         TX_BYTE: begin
           //data_valid = 1'b1;
-          klv_tx_byte_r <= klv_packet_r[10*8-1-8*byte_index-:8];
+          klv_tx_byte_r <= klv_packet_r[12*8-1-8*byte_index-:8];
           state         <= TX_WAIT                             ;
         end
 

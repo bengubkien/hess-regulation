@@ -30,6 +30,10 @@
 //   - `[3:0]`: La longitud en bytes del campo de datos (Value).
 //  - Bytes 2 a N: Valor. Los datos de las variables solicitadas.
 //
+// El campo de longitud es de 4 bits, de modo que el valor no puede superar los
+// 15 bytes. El paquete más largo es el del comando 7 (todas las mediciones),
+// con cinco muestras de 16 bits: 10 bytes de datos y 12 en total.
+//
 // Una vez construido el paquete, se presenta en la salida paralela `klv_packet`,
 // se indica su longitud total en `klv_packet_len`, y se genera un pulso en
 // `send_trigger` para que el siguiente módulo (`klv_tx`) inicie la transmisión serie.
@@ -43,11 +47,12 @@
 // @port      v_bus          - Entrada, 16-bit, Dato de la tensión del bus a empaquetar.
 // @port      i_bat          - Entrada, 16-bit, Dato de la corriente de LFP a empaquetar.
 // @port      v_sc           - Entrada, 16-bit, Dato de la tensión de los SC a empaquetar.
+// @port      v_bat          - Entrada, 16-bit, Dato de la tensión de la LFP a empaquetar.
 // @port      i_sc_ref       - Entrada, 32-bit, Dato de la referencia de corriente de los SC a empaquetar.
 // @port      v_sc_ref       - Entrada, 32-bit, Dato de la referencia de tensión de los SC a empaquetar.
 // @port      i_bat_ref      - Entrada, 32-bit, Dato de la referencia de corriente de la LFP a empaquetar.
 // @port      v_bus_ref      - Entrada, 32-bit, Dato de la referencia de tensión del bus a empaquetar.
-// @port      klv_packet     - Salida,  80-bit, Salida paralela del paquete KLV completo.
+// @port      klv_packet     - Salida,  96-bit, Salida paralela del paquete KLV completo.
 // @port      klv_packet_len - Salida,   8-bit, Longitud total en bytes del paquete KLV generado.
 // @port      send_trigger   - Salida,   1-bit, Pulso para iniciar la transmisión en el módulo `klv_tx`.
 //======================================================================
@@ -63,12 +68,13 @@ module klv_packer (
     input      [2*8-1 :0] v_bus         ,
     input      [2*8-1 :0] i_bat         ,
     input      [2*8-1 :0] v_sc          ,
+    input      [2*8-1 :0] v_bat         ,
     input      [4*8-1 :0] i_sc_ref      ,
     input      [4*8-1 :0] v_sc_ref      ,
     input      [4*8-1 :0] i_bat_ref     ,
     input      [4*8-1 :0] v_bus_ref     ,
 
-    output     [10*8-1:0] klv_packet    ,
+    output     [12*8-1:0] klv_packet    ,
     output     [7     :0] klv_packet_len,
     output reg            send_trigger
 );
@@ -93,18 +99,25 @@ module klv_packer (
   //------------------------------------------------------------------
   reg  [ 7:0] command_case    ;  // Almacena el comando a procesar
   reg  [ 7:0] klv_packet_len_r;  // Registro interno para la longitud del paquete
-  reg  [79:0] klv_packet_r    ;  // Registro interno para el paquete de datos
+  // El paquete más largo es el de KLV_all: cabecera + clave/longitud + cinco
+  // muestras de 16 bits = 12 bytes. Los paquetes más cortos se rellenan con
+  // ceros hasta completar este ancho; el relleno se escribe como un literal
+  // dimensionado (p. ej. 64'd0) en vez de una lista de bytes sueltos, para que
+  // el ancho de cada concatenación sea evidente y no dependa de contar líneas.
+  reg  [95:0] klv_packet_r    ;  // Registro interno para el paquete de datos
 
   // Wires intermedios para pasar las entradas a la lógica de empaquetado.
   wire [15:0] i_sc_wr ;
   wire [15:0] v_bus_wr;
   wire [15:0] i_bat_wr;
   wire [15:0] v_sc_wr ;
+  wire [15:0] v_bat_wr;
 
   assign i_sc_wr        = i_sc;
   assign v_bus_wr       = v_bus;
   assign i_bat_wr       = i_bat;
   assign v_sc_wr        = v_sc;
+  assign v_bat_wr       = v_bat;
 
   //------------------------------------------------------------------
   // Asignación de salidas desde los registros internos
@@ -137,156 +150,64 @@ module klv_packer (
             send_trigger     <= 1'b0;
           end
           KLV_i_sc: begin
-            klv_packet_len_r <= 8'b00000100;
-            klv_packet_r     <= {
-              8'b1111_1111,
-              8'b0001_0010,
-              i_sc_wr[2*8-1:0],
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000
-            };
-            send_trigger <= 1'b1;
+            klv_packet_len_r <= 8'd4;
+            klv_packet_r     <= {8'b1111_1111, 8'b0001_0010, i_sc_wr, 64'd0};
+            send_trigger     <= 1'b1;
           end
           KLV_i_bat: begin
-            klv_packet_len_r <= 8'b00000100;
-            klv_packet_r <= {
-              8'b1111_1111,
-              8'b0010_0010,
-              i_bat_wr[2*8-1:0],
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000
-            };
-            send_trigger <= 1'b1;
+            klv_packet_len_r <= 8'd4;
+            klv_packet_r     <= {8'b1111_1111, 8'b0010_0010, i_bat_wr, 64'd0};
+            send_trigger     <= 1'b1;
           end
           KLV_v_bus: begin
-            klv_packet_len_r <= 8'b00000100;
-            klv_packet_r <= {
-              8'b1111_1111,
-              8'b0011_0010,
-              v_bus_wr[2*8-1:0],
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000
-            };
-            send_trigger <= 1'b1;
+            klv_packet_len_r <= 8'd4;
+            klv_packet_r     <= {8'b1111_1111, 8'b0011_0010, v_bus_wr, 64'd0};
+            send_trigger     <= 1'b1;
           end
           KLV_v_sc: begin
-            klv_packet_len_r <= 8'b00000100;
-            klv_packet_r <= {
-              8'b1111_1111,
-              8'b0100_0010,
-              v_sc_wr[2*8-1:0],
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000
-            };
-            send_trigger <= 1'b1;
+            klv_packet_len_r <= 8'd4;
+            klv_packet_r     <= {8'b1111_1111, 8'b0100_0010, v_sc_wr, 64'd0};
+            send_trigger     <= 1'b1;
           end
           KLV_i_sc_v_bus: begin
-            klv_packet_len_r <= 8'b00000110;
-            klv_packet_r <= {
-              8'b1111_1111,
-              8'b0101_0100,
-              i_sc_wr[2*8-1:0],
-              v_bus_wr[2*8-1:0],
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000
-            };
-            send_trigger <= 1'b1;
+            klv_packet_len_r <= 8'd6;
+            klv_packet_r     <= {8'b1111_1111, 8'b0101_0100, i_sc_wr, v_bus_wr, 48'd0};
+            send_trigger     <= 1'b1;
           end
           KLV_i_bat_v_sc: begin
-            klv_packet_len_r <= 8'b00000110;
-            klv_packet_r <= {
-              8'b1111_1111,
-              8'b0110_0100,
-              i_bat_wr[2*8-1:0],
-              v_sc_wr[2*8-1:0],
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000
-            };
-            send_trigger <= 1'b1;
+            klv_packet_len_r <= 8'd6;
+            klv_packet_r     <= {8'b1111_1111, 8'b0110_0100, i_bat_wr, v_sc_wr, 48'd0};
+            send_trigger     <= 1'b1;
           end
+          // Único paquete que ocupa el ancho completo del registro: cinco
+          // muestras de 16 bits, sin relleno. v_bat va al final, de modo que
+          // los ocho primeros bytes de datos son idénticos a los que enviaba
+          // la versión de cuatro señales.
           KLV_all: begin
-            klv_packet_len_r <= 8'b0000_1010;
-            klv_packet_r <= {
-              8'b1111_1111,
-              8'b0111_1000,
-              i_sc_wr[2*8-1:0],
-              i_bat_wr[2*8-1:0],
-              v_bus_wr[2*8-1:0],
-              v_sc_wr[2*8-1:0]
-            };
-            send_trigger <= 1'b1;
+            klv_packet_len_r <= 8'd12;
+            klv_packet_r     <= {8'b1111_1111, 8'b0111_1010,
+                                 i_sc_wr, i_bat_wr, v_bus_wr, v_sc_wr, v_bat_wr};
+            send_trigger     <= 1'b1;
           end
           KLV_i_sc_ref: begin
-            klv_packet_len_r <= 8'b00000110;
-            klv_packet_r <= {
-              8'b1111_1111,
-              8'b1100_0100,
-              i_sc_ref[4*8-1:0],
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000
-            };
-            send_trigger <= 1'b1;
+            klv_packet_len_r <= 8'd6;
+            klv_packet_r     <= {8'b1111_1111, 8'b1100_0100, i_sc_ref, 48'd0};
+            send_trigger     <= 1'b1;
           end
           KLV_i_bat_ref: begin
-            klv_packet_len_r <= 8'b00000110;
-            klv_packet_r <= {
-              8'b1111_1111,
-              8'b1101_0100,
-              i_bat_ref[4*8-1:0],
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000
-            };
-            send_trigger <= 1'b1;
+            klv_packet_len_r <= 8'd6;
+            klv_packet_r     <= {8'b1111_1111, 8'b1101_0100, i_bat_ref, 48'd0};
+            send_trigger     <= 1'b1;
           end
           KLV_v_sc_ref: begin
-            klv_packet_len_r <= 8'b00000110;
-            klv_packet_r <= {
-              8'b1111_1111,
-              8'b1110_0100,
-              v_sc_ref[4*8-1:0],
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000
-            };
-            send_trigger <= 1'b1;
+            klv_packet_len_r <= 8'd6;
+            klv_packet_r     <= {8'b1111_1111, 8'b1110_0100, v_sc_ref, 48'd0};
+            send_trigger     <= 1'b1;
           end
           KLV_v_bus_ref: begin
-            klv_packet_len_r <= 8'b00000110;
-            klv_packet_r <= {
-              8'b1111_1111,
-              8'b1111_0100,
-              v_bus_ref[4*8-1:0],
-              8'b00000000,
-              8'b00000000,
-              8'b00000000,
-              8'b00000000
-            };
-            send_trigger <= 1'b1;
+            klv_packet_len_r <= 8'd6;
+            klv_packet_r     <= {8'b1111_1111, 8'b1111_0100, v_bus_ref, 48'd0};
+            send_trigger     <= 1'b1;
           end
           default: command_case <= IDLE;
         endcase
