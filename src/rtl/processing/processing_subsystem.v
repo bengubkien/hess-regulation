@@ -87,7 +87,7 @@ module processing_subsystem (
   //   v_bus    2.0462e-2 V/cta   + 0.8624 V    recalibrado 2026-08-18
   //   i_bat   -9.0714e-3 A/cta   +19.0875 A    recalibrado 2026-08-24
   //   v_sc     7.3719e-3 V/cta   + 0.4516 V    recalibrado 2026-07-02
-  //   v_bat    7.5703e-3 V/cta   - 0.0564 V    heredado de hss-vehicular
+  //   v_bat    7.3957e-3 V/cta   - 0.0823 V    recalibrado 2026-08-25
   //
   // Estos valores deben coincidir con los de interfaz-python/calibration.py:
   // allí COEFF = GAIN/2^20 y OFFSET_py = OFFSET/2^20.
@@ -99,8 +99,8 @@ module processing_subsystem (
   localparam signed [31:0] OFF_I_BAT  =  32'sd20014668;
   localparam signed [31:0] GAIN_V_SC  =  32'sd7730;
   localparam signed [31:0] OFF_V_SC   =  32'sd473560;
-  localparam signed [31:0] GAIN_V_BAT =  32'sd7938;
-  localparam signed [31:0] OFF_V_BAT  = -32'sd59165;
+  localparam signed [31:0] GAIN_V_BAT =  32'sd7755;
+  localparam signed [31:0] OFF_V_BAT  = -32'sd86298;
 
   // Canal 1: Corriente del supercapacitor (i_sc)
   adc_scaler #(.GAIN(GAIN_I_SC), .OFFSET(OFF_I_SC)) SCALER_I_SC_INST (
