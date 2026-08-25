@@ -34,7 +34,22 @@ Q20 = 2^20;
 pi_file = fullfile(data_dir, 'tb_control_subsystem_data_pi.txt');
 stc_file = fullfile(data_dir, 'tb_control_subsystem_data_stc.txt');
 
+% Con la rama super-twisting fuera del diseño (control_subsystem.USE_STC = 0)
+% el testbench ya no regenera el archivo STC. Si quedó uno de una corrida
+% anterior, compararlo contra datos de PI recién generados produce una figura
+% que parece válida y no lo es, así que se lo descarta por antigüedad.
+stc_is_current = false;
 if exist(pi_file, 'file') && exist(stc_file, 'file')
+    pi_info  = dir(pi_file);
+    stc_info = dir(stc_file);
+    stc_is_current = stc_info.datenum >= pi_info.datenum;
+    if ~stc_is_current
+        warning(['El archivo de datos STC es anterior al de PI: se lo ignora. ' ...
+                 'Para comparar, reactive USE_STC y RUN_STC_SIM y vuelva a simular.']);
+    end
+end
+
+if stc_is_current
     %% Modo: Comparación de controladores
     fprintf('Comparando resultados de controladores...\n');
     data_pi = readtable(pi_file);
@@ -93,15 +108,22 @@ if exist(pi_file, 'file') && exist(stc_file, 'file')
     data_file = pi_file; % Referencia para el nombre del archivo de salida
 else
     %% Lógica de archivo único original
-    % Busca el archivo de datos más reciente si no hay par de comparación
-    files = dir(fullfile(data_dir, '*_data.txt'));
-    if isempty(files)
-        error('No se encontraron datos de simulación en %s. Por favor, ejecute un testbench primero.', data_dir);
-    end
+    if exist(pi_file, 'file')
+        % Corrida de control_subsystem sin par de comparación. Hay que nombrar
+        % el archivo explícitamente: el glob de abajo busca '*_data.txt' y este
+        % termina en '_data_pi.txt', así que nunca lo alcanzaría.
+        data_file = pi_file;
+    else
+        % Busca el archivo de datos más reciente si no hay par de comparación
+        files = dir(fullfile(data_dir, '*_data.txt'));
+        if isempty(files)
+            error('No se encontraron datos de simulación en %s. Por favor, ejecute un testbench primero.', data_dir);
+        end
 
-    % Ordena por fecha para obtener el archivo más reciente
-    [~, idx] = sort([files.datenum], 'descend');
-    data_file = fullfile(data_dir, files(idx(1)).name);
+        % Ordena por fecha para obtener el archivo más reciente
+        [~, idx] = sort([files.datenum], 'descend');
+        data_file = fullfile(data_dir, files(idx(1)).name);
+    end
     fprintf('Graficando resultados de: %s\n', data_file);
 
     data = readtable(data_file);

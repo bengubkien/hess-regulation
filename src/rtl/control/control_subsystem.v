@@ -41,7 +41,8 @@
 // @port      clk          	  - Entrada, Reloj para la lógica síncrona del control.
 // @port      reset_n    		  - Entrada, Reset principal del sistema.
 // @port      control_switches  - Entrada, Bus de 8 bits con las señales de los switches para configurar el control.
-//                                 control_switches[0] (SW[2]): Habilitación del STC (super-twisting).
+//                                 control_switches[0] (SW[2]): Selección de controlador (PI/STC);
+//                                                              sin uso mientras USE_STC = 0.
 //                                 control_switches[1] (SW[3]): Habilitación del PI de tensión del bus.
 //                                 control_switches[2] (SW[4]): Habilitación de la regulación de tensión de SC.
 //                                 control_switches[3] (SW[5]): Habilitación de feedforward.
@@ -100,25 +101,38 @@ module control_subsystem (
   wire signed [31:0] Ibat_ref_input_pi;
   wire signed [20:0] w_D_feedback1_pi;
   wire signed [20:0] w_D_feedback2_pi;
-  wire signed [20:0] w_D_feedback1_stc;
-  wire signed [20:0] w_D_feedback2_stc;
   wire signed [20:0] w_D_feedback1;
   wire signed [20:0] w_D_feedback2;
   wire signed [11:0] w_D_feedforward1;
   wire signed [11:0] w_D_feedforward2;
 
-  // Wires para STC
-  wire signed [31:0] w_s1;
-  wire signed [31:0] w_s2;
-  wire               stc_en;
-  wire               stc_reset;
+  //----------- Selección de arquitectura de control -----------
+  //
+  // USE_STC = 0 deja fuera del diseño toda la rama super-twisting: sus módulos
+  // siguen en el proyecto y se siguen compilando y verificando por separado
+  // (tb_stc, tb_s_bat, tb_s_sc), pero no se instancian aquí. Volver a
+  // conectarla es poner este parámetro en 1.
+  //
+  // Motivo de la desconexión, mientras se termina de pulir la interfaz del PI:
+  //   1. SW[2] servía a la vez de selector del display y de selector de
+  //      controlador, así que mirar el convertidor 2 en el display cambiaba la
+  //      ley de control con la etapa de potencia en marcha.
+  //   2. Las superficies s_bat/s_sc toman las referencias externas directamente
+  //      y no pasan por el mux de cascada, de modo que control_switches[1] y
+  //      control_switches[2] no significan nada en modo STC.
+  //   3. El pasaje entre PI y STC no es sin salto: resetea el integrador de uno
+  //      y libera el otro con estado cero, sin dejar de conmutar.
+  //
+  // Nota para cuando se reconecte: no usar control_switches[4]/[5] (SW[6]/SW[7])
+  // como selector, ya que esos bits controlan la habilitación física de las
+  // salidas PWM en pwm_subsystem y acoplarían ambas funciones.
+  localparam USE_STC = 0;
 
-  // SW2 (control_switches[0]) habilita el STC.
-  // Nota: no usar control_switches[4]/[5] (SW[6]/SW[7]) aquí, ya que esos bits
-  // ya controlan la habilitación física de las salidas PWM en pwm_subsystem;
-  // reutilizarlos también como selector de controlador acoplaría ambas funciones.
-  assign stc_en = control_switches[0];
-  assign stc_reset = ~reset_n | ~stc_en; // Reset STC si el sistema está en reset o STC deshabilitado
+  wire stc_en;
+
+  // Con USE_STC = 0 esto es una constante: las expresiones `& ~stc_en` de los PI
+  // se simplifican solas y control_switches[0] queda sin conectar.
+  assign stc_en = (USE_STC != 0) ? control_switches[0] : 1'b0;
 
   //----------- Lógica Interna del Subsistema -----------
 
@@ -178,54 +192,79 @@ module control_subsystem (
   //====================================================================
   // --- ARQUITECTURA DE CONTROLADORES SUPER-TWISTING ---
   //====================================================================
+  //
+  // Desconectada mientras USE_STC = 0 (ver el comentario del parámetro más
+  // arriba). Queda dentro de un generate en vez de comentada para que siga
+  // compilando y para que reconectarla sea un solo cambio.
 
-  // Cálculo de las superficies de deslizamiento
-  s_bat SURFACE_BAT_INST (
-      .i_bat(i_bat),
-      .i_bat_ref(i_bat_ref),
-      .v_sc_ref(v_sc_ref),
-      .v_sc(v_sc),
-      .s_bat(w_s1)
-  );
+  generate
+    if (USE_STC != 0) begin : g_stc
 
-  s_sc SURFACE_SC_INST (
-      .v_bus(v_bus),
-      .v_bus_ref(v_bus_ref),
-      .i_sc_ref(i_sc_ref),
-      .i_sc(i_sc),
-      .s_sc(w_s2)
-  );
+      wire signed [31:0] w_s1;
+      wire signed [31:0] w_s2;
+      wire signed [20:0] w_D_feedback1_stc;
+      wire signed [20:0] w_D_feedback2_stc;
+      wire               stc_reset;
 
-  // Controladores Super-Twisting para ambos convertidores
-  stc STC_SC_INST (
-      .clk(clk),
-      .reset(stc_reset),
-      .clk_enable(1'b1),
-      .s(w_s2),
-      .alpha(32'h5DC000),  // alpha_sc = 1500.0 (En12)
-      .lambda(32'h3C000),  // lambda_sc = 60.0 (En12)
-      .ce_out(),
-      .u(w_D_feedback1_stc)
-  );
+      // Reset del STC si el sistema está en reset o el STC está deshabilitado.
+      assign stc_reset = ~reset_n | ~stc_en;
 
-  stc STC_BAT_INST (
-      .clk(clk),
-      .reset(stc_reset),
-      .clk_enable(1'b1),
-      .s(w_s1),
-      .alpha(32'h3E8000),  // alpha_bat = 1000.0 (En12)
-      .lambda(32'h32000),  // lambda_bat = 50.0 (En12)
-      .ce_out(),
-      .u(w_D_feedback2_stc)
-  );
+      // Cálculo de las superficies de deslizamiento
+      s_bat SURFACE_BAT_INST (
+          .i_bat(i_bat),
+          .i_bat_ref(i_bat_ref),
+          .v_sc_ref(v_sc_ref),
+          .v_sc(v_sc),
+          .s_bat(w_s1)
+      );
+
+      s_sc SURFACE_SC_INST (
+          .v_bus(v_bus),
+          .v_bus_ref(v_bus_ref),
+          .i_sc_ref(i_sc_ref),
+          .i_sc(i_sc),
+          .s_sc(w_s2)
+      );
+
+      // Controladores Super-Twisting para ambos convertidores
+      stc STC_SC_INST (
+          .clk(clk),
+          .reset(stc_reset),
+          .clk_enable(1'b1),
+          .s(w_s2),
+          .alpha(32'h5DC000),  // alpha_sc = 1500.0 (En12)
+          .lambda(32'h3C000),  // lambda_sc = 60.0 (En12)
+          .ce_out(),
+          .u(w_D_feedback1_stc)
+      );
+
+      stc STC_BAT_INST (
+          .clk(clk),
+          .reset(stc_reset),
+          .clk_enable(1'b1),
+          .s(w_s1),
+          .alpha(32'h3E8000),  // alpha_bat = 1000.0 (En12)
+          .lambda(32'h32000),  // lambda_bat = 50.0 (En12)
+          .ce_out(),
+          .u(w_D_feedback2_stc)
+      );
+
+      // Multiplexor de selección de controlador
+      assign w_D_feedback1 = (stc_en) ? w_D_feedback1_stc : w_D_feedback1_pi;
+      assign w_D_feedback2 = (stc_en) ? w_D_feedback2_stc : w_D_feedback2_pi;
+
+    end else begin : g_pi_only
+
+      // Sin rama STC: el ciclo de trabajo viene siempre de los PI de corriente.
+      assign w_D_feedback1 = w_D_feedback1_pi;
+      assign w_D_feedback2 = w_D_feedback2_pi;
+
+    end
+  endgenerate
 
   //====================================================================
   // --- ENSAMBLAJE FINAL DE SALIDA ---
   //====================================================================
-
-  // Multiplexor de selección de controlador (SW2)
-  assign w_D_feedback1 = (stc_en) ? w_D_feedback1_stc : w_D_feedback1_pi;
-  assign w_D_feedback2 = (stc_en) ? w_D_feedback2_stc : w_D_feedback2_pi;
 
   // Prealimentación (feed-forward) para ambos convertidores
   feedforward_voltage FF_V_SC_INST (

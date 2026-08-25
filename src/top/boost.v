@@ -65,8 +65,9 @@
 // @port      SW              - Input,  10-bit, Switches para configuración estática del sistema.
 //                                              - SW[0]: Selección de visualización (0: medición, 1: referencia).
 //                                              - SW[1]: Selección de variable (0: corriente, 1: tensión).
-//                                              - SW[2]: Selección de convertidor para display (0: convertidor 1, 1: convertidor 2);
-//                                                       también habilita el control Super-Twisting (STC) en lugar de PI en cascada.
+//                                              - SW[2]: Selección de convertidor para display (0: convertidor 1, 1: convertidor 2).
+//                                                       Reservado además como selector de controlador (PI/STC), sin efecto
+//                                                       mientras control_subsystem.USE_STC = 0.
 //                                              - SW[3]: Habilitación del PI de tensión del bus (0: deshabilitado, 1: habilitado).
 //                                              - SW[4]: Habilitación de regulación de tensión de los SC (0: ref. automática, 1: ref. manual).
 //                                              - SW[5]: Habilitación de la prealimentación (feedforward) (0: deshabilitado, 1: habilitado).

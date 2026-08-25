@@ -16,12 +16,14 @@
 // Utiliza modelos de planta para el convertidor del supercapacitor y de la
 // batería para cerrar los lazos de control y verificar:
 // 1. Regulación del bus DC a 24V y de la tensión del SC a 12.5V.
-// 2. Transición suave entre modos de control PI y STC mediante interruptores.
-// 3. Respuesta ante saltos de carga (load jumps) y dinámica del bus.
-// 4. Mapeo de interruptores de control (control_switches[7:0] = SW[9:2]):
-//    [0]: Selección de convertidor, [1]: Habilitación PI v_bus,
-//    [2]: Habilitación PI v_sc, [3]: Habilitación feedforward,
-//    [7]: Habilitación gain scheduling.
+// 2. Respuesta ante saltos de carga (load jumps) y dinámica del bus.
+// 3. Mapeo de interruptores de control (control_switches[7:0] = SW[9:2]):
+//    [0]: Selección de controlador (sin uso mientras USE_STC = 0),
+//    [1]: Habilitación PI v_bus, [2]: Habilitación PI v_sc,
+//    [3]: Habilitación feedforward, [7]: Habilitación gain scheduling.
+//
+// La corrida en modo STC queda desactivada junto con la rama super-twisting
+// del RTL: ver RUN_STC_SIM más abajo.
 //
 //======================================================================
 `timescale 1 ns / 1 ns
@@ -33,6 +35,11 @@ module tb_control_subsystem ();
   //--------------------------------------------------------------------
   parameter CLK_PERIOD = 4000; // 4 us
   parameter Q20 = 1 << 20;
+
+  // Debe seguir a control_subsystem.USE_STC. Con la rama STC fuera del diseño
+  // la segunda corrida mediría los PI y etiquetaría el resultado como STC, así
+  // que se saltea entera y no se regenera su archivo de datos.
+  localparam RUN_STC_SIM = 0;
 
   //--------------------------------------------------------------------
   // Señales del DUT
@@ -188,16 +195,17 @@ module tb_control_subsystem ();
   integer log_file;
   initial begin
     log_file = $fopen("scripts/matlab/data/tb_control_subsystem_data.txt", "w");
-    $fdisplay(log_file, "time,v_bus_ref,v_bus,i_sc_ref,i_sc,d1,v_sc_ref,v_sc,i_bat_ref,i_bat,d2,w_s1,w_s2");
+    $fdisplay(log_file, "time,v_bus_ref,v_bus,i_sc_ref,i_sc,d1,v_sc_ref,v_sc,i_bat_ref,i_bat,d2");
   end
 
   always @(posedge clk) begin
     if (reset_n) begin
       // Exportar todas las señales de control relevantes directamente de los nodos internos
-      $fdisplay(log_file, "%t,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", 
-                $time, v_bus_ref, v_bus_meas, DUT.Isc_ref_input_pi, i_sc_meas, d_1, 
-                v_sc_ref, v_sc_meas, DUT.Ibat_ref_input_pi, i_bat_meas, d_2,
-                DUT.w_s1, DUT.w_s2);
+      // Las superficies de deslizamiento se dejaron de registrar: viven dentro
+      // del generate del STC y su ruta jerárquica ya no existe con USE_STC = 0.
+      $fdisplay(log_file, "%t,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
+                $time, v_bus_ref, v_bus_meas, DUT.Isc_ref_input_pi, i_sc_meas, d_1,
+                v_sc_ref, v_sc_meas, DUT.Ibat_ref_input_pi, i_bat_meas, d_2);
     end
   end
 
@@ -213,7 +221,7 @@ module tb_control_subsystem ();
     // SIMULACIÓN 1: MODO PI
     //------------------------------------------------------------------
     log_file = $fopen("scripts/matlab/data/tb_control_subsystem_data_pi.txt", "w");
-    $fdisplay(log_file, "time,v_bus_ref,v_bus,i_sc_ref,i_sc,d1,v_sc_ref,v_sc,i_bat_ref,i_bat,d2,w_s1,w_s2");
+    $fdisplay(log_file, "time,v_bus_ref,v_bus,i_sc_ref,i_sc,d1,v_sc_ref,v_sc,i_bat_ref,i_bat,d2");
     
     $display(">>> INICIANDO SIMULACIÓN EN MODO PI");
     reset_n = 1'b0;
@@ -271,69 +279,79 @@ module tb_control_subsystem ();
     $display(">>> FINALIZADA SIMULACIÓN PI");
 
     //------------------------------------------------------------------
-    // RESET COMPLETO PARA SIGUIENTE SIMULACIÓN
+    // SIMULACIÓN 2: MODO STC (desactivada, ver RUN_STC_SIM)
     //------------------------------------------------------------------
-    reset_n = 1'b0;
-    repeat (500) @(posedge clk);
+    if (RUN_STC_SIM) begin
+      //------------------------------------------------------------------
+      // RESET COMPLETO PARA SIGUIENTE SIMULACIÓN
+      //------------------------------------------------------------------
+      reset_n = 1'b0;
+      repeat (500) @(posedge clk);
 
-    //------------------------------------------------------------------
-    // SIMULACIÓN 2: MODO STC
-    //------------------------------------------------------------------
-    log_file = $fopen("scripts/matlab/data/tb_control_subsystem_data_stc.txt", "w");
-    $fdisplay(log_file, "time,v_bus_ref,v_bus,i_sc_ref,i_sc,d1,v_sc_ref,v_sc,i_bat_ref,i_bat,d2,w_s1,w_s2");
+      //------------------------------------------------------------------
+      // SIMULACIÓN 2: MODO STC
+      //------------------------------------------------------------------
+      log_file = $fopen("scripts/matlab/data/tb_control_subsystem_data_stc.txt", "w");
+      $fdisplay(log_file, "time,v_bus_ref,v_bus,i_sc_ref,i_sc,d1,v_sc_ref,v_sc,i_bat_ref,i_bat,d2");
 
-    $display(">>> INICIANDO SIMULACIÓN EN MODO STC");
-    v_bus_ref = 48 * Q20; 
-    v_sc_ref  = 32'h1800000;
-    i_sc_ref  = 32'd0;
-    i_bat_ref_target = 32'd0;
-    repeat (100) @(posedge clk);
+      $display(">>> INICIANDO SIMULACIÓN EN MODO STC");
+      v_bus_ref = 48 * Q20; 
+      v_sc_ref  = 32'h1800000;
+      i_sc_ref  = 32'd0;
+      i_bat_ref_target = 32'd0;
+      repeat (100) @(posedge clk);
 
-    reset_n = 1'b1;
-    control_switches = 8'b1101_0010; // Modo STC (SW6=1, SW5=0 Feedforward OFF)
+      reset_n = 1'b1;
+      control_switches = 8'b1101_0010; // Modo STC (SW6=1, SW5=0 Feedforward OFF)
 
-    // Escenario de prueba completo
-    $display("  [STC: 0ms]   Carga base = 150W");
-    i_bat_ref_target = 32'h640000; load_power_W = 150;    
-    repeat (65000) @(posedge clk); // 325ms
+      // Escenario de prueba completo
+      $display("  [STC: 0ms]   Carga base = 150W");
+      i_bat_ref_target = 32'h640000; load_power_W = 150;    
+      repeat (65000) @(posedge clk); // 325ms
 
-    $display("  [STC: 325ms] Pulso 1: +250W (total 400W)");
-    i_bat_ref_target = 32'h10AAB2A; load_power_W = 400;   
-    repeat (1000) @(posedge clk);  // 5ms pulse
+      $display("  [STC: 325ms] Pulso 1: +250W (total 400W)");
+      i_bat_ref_target = 32'h10AAB2A; load_power_W = 400;   
+      repeat (1000) @(posedge clk);  // 5ms pulse
     
-    $display("  [STC: 330ms] Retorno a base: 150W");
-    i_bat_ref_target = 32'h640000; load_power_W = 150;
-    repeat (19000) @(posedge clk); // 425ms total
+      $display("  [STC: 330ms] Retorno a base: 150W");
+      i_bat_ref_target = 32'h640000; load_power_W = 150;
+      repeat (19000) @(posedge clk); // 425ms total
 
-    $display("  [STC: 425ms] Pulso 2: -50W (total 100W)");
-    i_bat_ref_target = 32'h42AAA8; load_power_W = 100;
-    repeat (1000) @(posedge clk); 
+      $display("  [STC: 425ms] Pulso 2: -50W (total 100W)");
+      i_bat_ref_target = 32'h42AAA8; load_power_W = 100;
+      repeat (1000) @(posedge clk); 
 
-    $display("  [STC: 430ms] Retorno a base: 150W");
-    i_bat_ref_target = 32'h640000; load_power_W = 150;
-    repeat (9000) @(posedge clk); 
+      $display("  [STC: 430ms] Retorno a base: 150W");
+      i_bat_ref_target = 32'h640000; load_power_W = 150;
+      repeat (9000) @(posedge clk); 
 
-    $display("  [STC: 475ms] Pulso 3: +350W (total 500W)");
-    i_bat_ref_target = 32'h14D5500; load_power_W = 500;
-    repeat (1000) @(posedge clk); 
+      $display("  [STC: 475ms] Pulso 3: +350W (total 500W)");
+      i_bat_ref_target = 32'h14D5500; load_power_W = 500;
+      repeat (1000) @(posedge clk); 
 
-    $display("  [STC: 480ms] Retorno a base: 150W");
-    i_bat_ref_target = 32'h640000; load_power_W = 150;
-    repeat (9000) @(posedge clk); 
+      $display("  [STC: 480ms] Retorno a base: 150W");
+      i_bat_ref_target = 32'h640000; load_power_W = 150;
+      repeat (9000) @(posedge clk); 
 
-    $display("  [STC: 525ms] Pulso 4: -200W (total -50W)");
-    i_bat_ref_target = -32'h215540; load_power_W = -50;
-    repeat (1000) @(posedge clk); 
+      $display("  [STC: 525ms] Pulso 4: -200W (total -50W)");
+      i_bat_ref_target = -32'h215540; load_power_W = -50;
+      repeat (1000) @(posedge clk); 
 
-    $display("  [STC: 530ms] Recuperación final: 150W");
-    i_bat_ref_target = 32'h640000; load_power_W = 150;
-    repeat (44000) @(posedge clk); // Hasta 750ms total
+      $display("  [STC: 530ms] Recuperación final: 150W");
+      i_bat_ref_target = 32'h640000; load_power_W = 150;
+      repeat (44000) @(posedge clk); // Hasta 750ms total
 
-    $fclose(log_file);
-    $display(">>> FINALIZADA SIMULACIÓN STC");
+      $fclose(log_file);
+      $display(">>> FINALIZADA SIMULACIÓN STC");
+    end else begin
+      $display(">>> SIMULACIÓN STC OMITIDA (RUN_STC_SIM = 0)");
+      $display("    La rama super-twisting está fuera del diseño (USE_STC = 0).");
+      $display("    tb_control_subsystem_data_stc.txt NO se regeneró: si quedó");
+      $display("    uno de una corrida anterior, está desactualizado.");
+    end
 
     $display("========================================");
-    $display(" Fin de ambas simulaciones (500ms total)");
+    $display(" Fin de la simulación");
     $display("========================================");
     $stop;
   end
