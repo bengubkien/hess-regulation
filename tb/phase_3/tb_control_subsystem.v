@@ -17,10 +17,13 @@
 // batería para cerrar los lazos de control y verificar:
 // 1. Regulación del bus DC a 24V y de la tensión del SC a 12.5V.
 // 2. Respuesta ante saltos de carga (load jumps) y dinámica del bus.
-// 3. Mapeo de interruptores de control (control_switches[7:0] = SW[9:2]):
+// 3. Mapeo de la palabra de configuración del control (control_config[7:0]),
+//    que ahora escribe la interfaz gráfica por UART en vez de los switches:
 //    [0]: Selección de controlador (sin uso mientras USE_STC = 0),
-//    [1]: Habilitación PI v_bus, [2]: Habilitación PI v_sc,
+//    [1]: Cascada del convertidor 1, [2]: Cascada del convertidor 2,
 //    [3]: Habilitación feedforward, [7]: Habilitación gain scheduling.
+//    El bit [6] manejaba la acción integral del PI de corriente de batería;
+//    esa habilitación se eliminó y el bit quedó sin uso.
 //
 // La corrida en modo STC queda desactivada junto con la rama super-twisting
 // del RTL: ver RUN_STC_SIM más abajo.
@@ -46,7 +49,7 @@ module tb_control_subsystem ();
   //--------------------------------------------------------------------
   reg                clk;
   reg                reset_n;
-  reg [7:0]          control_switches;
+  reg [7:0]          control_config;
 
   // Señales medidas de modelo de planta
   reg  signed [31:0] i_sc_meas;
@@ -169,7 +172,7 @@ module tb_control_subsystem ();
   control_subsystem DUT (
     .clk              (clk),
     .reset_n          (reset_n),
-    .control_switches (control_switches),
+    .control_config (control_config),
     .i_sc             (i_sc_meas),
     .i_bat            (i_bat_meas),
     .v_sc             (v_sc_meas),
@@ -225,7 +228,7 @@ module tb_control_subsystem ();
     
     $display(">>> INICIANDO SIMULACIÓN EN MODO PI");
     reset_n = 1'b0;
-    control_switches = 8'b0000_0000;
+    control_config = 8'b0000_0000;
     v_bus_ref = 48 * Q20; 
     v_sc_ref  = 32'h1800000; // 24.0V
     i_sc_ref  = 32'd0;
@@ -236,7 +239,7 @@ module tb_control_subsystem ();
     // bit1 (SW3) habilita la cascada del bus; bit2 (SW4) la de tension de SC.
     // Antes bit2 quedaba en 0 y el banco forzaba el reset del PI a mano para
     // sortear la polaridad invertida; con el RTL corregido ya no hace falta.
-    control_switches = 8'b1100_0110; // Modo PI, ambas cascadas activas, FF OFF
+    control_config = 8'b1000_0110; // Ambas cascadas activas, FF OFF, GS ON
     
     // Escenario de prueba completo: 150W -> 400 -> 150 -> 100 -> 150 -> 500 -> 150 -> -50 -> 150
     $display("  [PI: 0ms]   Carga base = 150W");
@@ -302,7 +305,7 @@ module tb_control_subsystem ();
       repeat (100) @(posedge clk);
 
       reset_n = 1'b1;
-      control_switches = 8'b1101_0010; // Modo STC (SW6=1, SW5=0 Feedforward OFF)
+      control_config = 8'b1000_0011; // Modo STC, FF OFF
 
       // Escenario de prueba completo
       $display("  [STC: 0ms]   Carga base = 150W");

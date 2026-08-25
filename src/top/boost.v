@@ -50,31 +50,39 @@
 //
 // @portgroup Pulsadores
 // @port      KEY             - Input,  2-bit,  Pulsadores de la placa.
-//                                              - KEY[0]: Carga de nuevas referencias recibidas por UART.
+//                                              - KEY[0]: Sin uso. Antes cargaba las referencias recibidas por
+//                                                        UART; ahora se aplican solas al terminar de recibirse.
 //                                              - KEY[1]: Reset manual del sistema (activo en bajo).
 //
 // @portgroup LEDs de estado
 // @port      LEDR            - Output, 10-bit, LEDs indicadores.
-//                                              - LEDR[9]: Togglea con el reloj del lazo de control (loop_clk), para depuración.
-//                                              - LEDR[8]: No utilizado.
 //                                              - LEDR[7]: Indica si el PWM del convertidor 2 está activo.
 //                                              - LEDR[6]: Indica si el PWM del convertidor 1 está activo.
-//                                              - LEDR[5:0]: No utilizados.
+//                                              - LEDR[9:8], LEDR[5:0]: Sin uso, forzados a 0. Antes LEDR[9]
+//                                                        llevaba un heartbeat de loop_clk y el resto quedaba
+//                                                        sin asignar, es decir a merced de lo que hiciera el
+//                                                        sintetizador con una salida sin driver.
 //
 // @portgroup Switches de configuración
-// @port      SW              - Input,  10-bit, Switches para configuración estática del sistema.
-//                                              - SW[0]: Selección de visualización (0: medición, 1: referencia).
-//                                              - SW[1]: Selección de variable (0: corriente, 1: tensión).
-//                                              - SW[2]: Selección de convertidor para display (0: convertidor 1, 1: convertidor 2).
-//                                                       Reservado además como selector de controlador (PI/STC), sin efecto
-//                                                       mientras control_subsystem.USE_STC = 0.
-//                                              - SW[3]: Habilitación del PI de tensión del bus (0: deshabilitado, 1: habilitado).
-//                                              - SW[4]: Habilitación de regulación de tensión de los SC (0: ref. automática, 1: ref. manual).
-//                                              - SW[5]: Habilitación de la prealimentación (feedforward) (0: deshabilitado, 1: habilitado).
-//                                              - SW[6]: Habilitación de la salida PWM 1 (0: deshabilitado, 1: habilitado).
-//                                              - SW[7]: Habilitación de la salida PWM 2 (0: deshabilitado, 1: habilitado).
-//                                              - SW[8]: Habilitación del módulo de comunicación (0: deshabilitado, 1: habilitado).
-//                                              - SW[9]: Habilitación de gain-scheduling (GS) en el PI de tensión (0: fija, 1: habilitada).
+// @port      SW              - Input,  10-bit, Switches de la placa.
+//
+//                                              Toda la configuración del control (cascadas, feedforward,
+//                                              gain-scheduling) se escribe desde la interfaz gráfica por UART.
+//                                              En la placa quedan sólo las dos habilitaciones de PWM, que son
+//                                              las que energizan las etapas de potencia y por eso no deben
+//                                              depender del software, y el selector del display.
+//
+//                                              - SW[0]: Habilitación de la salida PWM 1 (0: deshabilitado, 1: habilitado).
+//                                              - SW[1]: Habilitación de la salida PWM 2 (0: deshabilitado, 1: habilitado).
+//                                              - SW[6:2]: Sin uso.
+//                                              - SW[7]: Selección de visualización (0: medición, 1: referencia).
+//                                              - SW[8]: Selección de variable (0: corriente, 1: tensión).
+//                                              - SW[9]: Selección de convertidor para display (0: convertidor 1, 1: convertidor 2).
+//
+//                                              El selector del display quedó en el extremo opuesto a las
+//                                              habilitaciones de PWM a propósito: es el grupo que se manipula
+//                                              todo el tiempo durante un ensayo, y conviene que esté lejos de
+//                                              los dos interruptores que nunca hay que tocar por accidente.
 //
 // @portgroup Interfaz externa (Arduino)
 // @port      ARDUINO_IO      - Inout,  16-bit, Pines de propósito general conectados a un header tipo Arduino.
@@ -139,9 +147,13 @@ module boost (
   wire        [11:0] d_2;
 
   // Referencias de corriente efectivamente usadas por los lazos internos
-  // (para visualización cuando SW[3]/SW[4] seleccionan el modo PI-en-cascada).
+  // (para visualización cuando control_config[1]/[2] seleccionan el modo
+  // PI-en-cascada).
   wire signed [31:0] isc_ref_display;
   wire signed [31:0] ibat_ref_display;
+
+  // Configuración del control, escrita por la interfaz gráfica vía UART.
+  wire        [ 7:0] control_config;
 
   // Señales de adquisición de datos
   wire        [11:0] adc_channel_1;
@@ -219,7 +231,7 @@ reset_controller RESET_CONTROLLER_INST (
       // Entradas de control y reloj
       .clk(loop_clk),
       .reset_n(reset_n),
-      .control_switches(SW[9:2]),  // Pasamos solo los switches relevantes
+      .control_config(control_config),
 
       // Entradas de señales medidas
       .i_sc (i_sc),
@@ -254,8 +266,8 @@ reset_controller RESET_CONTROLLER_INST (
       .pwm_clk(pwm_clk),
       .duty_cycle_1(d_1),
       .duty_cycle_2(d_2),
-      .pwm_1_enable(SW[6]),
-      .pwm_2_enable(SW[7]),
+      .pwm_1_enable(SW[0]),
+      .pwm_2_enable(SW[1]),
       .pwm_1_active_led(LEDR[6]),
       .pwm_2_active_led(LEDR[7]),
       .pwm_1_low(ARDUINO_IO[12]),
@@ -274,8 +286,9 @@ reset_controller RESET_CONTROLLER_INST (
       // Entradas de control y reloj
       .clk(MAX10_CLK1_50),
       .loop_clk(loop_clk),
-      .enable(SW[8]),
-      .ref_load_trigger(KEY[0]),
+      // Siempre habilitado: es el único camino por el que se configura el
+      // control, así que apagarlo dejaría la placa sin forma de operarse.
+      .enable(1'b1),
 
       // Interfaz física UART
       .uart_rx_pin(ARDUINO_IO[0]),
@@ -292,7 +305,10 @@ reset_controller RESET_CONTROLLER_INST (
       .i_sc_ref (i_sc_ref),   // La salida actualiza el wire de la referencia
       .i_bat_ref(i_bat_ref),
       .v_sc_ref (v_sc_ref),
-      .v_bus_ref(v_bus_ref)
+      .v_bus_ref(v_bus_ref),
+
+      // Configuración del control decodificada desde UART
+      .control_config(control_config)
   );
 
   //--------------------------------------------------------------------
@@ -302,9 +318,9 @@ reset_controller RESET_CONTROLLER_INST (
   // Este módulo gestiona toda la lógica de los display de 7 segmentos.
   display_subsystem DISPLAY_SUBSYSTEM_INST (
       .clk(loop_clk),
-      .display_select(SW[2:0]),
-      .unit_select(SW[1]),
-      .decimal_point_select(SW[0]),
+      .display_select(SW[9:7]),
+      .unit_select(SW[8]),
+      .decimal_point_select(SW[7]),
       .data_0(i_sc),
       .data_1(isc_ref_display),
       .data_2(v_bus),
@@ -322,14 +338,14 @@ reset_controller RESET_CONTROLLER_INST (
   );
 
   //--------------------------------------------------------------------
-  // Indicador de actividad del lazo de control
+  // LEDs sin uso
   //--------------------------------------------------------------------
 
-  // Togglea LEDR[9] a baja frecuencia a partir de loop_clk, como indicador
-  // visual de depuración de que el lazo de control sigue corriendo.
-  heartbeat_divider LOOP_CLK_HEARTBEAT_INST (
-      .clk_in(loop_clk),
-      .heartbeat(LEDR[9])
-  );
+  // Los únicos LEDs en uso son LEDR[7:6], que indican si cada PWM está activo
+  // y los maneja pwm_subsystem. El resto se fuerza a 0 de forma explícita en
+  // vez de dejarse sin asignar. El heartbeat de loop_clk que llevaba LEDR[9]
+  // se retiró; heartbeat_divider queda en el repositorio por si hace falta.
+  assign LEDR[9:8] = 2'b0;
+  assign LEDR[5:0] = 6'b0;
 
 endmodule

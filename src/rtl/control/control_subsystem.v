@@ -40,14 +40,19 @@
 //
 // @port      clk          	  - Entrada, Reloj para la lógica síncrona del control.
 // @port      reset_n    		  - Entrada, Reset principal del sistema.
-// @port      control_switches  - Entrada, Bus de 8 bits con las señales de los switches para configurar el control.
-//                                 control_switches[0] (SW[2]): Selección de controlador (PI/STC);
-//                                                              sin uso mientras USE_STC = 0.
-//                                 control_switches[1] (SW[3]): Habilitación del PI de tensión del bus.
-//                                 control_switches[2] (SW[4]): Habilitación de la regulación de tensión de SC.
-//                                 control_switches[3] (SW[5]): Habilitación de feedforward.
-//                                 control_switches[6] (SW[8]): Habilitación de acción integral en PI_I_BAT.
-//                                 control_switches[7] (SW[9]): Habilitación de gain-scheduling.
+// @port      control_config    - Entrada, Bus de 8 bits con la configuración del control. Ya no viene de los
+//                                switches: lo escribe la interfaz gráfica por UART (registro 0x00 del
+//                                decodificador). Los switches de la placa quedaron sólo para habilitar
+//                                las salidas PWM.
+//                                 control_config[0]: Selección de controlador (PI/STC);
+//                                                    sin uso mientras USE_STC = 0.
+//                                 control_config[1]: Cascada del convertidor 1 (PI de tensión del bus).
+//                                                    En 0 el lazo de corriente toma la referencia externa.
+//                                 control_config[2]: Cascada del convertidor 2 (PI de tensión de los SC).
+//                                                    En 0 el lazo de corriente toma la referencia externa.
+//                                 control_config[3]: Habilitación de feedforward.
+//                                 control_config[6:4]: Sin uso.
+//                                 control_config[7]: Habilitación de gain-scheduling.
 //
 // @portgroup Entradas de Señales Medidas
 // @port      i_sc, i_bat, v_sc, v_bat, v_bus - Entradas de 32 bits con las señales filtradas.
@@ -70,7 +75,7 @@ module control_subsystem (
     // --- Entradas de Control y Reloj ---
     input       clk,
     input       reset_n,
-    input [7:0] control_switches, // SW[9:2]
+    input [7:0] control_config,
 
     // --- Entradas de Señales Medidas ---
     input signed [31:0] i_sc,
@@ -116,31 +121,35 @@ module control_subsystem (
   // Motivo de la desconexión, mientras se termina de pulir la interfaz del PI:
   //   1. SW[2] servía a la vez de selector del display y de selector de
   //      controlador, así que mirar el convertidor 2 en el display cambiaba la
-  //      ley de control con la etapa de potencia en marcha.
+  //      ley de control con la etapa de potencia en marcha. (Desde el traslado
+  //      de la configuración a la interfaz, el selector vive en
+  //      control_config[0] y ese acoplamiento ya no existe.)
   //   2. Las superficies s_bat/s_sc toman las referencias externas directamente
-  //      y no pasan por el mux de cascada, de modo que control_switches[1] y
-  //      control_switches[2] no significan nada en modo STC.
+  //      y no pasan por el mux de cascada, de modo que control_config[1] y
+  //      control_config[2] no significan nada en modo STC.
   //   3. El pasaje entre PI y STC no es sin salto: resetea el integrador de uno
   //      y libera el otro con estado cero, sin dejar de conmutar.
   //
-  // Nota para cuando se reconecte: no usar control_switches[4]/[5] (SW[6]/SW[7])
-  // como selector, ya que esos bits controlan la habilitación física de las
-  // salidas PWM en pwm_subsystem y acoplarían ambas funciones.
+  // Nota para cuando se reconecte: el selector va en control_config[0], que ya
+  // está reservado para eso. No reutilizar los switches de la placa: los dos
+  // que quedan habilitan físicamente las salidas PWM y acoplar ambas funciones
+  // pondría la etapa de potencia detrás del mismo control que la ley de
+  // control.
   localparam USE_STC = 0;
 
   wire stc_en;
 
   // Con USE_STC = 0 esto es una constante: las expresiones `& ~stc_en` de los PI
-  // se simplifican solas y control_switches[0] queda sin conectar.
-  assign stc_en = (USE_STC != 0) ? control_switches[0] : 1'b0;
+  // se simplifican solas y control_config[0] queda sin conectar.
+  assign stc_en = (USE_STC != 0) ? control_config[0] : 1'b0;
 
   //----------- Lógica Interna del Subsistema -----------
 
-  // Selección de la referencia para los lazos de corriente
-  // SW[3] -> control_switches[1]
-  // SW[4] -> control_switches[2]
-  assign Isc_ref_input_pi  = (control_switches[1]) ? I_sc_ref_pi : i_sc_ref;
-  assign Ibat_ref_input_pi = (control_switches[2]) ? I_bat_ref_pi : i_bat_ref;
+  // Selección de la referencia para los lazos de corriente. Cada bit elige
+  // entre cascada (la referencia la genera el PI de tensión) y corriente
+  // directa (la referencia la fija el operador desde la interfaz).
+  assign Isc_ref_input_pi  = (control_config[1]) ? I_sc_ref_pi : i_sc_ref;
+  assign Ibat_ref_input_pi = (control_config[2]) ? I_bat_ref_pi : i_bat_ref;
 
   assign isc_ref_display  = Isc_ref_input_pi;
   assign ibat_ref_display = Ibat_ref_input_pi;
@@ -152,8 +161,8 @@ module control_subsystem (
   // Lazo de control de tensión del bus (genera referencia de corriente para convertidor 1)
   pi_gs_voltage PI_V_BUS_INST (
       .clk               (clk),
-      .reset_n           (control_switches[1] & ~stc_en),  // Reset si STC está activo
-      .gain_scheduling_en(control_switches[7]),  // SW[9]
+      .reset_n           (control_config[1] & ~stc_en),  // Reset si STC está activo
+      .gain_scheduling_en(control_config[7]),
       .v_bus_ref         (v_bus_ref),
       .v_bus             (v_bus),
       .i_sc              (i_sc),
@@ -173,7 +182,7 @@ module control_subsystem (
   // Lazo de control de tensión de supercapacitores (genera referencia de corriente para convertidor 2)
   pi_voltage PI_V_SC_INST (
       .clk           (clk),
-      .reset_n       (control_switches[2] & ~stc_en),
+      .reset_n       (control_config[2] & ~stc_en),
       .v_sc_ref      (v_sc_ref),
       .v_sc          (v_sc),
       .control_action(I_bat_ref_pi)
@@ -183,7 +192,13 @@ module control_subsystem (
   pi_current PI_I_BAT_INST (
       .clk(clk),
       .reset_n(reset_n & ~stc_en),
-      .integral_action_en(control_switches[6]),  // SW[8]
+      // Simétrica con PI_I_SC. El interruptor que la apagaba colgaba de SW[8],
+      // el mismo que habilitaba las comunicaciones, y venía así desde el
+      // primer commit del archivo sin ninguna razón de control detrás: los dos
+      // lazos son el mismo módulo haciendo el mismo trabajo. Sin acción
+      // integral queda error de régimen permanente, que es un experimento de
+      // puesta en marcha, no un modo de operación.
+      .integral_action_en(1'b1),
       .current_ref(Ibat_ref_input_pi),
       .current(i_bat),
       .control_action(w_D_feedback2_pi)
@@ -270,13 +285,13 @@ module control_subsystem (
   feedforward_voltage FF_V_SC_INST (
       .v_sc          (v_sc),
       .v_bus_ref     (v_bus_ref),
-      .enable        (control_switches[3]),  // SW[5]
+      .enable        (control_config[3]),
       .control_action(w_D_feedforward1)
   );
   feedforward_voltage FF_V_BUS_INST (
       .v_sc          (v_bat),
       .v_bus_ref     (v_bus_ref),
-      .enable        (control_switches[3]),  // SW[5]
+      .enable        (control_config[3]),
       .control_action(w_D_feedforward2)
   );
 

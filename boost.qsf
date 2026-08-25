@@ -293,6 +293,12 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to SW[7]
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to SW[8]
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to SW[9]
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to ARDUINO_IO[0]
+# Pull-up debil interno en la linea RX de la UART. Sin el, un pin sin nada
+# conectado queda flotando y el ruido puede framearse como bytes validos: con
+# la configuracion del control viajando por este mismo camino, un byte espurio
+# podria cambiar el modo de control con la etapa de potencia en marcha. El
+# resistor esta dentro del FPGA, no hace falta circuiteria externa.
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to ARDUINO_IO[0]
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to ARDUINO_IO[1]
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to ARDUINO_IO[2]
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to ARDUINO_IO[3]

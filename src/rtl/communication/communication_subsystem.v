@@ -37,16 +37,20 @@
 //
 // @port      clk         		  - Entrada, Reloj principal de 50 MHz para la lógica UART.
 // @port      loop_clk          - Entrada, Reloj del lazo de control para la lógica de decodificación y empaquetado.
-// @port      enable      		  - Entrada, Habilitación general del subsistema de comunicación (desde SW[8]).
-// @port      ref_load_trigger  - Entrada, Pulso para cargar las nuevas referencias recibidas (desde KEY[0]).
+// @port      enable      		  - Entrada, Habilitación general del subsistema de comunicación. Cableada a 1
+//                                        en el nivel superior: las comunicaciones son el único camino de
+//                                        configuración del control, así que apagarlas no es un modo de
+//                                        operación útil. Se conserva el puerto para poder resetear el
+//                                        subsistema desde un testbench.
 // @port      uart_rx_pin       - Entrada, Pin físico de recepción UART (desde ARDUINO_IO[0]).
 // @port      uart_tx_pin       - Salida,  Pin físico de transmisión UART (hacia ARDUINO_IO[1]).
 //
 // @portgroup Datos desde el sistema (para empaquetar y enviar)
 // @port      adc_channel_1 a adc_channel_5  - Entrada, Datos crudos del ADC para enviar.
 //
-// @portgroup Referencias hacia el sistema (actualizadas por comunicación)
+// @portgroup Referencias y configuración hacia el sistema
 // @port      i_sc_ref a v_bus_ref 				- Salida,  Nuevas referencias de control decodificadas desde UART.
+// @port      control_config                    - Salida,  Palabra de configuración del control recibida por UART.
 //======================================================================
 
 `timescale 1ns / 1ps
@@ -56,7 +60,6 @@ module communication_subsystem (
     input clk,
     input loop_clk,
     input enable,
-    input ref_load_trigger,
 
     // Interfaz física UART
     input  uart_rx_pin,
@@ -73,7 +76,10 @@ module communication_subsystem (
     output signed [31:0] i_sc_ref,
     output signed [31:0] i_bat_ref,
     output signed [31:0] v_sc_ref,
-    output signed [31:0] v_bus_ref
+    output signed [31:0] v_bus_ref,
+
+    // Configuración del control recibida por UART
+    output [7:0] control_config
 );
 
   // Wires internos para interconectar los módulos
@@ -109,12 +115,12 @@ module communication_subsystem (
       .clk(loop_clk),
       .clk_50(clk),
       .reset_n(enable),
-      .ref_load(ref_load_trigger),
       .data_valid(rxDV),
       .ref_sent(bytes_sent),
       .received_byte(rd_data),
       .rx_command(Rx_command),
       .tx_ref(tx_ref),
+      .control_config(control_config),
       .i_sc_ref(i_sc_ref),
       .i_bat_ref(i_bat_ref),
       .v_sc_ref(v_sc_ref),

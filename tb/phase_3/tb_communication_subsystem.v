@@ -37,7 +37,7 @@ module tb_communication_subsystem ();
   reg clk;
   reg clk_loop;
   reg reset_n;
-  reg ref_load;
+  wire [7:0] control_config;
   
   // Entradas
   reg        pc_tx_dv;
@@ -97,7 +97,7 @@ module tb_communication_subsystem ();
     .clk              (clk),
     .loop_clk         (clk_loop),
     .enable           (reset_n),
-    .ref_load_trigger (ref_load),
+    .control_config   (control_config),
     .uart_rx_pin      (pc_to_fpga_serial),
     .uart_tx_pin      (fpga_to_pc_serial),
     // Datos de prueba estáticos para telemetría
@@ -152,7 +152,6 @@ module tb_communication_subsystem ();
     $display("========================================");
 
     reset_n = 1'b0;
-    ref_load = 1'b0;
     pc_tx_dv = 1'b0;
     repeat (10) @(posedge clk);
     reset_n = 1'b1;
