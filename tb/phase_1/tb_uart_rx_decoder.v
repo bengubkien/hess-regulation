@@ -1,22 +1,34 @@
 //======================================================================
 //
 // @file       tb_uart_rx_decoder.v
-// @brief      Testbench para el decodificador UART RX.
+// @brief      Testbench para el receptor de tramas de comando.
 //
 // @author     bengubkien
-// @date       2026-03-27
+// @date       2026-08-26
 //
 //======================================================================
 
 //======================================================================
 // @module    tb_uart_rx_decoder
-// @brief     Verifica la decodificación de comandos y reconstrucción de referencias.
+// @brief     Verifica el protocolo de tramas, el banco de registros y las
+//            respuestas.
 //
 // @details
 // Este testbench valida:
-// 1. Recepción de comandos simples.
-// 2. Reconstrucción de referencias de 32 bits a partir de bytes UART.
-// 3. Verificación de la limitación de pendiente (slew rate) en referencias críticas.
+// 1. La trama de nueve bytes: sincronismo, CRC, y qué pasa cuando fallan.
+// 2. El banco de registros: escrituras, lecturas, enmascarado y rechazos.
+// 3. La respuesta: su formato KLV, su estado y su propio CRC.
+// 4. Que el ruido en la línea RX no sea un comando. Ese es el defecto que el
+//    protocolo viejo tenía y este existe para no tener: antes cualquier byte
+//    entre 0 y 15 que llegara a la entrada era una orden.
+// 5. La limitación de pendiente (slew rate) de la referencia del bus, que la
+//    reescritura no debía tocar.
+//
+// El CRC lo calcula el propio testbench con una función escrita acá, no con
+// el módulo que está probando. Los vectores fijos de más abajo son los mismos
+// que están en `hess-gui/interfaz/serial_protocol/framing.py`, de modo que
+// hay tres implementaciones que tienen que coincidir: la de Python, la de
+// este archivo y la del RTL.
 //
 //======================================================================
 `timescale 1 ns / 1 ns
@@ -26,36 +38,61 @@ module tb_uart_rx_decoder ();
   //--------------------------------------------------------------------
   // Parámetros
   //--------------------------------------------------------------------
-  parameter CLK_50MHz_PERIOD = 20; // 50 MHz
-  parameter CLK_LOOP_PERIOD  = 5000; // 5 us (200 kHz)
+  parameter CLK_50MHz_PERIOD = 20;    // 50 MHz
+  parameter CLK_LOOP_PERIOD  = 5000;  // 5 us (200 kHz)
+
+  //--------------------------------------------------------------------
+  // Constantes del protocolo, iguales a las del DUT
+  //--------------------------------------------------------------------
+  localparam [7:0] SYNC = 8'hAA;
+
+  localparam [7:0] OP_WRITE = 8'h01;
+  localparam [7:0] OP_READ  = 8'h02;
+
+  localparam [7:0] ST_OK        = 8'h00;
+  localparam [7:0] ST_BAD_ADDR  = 8'h01;
+  localparam [7:0] ST_READ_ONLY = 8'h02;
+  localparam [7:0] ST_BAD_OP    = 8'h03;
+  localparam [7:0] ST_RANGE     = 8'h04;
+
+  localparam [7:0] REG_CONFIG    = 8'h00;
+  localparam [7:0] REG_STREAM    = 8'h01;
+  localparam [7:0] REG_I_SC_REF  = 8'h10;
+  localparam [7:0] REG_I_BAT_REF = 8'h11;
+  localparam [7:0] REG_V_SC_REF  = 8'h12;
+  localparam [7:0] REG_V_BUS_REF = 8'h13;
+  localparam [7:0] REG_PROTO_VER = 8'h70;
+  localparam [7:0] REG_BUILD_ID  = 8'h71;
+  localparam [7:0] REG_CAPS      = 8'h72;
 
   //--------------------------------------------------------------------
   // Señales del DUT
   //--------------------------------------------------------------------
-  reg         clk_50;
-  reg         clk_loop;
-  reg         reset_n;
-  reg         data_valid;
-  reg  [7:0]  received_byte;
-  reg         ref_sent;
-  
-  wire [7:0]  rx_command;
-  wire [7:0]  tx_ref;
-  wire [7:0]  control_config;
-  wire [31:0] i_sc_ref;
-  wire [31:0] i_bat_ref;
-  wire [31:0] v_sc_ref;
-  wire [31:0] v_bus_ref;
+  reg         clk_50       ;
+  reg         clk_loop     ;
+  reg         reset_n      ;
+  reg         data_valid   ;
+  reg  [ 7:0] received_byte;
+  reg         resp_ack     ;
+
+  wire [ 7:0] rx_command    ;
+  wire [95:0] resp_packet   ;
+  wire        resp_req      ;
+  wire [ 7:0] control_config;
+  wire [31:0] i_sc_ref      ;
+  wire [31:0] i_bat_ref     ;
+  wire [31:0] v_sc_ref      ;
+  wire [31:0] v_bus_ref     ;
 
   //--------------------------------------------------------------------
   // Infraestructura de prueba
   //--------------------------------------------------------------------
-  integer pass_count = 0;
-  integer fail_count = 0;
+  integer pass_count  = 0;
+  integer fail_count  = 0;
   integer total_tests = 0;
 
   task check;
-    input [511:0] name;
+    input [511:0] name     ;
     input         condition;
     begin
       total_tests = total_tests + 1;
@@ -69,234 +106,447 @@ module tb_uart_rx_decoder ();
     end
   endtask
 
-  // Tarea para simular la llegada de un byte UART
+  //--------------------------------------------------------------------
+  // CRC-16/MODBUS, calculado acá y no con el módulo bajo prueba
+  //--------------------------------------------------------------------
+  function [15:0] crc_step;
+    input [15:0] c;
+    input [ 7:0] b;
+    reg   [15:0] acc;
+    integer      i  ;
+    begin
+      acc = c ^ {8'h00, b};
+      for (i = 0; i < 8; i = i + 1) begin
+        if (acc[0]) acc = (acc >> 1) ^ 16'hA001;
+        else acc        = (acc >> 1)           ;
+      end
+      crc_step = acc;
+    end
+  endfunction
+
+  function [15:0] frame_crc;
+    input [ 7:0] op   ;
+    input [ 7:0] addr ;
+    input [31:0] value;
+    reg   [15:0] c    ;
+    begin
+      c         = 16'hFFFF        ;
+      c         = crc_step(c, SYNC);
+      c         = crc_step(c, op  );
+      c         = crc_step(c, addr);
+      c         = crc_step(c, value[31:24]);
+      c         = crc_step(c, value[23:16]);
+      c         = crc_step(c, value[15: 8]);
+      c         = crc_step(c, value[ 7: 0]);
+      frame_crc = c;
+    end
+  endfunction
+
+  // El CRC del paquete de respuesta, sobre los diez bytes que lo preceden.
+  function [15:0] response_crc;
+    input [ 7:0] op    ;
+    input [ 7:0] status;
+    input [ 7:0] addr  ;
+    input [31:0] value ;
+    reg   [15:0] c     ;
+    begin
+      c = 16'hFFFF;
+      c = crc_step(c, 8'hFF);
+      c = crc_step(c, 8'h8A);
+      c = crc_step(c, op    );
+      c = crc_step(c, status);
+      c = crc_step(c, 8'h00 );
+      c = crc_step(c, addr  );
+      c = crc_step(c, value[31:24]);
+      c = crc_step(c, value[23:16]);
+      c = crc_step(c, value[15: 8]);
+      c = crc_step(c, value[ 7: 0]);
+      response_crc = c;
+    end
+  endfunction
+
+  //--------------------------------------------------------------------
+  // Instanciación del DUT
+  //--------------------------------------------------------------------
+  uart_rx_decoder DUT (
+      .clk           (clk_loop      ),
+      .clk_50        (clk_50        ),
+      .reset_n       (reset_n       ),
+      .data_valid    (data_valid    ),
+      .received_byte (received_byte ),
+      .resp_ack      (resp_ack      ),
+      .rx_command    (rx_command    ),
+      .resp_packet   (resp_packet   ),
+      .resp_req      (resp_req      ),
+      .control_config(control_config),
+      .i_sc_ref      (i_sc_ref      ),
+      .i_bat_ref     (i_bat_ref     ),
+      .v_sc_ref      (v_sc_ref      ),
+      .v_bus_ref     (v_bus_ref     )
+  );
+
+  //--------------------------------------------------------------------
+  // Relojes
+  //--------------------------------------------------------------------
+  initial clk_50 = 1'b0;
+  always #(CLK_50MHz_PERIOD / 2) clk_50 = ~clk_50;
+
+  initial clk_loop = 1'b0;
+  always #(CLK_LOOP_PERIOD / 2) clk_loop = ~clk_loop;
+
+  //--------------------------------------------------------------------
+  // Emulación del empaquetador
+  //--------------------------------------------------------------------
+  // Toma la respuesta y la acusa, que es todo lo que klv_packer le debe al
+  // decodificador. El handshake es de cuatro fases, así que el acuse baja
+  // recién cuando baja el pedido.
+  reg [95:0] captured       = 96'b0;
+  reg        captured_valid = 1'b0 ;
+
+  initial resp_ack = 1'b0;
+
+  always @(posedge clk_loop) begin
+    if (resp_req && !resp_ack) begin
+      captured       <= resp_packet;
+      captured_valid <= 1'b1       ;
+      resp_ack       <= 1'b1       ;
+    end else if (!resp_req) begin
+      resp_ack <= 1'b0;
+    end
+  end
+
+  //--------------------------------------------------------------------
+  // Estímulo
+  //--------------------------------------------------------------------
+  // uart_rx deja data_valid en alto un solo ciclo. El estímulo cambia en el
+  // flanco de bajada para que esté quieto cuando el DUT lo muestrea.
   task send_byte;
     input [7:0] b;
     begin
-      received_byte = b;
-      data_valid = 1'b1;
-      @(posedge clk_50);
+      @(negedge clk_50);
+      received_byte = b   ;
+      data_valid    = 1'b1;
+      @(negedge clk_50);
       data_valid = 1'b0;
-      repeat (5) @(posedge clk_50); // Pequeño espacio
+      repeat (5) @(negedge clk_50);
     end
   endtask
 
-  // Espera a que un dato escrito por la FSM llegue al dominio de clk_loop.
-  // El aviso cruza por dos flip-flops y el flanco se detecta en el tercero,
-  // asi que con cuatro ciclos alcanza y sobra.
+  // Espera a que el decodificador entregue una respuesta, o se rinde.
+  task wait_response;
+    integer guard;
+    begin
+      guard = 0;
+      while (!captured_valid && guard < 40) begin
+        @(posedge clk_loop);
+        guard = guard + 1;
+      end
+      @(posedge clk_loop);  // deja cerrar el handshake
+      @(posedge clk_loop);
+    end
+  endtask
+
+  // Una trama entera, con su CRC bien calculado, y la espera de la respuesta.
+  // El anfitrión hace lo mismo: manda y espera, con una transacción a la vez.
+  task send_frame;
+    input [ 7:0] op   ;
+    input [ 7:0] addr ;
+    input [31:0] value;
+    reg   [15:0] c    ;
+    begin
+      captured_valid = 1'b0;
+      c              = frame_crc(op, addr, value);
+      send_byte(SYNC        );
+      send_byte(op          );
+      send_byte(addr        );
+      send_byte(value[31:24]);
+      send_byte(value[23:16]);
+      send_byte(value[15: 8]);
+      send_byte(value[ 7: 0]);
+      send_byte(c[ 7:0]     );  // CRC, byte bajo primero
+      send_byte(c[15:8]     );
+      wait_response;
+    end
+  endtask
+
+  // Igual, pero con el CRC roto a propósito.
+  task send_bad_frame;
+    input [ 7:0] op   ;
+    input [ 7:0] addr ;
+    input [31:0] value;
+    reg   [15:0] c    ;
+    begin
+      captured_valid = 1'b0;
+      c              = frame_crc(op, addr, value) ^ 16'h0001;
+      send_byte(SYNC        );
+      send_byte(op          );
+      send_byte(addr        );
+      send_byte(value[31:24]);
+      send_byte(value[23:16]);
+      send_byte(value[15: 8]);
+      send_byte(value[ 7: 0]);
+      send_byte(c[ 7:0]     );
+      send_byte(c[15:8]     );
+      repeat (4) @(posedge clk_loop);
+    end
+  endtask
+
+  // Espera a que el cruce de dominio aplique lo que se escribió.
   task wait_apply;
     begin
       repeat (4) @(posedge clk_loop);
     end
   endtask
 
-  // Envia una escritura de configuracion completa: etiqueta, direccion y los
-  // cuatro bytes del valor.
-  task send_config;
-    input [7:0]  addr;
-    input [31:0] value;
-    begin
-      send_byte(8'h1F);
-      send_byte(addr);
-      send_byte(value[31:24]);
-      send_byte(value[23:16]);
-      send_byte(value[15:8]);
-      send_byte(value[7:0]);
-      wait_apply();
-    end
-  endtask
+  //--------------------------------------------------------------------
+  // Descomposición del paquete de respuesta
+  //--------------------------------------------------------------------
+  wire [ 7:0] resp_hdr    = captured[95:88];
+  wire [ 7:0] resp_keylen = captured[87:80];
+  wire [ 7:0] resp_op     = captured[79:72];
+  wire [ 7:0] resp_status = captured[71:64];
+  wire [ 7:0] resp_addr_h = captured[63:56];
+  wire [ 7:0] resp_addr   = captured[55:48];
+  wire [31:0] resp_value  = captured[47:16];
+  wire [15:0] resp_crc_rx = {captured[7:0], captured[15:8]};  // llega bajo primero
 
   //--------------------------------------------------------------------
-  // Instanciación del DUT
-  //--------------------------------------------------------------------
-  uart_rx_decoder DUT (
-    .clk           (clk_loop),
-    .clk_50        (clk_50),
-    .reset_n       (reset_n),
-    .data_valid    (data_valid),
-    .received_byte (received_byte),
-    .ref_sent      (ref_sent),
-    .rx_command    (rx_command),
-    .tx_ref        (tx_ref),
-    .control_config(control_config),
-    .i_sc_ref      (i_sc_ref),
-    .i_bat_ref     (i_bat_ref),
-    .v_sc_ref      (v_sc_ref),
-    .v_bus_ref     (v_bus_ref)
-  );
-
-  //--------------------------------------------------------------------
-  // Generación de reloj
-  //--------------------------------------------------------------------
-  initial clk_50 = 1'b0;
-  always #(CLK_50MHz_PERIOD/2) clk_50 = ~clk_50;
-
-  initial clk_loop = 1'b0;
-  always #(CLK_LOOP_PERIOD/2) clk_loop = ~clk_loop;
-
-  //--------------------------------------------------------------------
-  // Secuencia de prueba
+  // Secuencia de pruebas
   //--------------------------------------------------------------------
   initial begin
     $display("========================================");
-    $display(" Fase 1.7: Decodificador UART RX");
+    $display(" Fase 1: Receptor de tramas de comando");
     $display("========================================");
 
-    reset_n = 1'b0;
-    data_valid = 1'b0;
-    ref_sent = 1'b0;
+    data_valid    = 1'b0;
+    received_byte = 8'b0;
+    reset_n       = 1'b0;
     repeat (10) @(posedge clk_50);
     reset_n = 1'b1;
-
-    // Prueba 1: Comando simple (0x05)
-    $display("  Enviando comando 0x05...");
-    send_byte(8'h05);
-    check("rx_command coincide con 0x05", rx_command == 8'h05);
-
-    // Prueba 2: Actualización de referencia (Comando 8: i_sc_ref)
-    // Enviando 0x08 seguido de 0x12, 0x34, 0x56, 0x78
-    $display("  Enviando actualización de referencia (0x08) -> 0x12345678...");
-    send_byte(8'h08); // Header
-    send_byte(8'h12); // Byte 3
-    send_byte(8'h34); // Byte 2
-    send_byte(8'h56); // Byte 1
-    send_byte(8'h78); // Byte 0
-
-    // Ya no hace falta pulsar KEY[0]: la referencia se aplica sola en cuanto
-    // la FSM termina de recibirla y el aviso cruza al dominio del lazo.
-    wait_apply();
-
-    check("i_sc_ref se aplica sin KEY[0]", i_sc_ref == 32'h12345678);
-
-    // Prueba 3: Verificación del limitador de pendiente para v_bus_ref
-    // Enviando 0x0B (v_bus_ref) -> 10.0V (10 * 2^20 = 10485760 = 0x00A00000)
-    $display("  Enviando actualización de referencia v_bus_ref (0x0B) -> 10.0V...");
-    send_byte(8'h0B);
-    send_byte(8'h00);
-    send_byte(8'hA0);
-    send_byte(8'h00);
-    send_byte(8'h00);
-
-    wait_apply();
-
-    // Verificación de que no salta inmediatamente a 10V. La rampa es
-    // independiente de KEY[0]: sigue limitando la pendiente de la referencia
-    // del bus aunque la carga ya no la dispare el operador.
-    check("v_bus_ref no ha saltado inmediatamente", v_bus_ref < 32'h00A00000);
-    
-    // Espera para el slewing (0.001 paso por clock)
-    // Para saltar 10V (10485760 unidades) a 0.001*2^20 (1048 unidades) por clock
-    // necesita ~10000 clocks.
-    repeat (5000) @(posedge clk_loop);
-    $display("  Después 5000 ciclos de reloj: v_bus_ref = %0d", v_bus_ref);
-    check("v_bus_ref está a medio camino", v_bus_ref > 32'h00400000 && v_bus_ref < 32'h00600000);
-    
-    repeat (6000) @(posedge clk_loop);
-    check("v_bus_ref llegó 10V", v_bus_ref == 32'h00A00000);
-
+    repeat (4) @(posedge clk_loop);
 
     //------------------------------------------------------------------
-    // Prueba 4: Robustez ante bytes espurios en la línea RX
+    // 0. El CRC del testbench contra los vectores de framing.py
     //------------------------------------------------------------------
-    // Un byte por encima de 0x0F no corresponde a ningún comando. Antes se
-    // cargaba en tx_ref, el empaquetador se quedaba sin caso válido y la
-    // telemetría se detenía por completo.
-    $display("  Enviando byte no reconocido (0x9A)...");
-    send_byte(8'h9A);
-    check("tx_ref no se carga con un byte invalido", tx_ref == 8'h00);
-    check("rx_command no se altera", rx_command == 8'h05);
-
-    // La FSM debe seguir aceptando comandos normales despues del byte espurio
-    send_byte(8'h03);
-    check("comando valido tras byte espurio", rx_command == 8'h03);
+    check("vector AA 01 00 00 00 00 04 -> 0x1811",
+          frame_crc(8'h01, 8'h00, 32'h00000004) == 16'h1811);
+    check("vector AA 02 13 00 00 00 00 -> 0x2B95",
+          frame_crc(8'h02, 8'h13, 32'h00000000) == 16'h2B95);
+    check("vector AA 01 13 01 80 00 00 -> 0x0C95",
+          frame_crc(8'h01, 8'h13, 32'h01800000) == 16'h0C95);
+    check("vector de respuesta -> 0x9D9A",
+          response_crc(8'h01, 8'h00, 8'h00, 32'h00000004) == 16'h9D9A);
 
     //------------------------------------------------------------------
-    // Prueba 5: Timeout de una referencia truncada
+    // 1. Estado inicial
     //------------------------------------------------------------------
-    // Un byte espurio en el rango 8-11 dejaba la FSM esperando cuatro bytes
-    // que nunca llegaban, sin salida posible salvo reprogramar la FPGA.
-    $display("  Enviando comando de referencia (0x09) sin los datos...");
-    send_byte(8'h09);
-    repeat (5100000) @(posedge clk_50); // > BYTE_TIMEOUT (5000000 ciclos = 100 ms)
-
-    // Si la FSM se recupero, una referencia completa posterior debe cargarse
-    send_byte(8'h08);
-    send_byte(8'hAA);
-    send_byte(8'hBB);
-    send_byte(8'hCC);
-    send_byte(8'hDD);
-    wait_apply();
-    check("la FSM se recupera de una referencia truncada",
-          i_sc_ref == 32'hAABBCCDD);
-
-    //------------------------------------------------------------------
-    // Prueba 6: Escritura de configuración (0x1F)
-    //------------------------------------------------------------------
-    $display("  Escribiendo la palabra de configuracion...");
     check("control_config arranca en cero", control_config == 8'h00);
+    check("rx_command arranca en cero", rx_command == 8'h00);
 
-    // Cascadas de ambos convertidores + feedforward + gain scheduling.
-    send_config(8'h00, 32'h0000008E);
+    //------------------------------------------------------------------
+    // 2. Escritura de la palabra de configuración
+    //------------------------------------------------------------------
+    send_frame(OP_WRITE, REG_CONFIG, 32'h0000008E);
+    wait_apply;
+    check("hay respuesta a una escritura", captured_valid == 1'b1);
     check("control_config toma el valor escrito", control_config == 8'h8E);
+    check("la respuesta lleva la cabecera KLV", resp_hdr == 8'hFF);
+    check("la respuesta es clave 8, longitud 10", resp_keylen == 8'h8A);
+    check("la respuesta repite la operacion", resp_op == OP_WRITE);
+    check("la respuesta dice OK", resp_status == ST_OK);
+    check("la direccion alta es cero", resp_addr_h == 8'h00);
+    check("la respuesta repite la direccion", resp_addr == REG_CONFIG);
+    check("la respuesta trae el valor aplicado", resp_value == 32'h0000008E);
+    check("el CRC de la respuesta es correcto",
+          resp_crc_rx == response_crc(OP_WRITE, ST_OK, REG_CONFIG, 32'h0000008E));
 
-    // Sólo la cascada del convertidor 1.
-    send_config(8'h00, 32'h00000002);
+    //------------------------------------------------------------------
+    // 3. Lectura de la configuración
+    //------------------------------------------------------------------
+    send_frame(OP_READ, REG_CONFIG, 32'h00000000);
+    check("una lectura devuelve lo escrito", resp_value == 32'h0000008E);
+    check("la lectura contesta OK", resp_status == ST_OK);
+    check("la lectura repite su operacion", resp_op == OP_READ);
+
+    //------------------------------------------------------------------
+    // 4. La configuración se enmascara a ocho bits, y se dice
+    //------------------------------------------------------------------
+    send_frame(OP_WRITE, REG_CONFIG, 32'hDEADBEEF);
+    wait_apply;
+    check("solo los ocho bits bajos llegan al control", control_config == 8'hEF);
+    check("la respuesta informa el valor enmascarado",
+          resp_value == 32'h000000EF);
+
+    // Se deja en algo conocido para el resto de la prueba.
+    send_frame(OP_WRITE, REG_CONFIG, 32'h00000002);
+    wait_apply;
     check("control_config se puede volver a escribir", control_config == 8'h02);
 
-    // Una direccion no implementada no debe alterar el registro 0.
-    send_config(8'h55, 32'h000000FF);
-    check("una direccion desconocida no cambia el registro 0",
-          control_config == 8'h02);
+    //------------------------------------------------------------------
+    // 5. Modo de transmisión
+    //------------------------------------------------------------------
+    send_frame(OP_WRITE, REG_STREAM, 32'h00000007);
+    check("el modo de transmision se aplica", rx_command == 8'h07);
+    check("el modo de transmision contesta OK", resp_status == ST_OK);
 
-    // Una configuracion en medio del trabajo no debe pisar el comando de
-    // transmision en curso ni las referencias ya cargadas.
-    send_byte(8'h07);
-    send_config(8'h00, 32'h00000004);
-    check("rx_command sobrevive a una escritura de configuracion",
-          rx_command == 8'h07);
-    check("las referencias sobreviven a una escritura de configuracion",
-          i_sc_ref == 32'hAABBCCDD);
+    send_frame(OP_WRITE, REG_STREAM, 32'h00000009);
+    check("un modo mayor que 7 se rechaza", resp_status == ST_RANGE);
+    check("y no cambia nada", rx_command == 8'h07);
+    check("la respuesta trae el modo que quedo", resp_value == 32'h00000007);
 
-    // Un 0x1F truncado tiene que liberarse por timeout como cualquier otro.
-    $display("  Enviando configuracion truncada (0x1F sin datos)...");
-    send_byte(8'h1F);
-    repeat (5100000) @(posedge clk_50); // > BYTE_TIMEOUT
-    send_config(8'h00, 32'h0000000A);
-    check("la FSM se recupera de una configuracion truncada",
+    send_frame(OP_READ, REG_STREAM, 32'h00000000);
+    check("el modo se puede leer", resp_value == 32'h00000007);
+
+    //------------------------------------------------------------------
+    // 6. Referencias
+    //------------------------------------------------------------------
+    send_frame(OP_WRITE, REG_I_SC_REF, 32'h12345678);
+    wait_apply;
+    check("i_sc_ref se aplica", i_sc_ref == 32'h12345678);
+    check("la respuesta trae la referencia escrita", resp_value == 32'h12345678);
+
+    send_frame(OP_READ, REG_I_SC_REF, 32'h00000000);
+    check("i_sc_ref se puede leer", resp_value == 32'h12345678);
+
+    send_frame(OP_WRITE, REG_I_BAT_REF, 32'hFFFFFF00);
+    wait_apply;
+    check("i_bat_ref acepta un valor negativo", i_bat_ref == 32'hFFFFFF00);
+
+    send_frame(OP_WRITE, REG_V_SC_REF, 32'h00C00000);
+    wait_apply;
+    check("v_sc_ref se aplica", v_sc_ref == 32'h00C00000);
+
+    //------------------------------------------------------------------
+    // 7. Rampa de la referencia del bus
+    //------------------------------------------------------------------
+    // Sigue siendo el limitador de pendiente de esta referencia y de ninguna
+    // otra: la reescritura del protocolo no debía tocarla.
+    // El paso de la rampa es 0.001 en Q12.20, es decir ~1049 por ciclo del
+    // lazo. Se usa un objetivo chico (0x00080000, medio volt) para que la
+    // rampa termine en unos 500 ciclos en vez de 10.000: lo que se comprueba
+    // es que no salta y que llega, y eso no depende de la distancia.
+    send_frame(OP_WRITE, REG_V_BUS_REF, 32'h00080000);
+    check("la lectura del bus devuelve el objetivo, no la rampa",
+          resp_value == 32'h00080000);
+    repeat (5) @(posedge clk_loop);
+    check("v_bus_ref no salta de inmediato", v_bus_ref < 32'h00080000);
+    repeat (250) @(posedge clk_loop);
+    check("v_bus_ref esta a medio camino",
+          v_bus_ref > 32'h00020000 && v_bus_ref < 32'h00070000);
+    repeat (400) @(posedge clk_loop);
+    check("v_bus_ref llego al objetivo", v_bus_ref == 32'h00080000);
+
+    //------------------------------------------------------------------
+    // 8. Registros de identificación
+    //------------------------------------------------------------------
+    send_frame(OP_READ, REG_PROTO_VER, 32'h00000000);
+    check("la version de protocolo es 1", resp_value == 32'd1);
+
+    send_frame(OP_READ, REG_BUILD_ID, 32'h00000000);
+    check("hay identificador de compilacion", resp_status == ST_OK);
+
+    send_frame(OP_READ, REG_CAPS, 32'h00000000);
+    check("las capacidades son cero con USE_STC = 0", resp_value == 32'h0);
+
+    send_frame(OP_WRITE, REG_CAPS, 32'h00000001);
+    check("un registro de solo lectura rechaza la escritura",
+          resp_status == ST_READ_ONLY);
+
+    //------------------------------------------------------------------
+    // 9. Rechazos
+    //------------------------------------------------------------------
+    send_frame(OP_WRITE, 8'h55, 32'h000000FF);
+    check("una direccion desconocida se rechaza", resp_status == ST_BAD_ADDR);
+    check("y no toca el registro 0", control_config == 8'h02);
+
+    send_frame(OP_READ, 8'h55, 32'h00000000);
+    check("leer una direccion desconocida tambien se rechaza",
+          resp_status == ST_BAD_ADDR);
+
+    send_frame(8'h7F, REG_CONFIG, 32'h00000000);
+    check("una operacion desconocida se rechaza", resp_status == ST_BAD_OP);
+    check("y tampoco toca el registro 0", control_config == 8'h02);
+
+    //------------------------------------------------------------------
+    // 10. CRC malo: no se aplica y no se contesta
+    //------------------------------------------------------------------
+    send_bad_frame(OP_WRITE, REG_CONFIG, 32'h000000FF);
+    wait_apply;
+    check("una trama con CRC malo no se aplica", control_config == 8'h02);
+    check("una trama con CRC malo no se contesta", captured_valid == 1'b0);
+
+    // Y la siguiente trama buena sí, es decir la FSM no quedó trabada.
+    send_frame(OP_WRITE, REG_CONFIG, 32'h0000000A);
+    wait_apply;
+    check("la FSM se recupera de un CRC malo", control_config == 8'h0A);
+
+    //------------------------------------------------------------------
+    // 11. Ruido en la línea RX
+    //------------------------------------------------------------------
+    // El motivo de todo esto. Con el protocolo viejo cada uno de estos bytes
+    // era una orden: 0x00 detenia la transmision, 0x07 la arrancaba, 0x0B
+    // empezaba a escribir la referencia del bus con lo que viniera detras.
+    captured_valid = 1'b0;   // la respuesta legitima anterior no cuenta
+    send_byte(8'h00); send_byte(8'h07); send_byte(8'h0B); send_byte(8'h1F);
+    send_byte(8'h04); send_byte(8'h0F); send_byte(8'h03); send_byte(8'hFF);
+    wait_apply;
+    check("el ruido no cambia el modo de transmision", rx_command == 8'h07);
+    check("el ruido no cambia la configuracion", control_config == 8'h0A);
+    check("el ruido no cambia las referencias", i_sc_ref == 32'h12345678);
+    check("el ruido no genera respuestas", captured_valid == 1'b0);
+
+    // Un sincronismo suelto seguido de basura tampoco.
+    captured_valid = 1'b0;
+    send_byte(SYNC); send_byte(8'h01); send_byte(8'h00);
+    send_byte(8'h00); send_byte(8'h00); send_byte(8'h00);
+    send_byte(8'hFF); send_byte(8'h00); send_byte(8'h00);
+    wait_apply;
+    check("un sincronismo con CRC inventado no se aplica",
           control_config == 8'h0A);
+    check("un sincronismo con CRC inventado no se contesta",
+          captured_valid == 1'b0);
+
+    // Y después de todo eso una trama legítima sigue funcionando.
+    send_frame(OP_WRITE, REG_CONFIG, 32'h0000000C);
+    wait_apply;
+    check("una trama valida despues del ruido se aplica",
+          control_config == 8'h0C);
 
     //------------------------------------------------------------------
-    // Prueba 7: Reset de la FSM
+    // 12. Trama truncada
     //------------------------------------------------------------------
-    // reset_n esta cableado al habilitador de comunicaciones: bajarlo debe
-    // devolver la FSM a IDLE aunque este esperando bytes de una referencia.
-    $display("  Dejando la FSM esperando y aplicando reset...");
-    send_byte(8'h0A);                   // pide referencia, no se envian datos
-    repeat (10) @(posedge clk_50);
+    // Se cortan seis bytes y se deja correr el timeout de 100 ms.
+    captured_valid = 1'b0;
+    send_byte(SYNC); send_byte(OP_WRITE); send_byte(REG_CONFIG);
+    send_byte(8'h00); send_byte(8'h00); send_byte(8'h00);
+    repeat (6000) @(posedge clk_50);   // 120 us: no alcanza el timeout
+    check("una trama a medias no se aplica todavia", control_config == 8'h0C);
+    #101_000_000;                      // 101 ms: ahora si
+    send_frame(OP_WRITE, REG_CONFIG, 32'h00000011);
+    wait_apply;
+    check("la FSM se recupera de una trama truncada",
+          control_config == 8'h11);
+
+    //------------------------------------------------------------------
+    // 13. Reset
+    //------------------------------------------------------------------
     reset_n = 1'b0;
-    // Se mantiene bajo durante varios ciclos del lazo a proposito. La FSM es
-    // sincrona a clk_50 y se enteraria de un pulso de un ciclo, pero la
-    // limpieza de control_config es sincrona a clk_loop, que es unas 250 veces
-    // mas lento: un pulso mas corto que su periodo puede caer entre dos
-    // flancos y no verse nunca. Un reset de verdad es un nivel sostenido.
-    repeat (3) @(posedge clk_loop);
+    repeat (4) @(posedge clk_loop);
     reset_n = 1'b1;
-    repeat (4) @(posedge clk_50);
-
-    check("rx_command se limpia con el reset", rx_command == 8'h00);
+    repeat (4) @(posedge clk_loop);
     check("control_config se limpia con el reset", control_config == 8'h00);
-    send_byte(8'h07);
-    check("la FSM responde tras el reset", rx_command == 8'h07);
+    check("rx_command se limpia con el reset", rx_command == 8'h00);
+
+    send_frame(OP_WRITE, REG_STREAM, 32'h00000005);
+    check("la FSM sigue viva despues del reset", rx_command == 8'h05);
 
     //------------------------------------------------------------------
     // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" Decodificador: %0d/%0d APROBADOS", pass_count, total_tests);
-    if (fail_count > 0)
-      $display(" *** %0d FALLIDOS ***", fail_count);
-    else
-      $display("TODAS LAS PRUEBAS APROBADOS");
+    $display(" RX DECODER: %0d/%0d APROBADOS", pass_count, total_tests);
+    if (fail_count > 0) $display(" *** %0d FALLIDOS ***", fail_count);
+    else $display(" TODOS LOS TESTS APROBADOS");
     $display("========================================");
     $stop;
   end

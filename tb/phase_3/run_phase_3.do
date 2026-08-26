@@ -26,6 +26,7 @@ vlog src/rtl/control/duty_cycle_calculator.v
 vlog src/rtl/control/control_subsystem.v
 
 # Communication subsystem and dependencies
+vlog src/rtl/communication/crc16.v
 vlog src/rtl/communication/uart/uart_tx.v
 vlog src/rtl/communication/uart/uart_rx.v
 vlog src/rtl/communication/uart/uart_rx_decoder.v

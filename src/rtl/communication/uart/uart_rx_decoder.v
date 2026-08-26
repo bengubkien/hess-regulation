@@ -1,11 +1,11 @@
 //======================================================================
 //
 // @file       uart_rx_decoder.v
-// @brief      Decodifica comandos recibidos por UART y gestiona la actualización
-//             de las referencias para los lazos de control.
+// @brief      Decodifica las tramas de comando recibidas por UART, mantiene el
+//             banco de registros del control y arma el paquete de respuesta.
 //
-// @author     
-// @date       2024-05-21
+// @author     bengubkien
+// @date       2026-08-26
 //
 // @note       Este módulo opera en dos dominios de reloj (`clk` y `clk_50`).
 //             Se debe prestar especial atención al cruce de dominios de reloj
@@ -17,162 +17,304 @@
 
 //======================================================================
 // @module    uart_rx_decoder
-// @brief     Decodificador de protocolo UART y gestor de referencias de control.
+// @brief     Receptor de tramas de comando y banco de registros del control.
 //
 // @details
-// Este módulo es el cerebro de la interfaz de comunicación y control. Realiza
-// dos funciones críticas:
+// Todo lo que la interfaz gráfica manda a la placa entra por acá, y entra
+// siempre con la misma forma: una trama de nueve bytes, de longitud fija.
 //
-// 1.  Decodificación de protocolo (en dominio `clk_50`):
-//     - Una máquina de estados procesa los bytes recibidos desde el `uart_rx`.
-//     - Interpreta dos tipos de comandos:
-//       a) Comandos simples (valores 0-7): Acciones directas que se emiten
-//          en la salida `rx_command`.
-//       b) Comandos de actualización de referencia (valores 8-11): Inician
-//          un proceso para recibir 4 bytes adicionales que conforman un nuevo
-//          valor de referencia de 32 bits.
-//       c) Comando de configuración (0x1F): Inicia un proceso para recibir un
-//          byte de dirección y 4 bytes de valor, que escriben un registro de
-//          configuración del control. Ver CONFIG_CMD y CFG_ADDR_FLAGS.
-//     - Gestiona un protocolo de handshake con el transmisor a través de las
-//       señales `tx_ref` y `ref_sent`.
+//     AA | OP | ADDR | V3 | V2 | V1 | V0 | CRC_LO | CRC_HI
 //
-// 2.  Gestión y actualización de referencias (en dominio `clk`):
-//     - Las nuevas referencias recibidas se almacenan en registros temporales
-//       (ej. `i_sc_ref`).
-//     - Las referencias de salida se aplican en cuanto la FSM termina de
-//       recibirlas. Antes hacía falta además un flanco en `ref_load` (KEY[0]);
-//       ese pulsador se eliminó para que la interfaz gráfica sea el único
-//       lugar donde se opera. El doble buffer se mantiene, pero ahora lo
-//       dispara un bit de aviso interno en vez de una acción del operador.
-//     - **Rampa de Tensión (Slew Rate):** Para evitar cambios bruscos en el sistema,
-//       la referencia `v_bus_ref` no se actualiza instantáneamente. En su lugar,
-//       se incrementa o decrementa gradualmente hacia el nuevo valor objetivo
-//       en cada ciclo de `clk`. Quitar KEY[0] no afecta a esta rampa: sigue
-//       siendo el limitador de pendiente de la referencia del bus.
+//   - `AA` es el byte de sincronismo. Se eligió 0xAA (10101010) porque una
+//     línea trabada no puede producirlo, y porque difiere del 0xFF de la
+//     telemetría: en una captura del cable se sabe de qué dirección es cada
+//     byte sin más contexto.
+//   - `OP` vale 1 (escribir) o 2 (leer).
+//   - `ADDR` elige el registro. Ver el mapa más abajo.
+//   - `VALUE` son cuatro bytes big endian, como todo valor multibyte del
+//     sistema. En una lectura se ignora, pero se transmite igual: la trama es
+//     de largo fijo para que la FSM cuente hasta nueve y no tenga que
+//     interpretar ningún campo de longitud.
+//   - `CRC16` es CRC-16/MODBUS sobre los siete bytes anteriores, el
+//     sincronismo incluido, y va con el byte menos significativo primero, que
+//     es el orden de Modbus. Si no coincide se descarta la trama entera.
 //
-// @port      clk       		 - Entrada,  1-bit, Reloj del lazo de control, usado para la lógica de actualización de referencias.
-// @port      clk_50     		 - Entrada,  1-bit, Reloj principal del sistema, usado para la FSM que interactúa con la UART.
-// @port      reset_n  		   - Entrada,  1-bit, Reset síncrono activo en bajo. Con las comunicaciones siempre
-//                                              habilitadas queda fijo en alto, y el estado de arranque lo dan
-//                                              los valores iniciales de cada registro.
-// @port      data_valid     - Entrada,  1-bit, Pulso de "Dato Válido" desde el `uart_rx`, indica que hay un nuevo byte en `received_byte`.
-// @port      received_byte  - Entrada,  8-bit, El byte de datos recibido desde la UART.
-// @port      ref_sent   		 - Entrada,  1-bit, Señal de handshake desde el transmisor, indica que una referencia solicitada ha sido enviada.
-// @port      rx_command		 - Salida ,  8-bit, Comando simple decodificado para ser usado por otros módulos del sistema.
-// @port      tx_ref  		   - Salida ,  8-bit, Comando a ser enviado por el transmisor, usado para solicitar o confirmar datos.
-// @port      control_config  - Salida ,  8-bit, Palabra de configuración del control (registro 0x00), ya sincronizada
-//                                              al dominio de `clk`. Se conecta directamente al bus del mismo
-//                                              nombre de control_subsystem.
-// @port      i_sc_ref  		 - Salida , 32-bit, Referencia de corriente final para el lazo del supercapacitor.
-// @port      i_bat_ref   	 - Salida , 32-bit, Referencia de corriente final para el lazo de la batería.
-// @port      v_sc_ref   		 - Salida , 32-bit, Referencia de tensión final para el lazo del supercapacitor.
-// @port      v_bus_ref   	 - Salida , 32-bit, Referencia de tensión final para el lazo del bus DC (con rampa controlada).
+// Vector de prueba, para contrastar con la implementación del anfitrión:
+//
+//     AA 01 00 00 00 00 04  ->  CRC = 0x1811  ->  en el cable: 11 18
+//
+// El protocolo anterior no tenía nada de esto: despachaba según el valor
+// numérico del primer byte, de modo que cualquier byte entre 0 y 15 que
+// llegara a la línea RX era un comando. Un byte de telemetría acoplado a la
+// entrada alcanzaba para cambiar el modo de transmisión o escribir una
+// referencia sobre un convertidor energizado.
+//
+// Toda trama válida produce una respuesta, que este módulo arma completa —
+// CRC propio incluido — y le entrega a klv_packer por resp_packet. Es un
+// paquete KLV de clave 8, que estaba libre:
+//
+//     FF | 8A | OP | STATUS | ADDR_H | ADDR_L | V3 V2 V1 V0 | CRC_LO CRC_HI
+//
+// STATUS dice qué pasó y el valor es el que quedó efectivamente en el
+// registro, no el que se pidió. Escribir un valor y que la placa conteste con
+// otro es información: significa que se enmascaró o se rechazó.
+//
+// Una trama con CRC malo no genera respuesta, porque su dirección tampoco es
+// confiable: no se puede decir "falló la escritura al registro X" sin saber
+// si X es realmente lo que se pidió. El anfitrión lo ve como silencio, que es
+// lo que corresponde. Tampoco hay resincronización deslizante: tras un CRC
+// fallido la FSM vuelve a IDLE y espera el próximo sincronismo. En el peor
+// caso se pierde una trama más y el anfitrión reintenta.
+//
+// Mapa de registros:
+//
+//   0x00        palabra de configuración del control (8 bits útiles)
+//   0x01        modo de transmisión (0 = detenido, 1-7 = los modos KLV)
+//   0x10        i_sc_ref
+//   0x11        i_bat_ref
+//   0x12        v_sc_ref
+//   0x13        v_bus_ref
+//   0x20-0x2F   reservado: ganancias del Super-Twisting
+//   0x30-0x3F   reservado: ganancias de los PI
+//   0x70        versión de protocolo         (sólo lectura)
+//   0x71        identificador de compilación (sólo lectura)
+//   0x72        bits de capacidad            (sólo lectura)
+//
+// Registro 0x00 - palabra de configuración del control. Sus bits están
+// alineados uno a uno con el bus control_config de control_subsystem, para
+// que no haya que reordenarlos en ningún lado:
+//   bit 0     selector PI/STC (sin efecto mientras USE_STC = 0)
+//   bit 1     cascada del convertidor 1 (PI de tensión del bus)
+//   bit 2     cascada del convertidor 2 (PI de tensión de los SC)
+//   bit 3     prealimentación (feedforward)
+//   bits 4-5  ley adaptiva por convertidor (sin efecto mientras USE_STC = 0)
+//   bit 6     sin uso
+//   bit 7     gain scheduling
+//
+// @port      clk             - Entrada,  1-bit, Reloj del lazo de control.
+// @port      clk_50          - Entrada,  1-bit, Reloj principal, dominio de la FSM.
+// @port      reset_n         - Entrada,  1-bit, Reset síncrono activo en bajo. Con las
+//                                              comunicaciones siempre habilitadas queda
+//                                              fijo en alto, y el estado de arranque lo
+//                                              dan los valores iniciales de cada registro.
+// @port      data_valid      - Entrada,  1-bit, Pulso de un ciclo desde uart_rx.
+// @port      received_byte   - Entrada,  8-bit, Byte recibido. Válido el ciclo siguiente
+//                                              al pulso de data_valid.
+// @port      resp_ack        - Entrada,  1-bit, klv_packer tomó la respuesta (dominio clk).
+// @port      rx_command      - Salida ,  8-bit, Modo de transmisión, registro 0x01.
+// @port      resp_packet     - Salida , 96-bit, Paquete KLV de respuesta, completo.
+// @port      resp_req        - Salida ,  1-bit, Hay una respuesta esperando (dominio clk_50).
+// @port      control_config  - Salida ,  8-bit, Registro 0x00, sincronizado al dominio de clk.
+// @port      i_sc_ref        - Salida , 32-bit, Referencia de corriente del supercapacitor.
+// @port      i_bat_ref       - Salida , 32-bit, Referencia de corriente de la batería.
+// @port      v_sc_ref        - Salida , 32-bit, Referencia de tensión del supercapacitor.
+// @port      v_bus_ref       - Salida , 32-bit, Referencia de tensión del bus (con rampa).
 //======================================================================
 `timescale 1ns / 1ps
 
 module uart_rx_decoder (
-    input  wire        clk                  ,
-    input  wire        clk_50               ,
-    input  wire        reset_n              ,
-    input  wire        data_valid           ,
-    input  wire [ 7:0] received_byte        ,
-    input  wire        ref_sent             ,
-    output reg  [ 7:0] rx_command    = 8'b0 ,
-    output reg  [ 7:0] tx_ref        = 8'b0 ,
-    output reg  [ 7:0] control_config = 8'b0,
-    output reg  [31:0] i_sc_ref      = 32'b0,
-    output reg  [31:0] i_bat_ref     = 32'b0,
-    output reg  [31:0] v_sc_ref      = 32'b0,
-    output reg  [31:0] v_bus_ref     = 32'b0
+    input  wire        clk                   ,
+    input  wire        clk_50                ,
+    input  wire        reset_n               ,
+    input  wire        data_valid            ,
+    input  wire [ 7:0] received_byte         ,
+    input  wire        resp_ack              ,
+    output reg  [ 7:0] rx_command     =  8'b0,
+    output wire [95:0] resp_packet           ,
+    output reg         resp_req       =  1'b0,
+    output reg  [ 7:0] control_config =  8'b0,
+    output reg  [31:0] i_sc_ref       = 32'b0,
+    output reg  [31:0] i_bat_ref      = 32'b0,
+    output reg  [31:0] v_sc_ref       = 32'b0,
+    output reg  [31:0] v_bus_ref      = 32'b0
 );
 
   //------------------------------------------------------------------
-  // Definiciones de estados y comandos del protocolo
+  // Constantes del protocolo
   //------------------------------------------------------------------
+  localparam [7:0] SYNC = 8'hAA;
 
-  // Estados de la FSM de recepción
-  localparam IDLE          = 8'b1000_0000;  // Esperando un nuevo byte
-  localparam WAIT_NEW_DATA = 8'b1000_0001;  // Procesando el byte recibido
-  localparam READ_REF0     = 8'b1000_0010;  // Esperando el siguiente byte de una referencia
-  localparam READ_REF1     = 8'b1000_0011;  // Capturando el byte de la referencia
-  localparam ASSIGN_REF0   = 8'b1000_0100;  // Esperando el último byte de la referencia
-  localparam ASSIGN_REF1   = 8'b1000_0101;  // Asignando el valor completo de 32 bits
-  localparam READ_ADDR0    = 8'b1000_0110;  // Esperando el byte de dirección de configuración
-  localparam READ_ADDR1    = 8'b1000_0111;  // Capturando el byte de dirección de configuración
-  localparam REF           = 8'b1000_1111;  // Estado de handshake para transmisión
+  localparam [7:0] OP_WRITE = 8'h01;
+  localparam [7:0] OP_READ  = 8'h02;
 
-  // Códigos de comando para actualizar referencias
-  localparam i_sc_ref_case  = 8'b0000_1000;  // Comando 8
-  localparam i_bat_ref_case = 8'b0000_1001;  // Comando 9
-  localparam v_sc_ref_case  = 8'b0000_1010;  // Comando 10
-  localparam v_bus_ref_case = 8'b0000_1011;  // Comando 11
+  localparam [7:0] ST_OK        = 8'h00;  // Aplicado tal cual se pidió
+  localparam [7:0] ST_BAD_ADDR  = 8'h01;  // Registro inexistente
+  localparam [7:0] ST_READ_ONLY = 8'h02;  // Escritura sobre un registro de sólo lectura
+  localparam [7:0] ST_BAD_OP    = 8'h03;  // Operación desconocida
+  localparam [7:0] ST_RANGE     = 8'h04;  // Valor fuera del rango del registro
 
-  // Comandos de lectura de referencia aceptados (12 a 15). Cualquier byte por
-  // encima de 15 no corresponde a ningún comando del protocolo: se ignora en
-  // lugar de cargarse en tx_ref, que dejaba al empaquetador sin caso válido y
-  // detenía la telemetría.
-  localparam MAX_TX_REF_CMD = 8'b0000_1111;  // Comando 15
+  localparam [7:0] REG_CONFIG    = 8'h00;
+  localparam [7:0] REG_STREAM    = 8'h01;
+  localparam [7:0] REG_I_SC_REF  = 8'h10;
+  localparam [7:0] REG_I_BAT_REF = 8'h11;
+  localparam [7:0] REG_V_SC_REF  = 8'h12;
+  localparam [7:0] REG_V_BUS_REF = 8'h13;
+  localparam [7:0] REG_PROTO_VER = 8'h70;
+  localparam [7:0] REG_BUILD_ID  = 8'h71;
+  localparam [7:0] REG_CAPS      = 8'h72;
 
-  // Escritura de un registro de configuración: 0x1F, dirección, 4 bytes de
-  // valor (big endian). El byte de etiqueta está fuera del rango 0-15 de los
-  // comandos existentes, así que no colisiona con ninguno.
-  //
-  // Los cuatro bytes de valor se reciben con los mismos estados que una
-  // referencia; CONFIG_MARKER es el valor que toma case_command_aux para
-  // distinguir un caso del otro al momento de asignar. Nunca puede
-  // confundirse con un comando de referencia real, que vale entre 8 y 11.
-  localparam CONFIG_CMD    = 8'h1F;
-  localparam CONFIG_MARKER = 8'hFF;
+  // Versión del protocolo de tramas. Se incrementa cuando cambia el formato
+  // del cable, no cuando se agrega un registro: agregar registros es
+  // justamente lo que este protocolo permite hacer sin cambiar nada.
+  localparam [31:0] PROTO_VERSION = 32'd1;
 
-  // Mapa de registros de configuración. Sólo la dirección 0 está implementada;
-  // el resto queda reservado para las ganancias de los controladores, de modo
-  // que agregarlas más adelante no obligue a tocar el protocolo otra vez.
-  //
-  // Registro 0x00 - palabra de configuración del control. Sus bits están
-  // alineados uno a uno con el bus control_config de control_subsystem, para
-  // que no haya que reordenarlos en ningún lado:
-  //   bit 0     reservado: selector PI/STC (sin efecto mientras USE_STC = 0)
-  //   bit 1     cascada del convertidor 1 (PI de tensión del bus)
-  //   bit 2     cascada del convertidor 2 (PI de tensión de los SC)
-  //   bit 3     prealimentación (feedforward)
-  //   bits 4-6  sin uso
-  //   bit 7     gain scheduling
-  localparam CFG_ADDR_FLAGS = 8'h00;
+  // Identificador de compilación. Se actualiza a mano al generar un bitstream
+  // que valga la pena distinguir; sirve para que la interfaz pueda decir qué
+  // firmware está corriendo en vez de suponerlo.
+  localparam [31:0] BUILD_ID = 32'h20260826;
 
-  // Tiempo máximo de espera entre bytes de una referencia.
+  // Bits de capacidad. Le dicen a la interfaz qué partes del control existen
+  // realmente en este bitstream, en vez de que las ofrezca a ciegas:
+  //   bit 0  la arquitectura Super-Twisting está elaborada (USE_STC != 0)
+  //   bit 1  la ley adaptiva está instanciada
+  // Ambos en cero hoy: la rama STC está dentro de un generate que no elabora
+  // y adaptive_law ni siquiera se instancia.
+  localparam [31:0] CAPS = 32'h00000000;
+
+  //------------------------------------------------------------------
+  // Estados de la FSM de recepción (dominio clk_50)
+  //------------------------------------------------------------------
+  // El receptor UART deja data_valid en alto un solo ciclo y actualiza
+  // received_byte al final de ese ciclo, así que cada byte se toma en dos
+  // estados: uno espera el pulso y el otro lee el dato cuando el pulso cae.
+  localparam [3:0] S_IDLE      = 4'd0;  // Esperando el byte de sincronismo
+  localparam [3:0] S_SYNC_TAKE = 4'd1;  // Leyendo el byte que podría ser el sincronismo
+  localparam [3:0] S_BYTE_WAIT = 4'd2;  // Esperando el próximo byte de la trama
+  localparam [3:0] S_BYTE_TAKE = 4'd3;  // Leyendo ese byte
+  localparam [3:0] S_EXEC      = 4'd4;  // CRC verificado: aplicar y decidir el estado
+  localparam [3:0] S_CRC_FEED  = 4'd5;  // Calculando el CRC de la respuesta
+  localparam [3:0] S_CRC_DONE  = 4'd6;  // Un ciclo para que el CRC quede registrado
+  localparam [3:0] S_RESP_WAIT = 4'd7;  // Esperando que el empaquetador la tome
+  localparam [3:0] S_RESP_DROP = 4'd8;  // Esperando que baje el acuse
+
+  // Índices de los ocho bytes que siguen al sincronismo.
+  localparam [2:0] IDX_OP     = 3'd0;
+  localparam [2:0] IDX_ADDR   = 3'd1;
+  localparam [2:0] IDX_V3     = 3'd2;
+  localparam [2:0] IDX_V0     = 3'd5;
+  localparam [2:0] IDX_CRC_LO = 3'd6;
+  localparam [2:0] IDX_CRC_HI = 3'd7;
+
+  // Tiempo máximo de espera entre bytes de una trama.
   //
   // En el cable un byte tarda ~11 us a 921600 baudios, pero eso no acota el
   // hueco entre bytes: el anfitrión los entrega en transacciones USB separadas
   // y el adaptador serie retiene cada una entre 1 y 16 ms. Un timeout de 1 ms
-  // abortaba toda carga de referencia legítima. 100 ms no lo alcanza ningún
-  // envío real y sigue liberando la FSM enseguida ante una trama truncada.
-  localparam BYTE_TIMEOUT = 23'd5000000;   // 100 ms a 50 MHz
+  // abortaba toda carga legítima. 100 ms no lo alcanza ningún envío real y
+  // sigue liberando la FSM enseguida ante una trama truncada.
+  //
+  // El mismo plazo vigila el acuse del empaquetador. Ahí sobra por varios
+  // órdenes de magnitud — la respuesta se toma en menos de 300 us — pero
+  // existe para que un empaquetador trabado no deje la recepción muerta.
+  localparam [22:0] BYTE_TIMEOUT = 23'd5000000;  // 100 ms a 50 MHz
 
   //------------------------------------------------------------------
-  // Registros internos
+  // Registros de la FSM (dominio clk_50)
   //------------------------------------------------------------------
-  // FSM y búferes de datos (dominio clk_50)
   // Con las comunicaciones siempre habilitadas la rama de reset ya no se
   // ejecuta en operación normal, así que cada registro necesita un valor
   // inicial explícito: es el que toma del bitstream al arrancar la FPGA.
-  reg  [ 7:0] case_command_aux = 8'b0;  // Almacena el tipo de referencia que se está actualizando
-  reg  [ 7:0] case_command     = IDLE;
-  reg  [ 1:0] data_counter     = 2'b0;  // Contador para los 4 bytes de una referencia
-  reg  [23:0] data_temp       = 24'b0;  // Búfer para los 3 primeros bytes de una referencia
-  reg         sent             = 1'b0;
-  reg  [22:0] byte_timer      = 23'b0;  // Vigila la llegada de los bytes de una referencia
-  reg  [ 7:0] cfg_addr         = 8'b0;  // Dirección del registro de configuración en curso
-  reg  [31:0] cfg_flags       = 32'b0;  // Registro 0x00, en el dominio de clk_50
+  reg [ 3:0] state       =  4'd0;
+  reg [ 2:0] byte_idx    =  3'd0;
+  reg [ 7:0] frame_op    =  8'b0;
+  reg [ 7:0] frame_addr  =  8'b0;
+  reg [31:0] frame_value = 32'b0;
+  reg [15:0] frame_crc   = 16'b0;  // El que vino en la trama
+  reg [22:0] byte_timer  = 23'b0;
 
-  // Búferes temporales para las nuevas referencias (dominio clk_50)
-  reg  [31:0] I_sc_ref  = 32'b0;
-  reg  [31:0] I_bat_ref = 32'b0;
-  reg  [31:0] V_sc_ref  = 32'b0;
-  reg  [31:0] V_bus_ref = 32'b0;
+  reg [ 7:0] resp_status =  8'b0;
+  reg [31:0] resp_value  = 32'b0;
+  reg [ 3:0] resp_idx    =  4'd0;
+  reg [15:0] resp_crc    = 16'b0;
 
-  // Cruce de dominio de clk_50 a clk.
-  //
+  // Banco de registros, en el dominio de clk_50. Las referencias y la
+  // configuración se copian al dominio de clk con los avisos de más abajo;
+  // las lecturas se contestan desde acá, así que no cruzan nada.
+  reg [31:0] cfg_flags = 32'b0;
+  reg [31:0] I_sc_ref  = 32'b0;
+  reg [31:0] I_bat_ref = 32'b0;
+  reg [31:0] V_sc_ref  = 32'b0;
+  reg [31:0] V_bus_ref = 32'b0;
+
+  //------------------------------------------------------------------
+  // Cálculo del CRC de recepción
+  //------------------------------------------------------------------
+  // Se alimenta con el sincronismo y con los seis bytes de OP..V0. Los dos
+  // bytes de CRC que llegan al final no entran en el cálculo: son con lo que
+  // se compara.
+  wire        rx_crc_take;
+  wire        rx_crc_init;
+  wire [15:0] rx_crc     ;
+
+  assign rx_crc_init = (state == S_SYNC_TAKE) && !data_valid && (received_byte == SYNC);
+  assign rx_crc_take = rx_crc_init ||
+                       ((state == S_BYTE_TAKE) && !data_valid && (byte_idx <= IDX_V0));
+
+  crc16 RX_CRC_INST (
+      .clk       (clk_50       ),
+      .init      (rx_crc_init  ),
+      .data_valid(rx_crc_take  ),
+      .data_in   (received_byte),
+      .crc       (rx_crc       )
+  );
+
+  //------------------------------------------------------------------
+  // Cálculo del CRC de la respuesta
+  //------------------------------------------------------------------
+  // Los diez bytes del paquete que van antes del CRC, uno por ciclo. El
+  // selector es combinacional sobre el índice, de modo que no hace falta
+  // armar el paquete en un registro aparte: resp_packet lo concatena solo.
+  reg  [ 7:0] resp_byte_c;
+  wire        tx_crc_init;
+  wire        tx_crc_take;
+  wire [15:0] tx_crc     ;
+
+  always @(*) begin
+    case (resp_idx)
+      4'd0   : resp_byte_c = 8'hFF            ;
+      4'd1   : resp_byte_c = 8'h8A            ;  // clave 8, longitud 10
+      4'd2   : resp_byte_c = frame_op         ;
+      4'd3   : resp_byte_c = resp_status      ;
+      4'd4   : resp_byte_c = 8'h00            ;  // ADDR_H
+      4'd5   : resp_byte_c = frame_addr       ;  // ADDR_L
+      4'd6   : resp_byte_c = resp_value[31:24];
+      4'd7   : resp_byte_c = resp_value[23:16];
+      4'd8   : resp_byte_c = resp_value[15: 8];
+      default: resp_byte_c = resp_value[ 7: 0];
+    endcase
+  end
+
+  assign tx_crc_init = (state == S_CRC_FEED) && (resp_idx == 4'd0);
+  assign tx_crc_take = (state == S_CRC_FEED);
+
+  crc16 TX_CRC_INST (
+      .clk       (clk_50     ),
+      .init      (tx_crc_init),
+      .data_valid(tx_crc_take),
+      .data_in   (resp_byte_c),
+      .crc       (tx_crc     )
+  );
+
+  // El CRC viaja con el byte menos significativo primero, igual que en la
+  // trama de comando y que en Modbus.
+  assign resp_packet = {8'hFF, 8'h8A, frame_op, resp_status,
+                        8'h00, frame_addr, resp_value,
+                        resp_crc[7:0], resp_crc[15:8]};
+
+  //------------------------------------------------------------------
+  // Acuse del empaquetador, cruzado al dominio de clk_50
+  //------------------------------------------------------------------
+  reg ack_meta = 1'b0;
+  reg ack_sync = 1'b0;
+
+  always @(posedge clk_50) begin
+    ack_meta <= resp_ack;
+    ack_sync <= ack_meta;
+  end
+
+  //------------------------------------------------------------------
+  // Avisos de cruce de dominio hacia clk
+  //------------------------------------------------------------------
   // Antes las referencias se aplicaban con un flanco de KEY[0], y era la
   // demora humana entre el último byte y el pulsador lo que garantizaba que
   // los registros sombra estuvieran quietos al muestrearlos. Sin ese pulsador
@@ -181,176 +323,258 @@ module uart_rx_decoder (
   // resultante es el que dispara la carga. Cuando el flanco se detecta, el
   // dato lleva al menos dos ciclos de clk (unos 8 us, ~400 ciclos de clk_50)
   // sin cambiar, así que no puede leerse mezclado.
-  reg         ref_toggle   = 1'b0;  // Se invierte al completar una referencia (dominio clk_50)
-  reg         cfg_toggle   = 1'b0;  // Se invierte al completar una configuración (dominio clk_50)
-  reg         ref_tog_meta = 1'b0;
-  reg         ref_tog_sync = 1'b0;
-  reg         ref_tog_prev = 1'b0;
-  reg         cfg_tog_meta = 1'b0;
-  reg         cfg_tog_sync = 1'b0;
-  reg         cfg_tog_prev = 1'b0;
-  wire        pe                 ;  // Pulso de carga de referencias, un ciclo de clk
+  reg  ref_toggle   = 1'b0;
+  reg  cfg_toggle   = 1'b0;
+  reg  ref_tog_meta = 1'b0;
+  reg  ref_tog_sync = 1'b0;
+  reg  ref_tog_prev = 1'b0;
+  reg  cfg_tog_meta = 1'b0;
+  reg  cfg_tog_sync = 1'b0;
+  reg  cfg_tog_prev = 1'b0;
+  wire pe                 ;  // Pulso de carga de referencias, un ciclo de clk
 
   // Lógica de rampa (dominio clk)
-  reg         change_ref = 1'b0             ;  // Bandera para activar la rampa de v_bus_ref
-  reg  [ 7:0] count      = 0                ; 
-  reg  [31:0] step       = 0.001 * (2 ** 20);  // 200*0.000005
+  reg [ 7:0] count      = 0                ;
+  reg        change_ref = 1'b0             ;
+  reg [31:0] step       = 0.001 * (2 ** 20);  // 200*0.000005
 
   //------------------------------------------------------------------
-  // FSM de decodificación de protocolo (Sincronizada con clk_50)
+  // FSM de recepción (sincronizada con clk_50)
   //------------------------------------------------------------------
-
   always @(posedge clk_50) begin
     if (!reset_n) begin
-      // Sin este reset la FSM no tenía forma de salir de un estado de espera:
-      // un byte espurio en el rango 8-11 la dejaba aguardando bytes que nunca
-      // llegaban y solo se recuperaba reprogramando la FPGA.
-      case_command <= IDLE ;
-      case_command_aux <= 8'b0;
-      data_counter <= 2'b00;
-      data_temp    <= 24'b0;
-      sent         <= 1'b0 ;
-      tx_ref       <= 8'b0 ;
-      rx_command   <= 8'b0 ;
-      byte_timer   <= 23'b0;
-      cfg_addr     <= 8'b0 ;
-      cfg_flags    <= 32'b0;
-    end else if ((case_command == READ_REF0 || case_command == READ_REF1 ||
-                  case_command == ASSIGN_REF0 || case_command == ASSIGN_REF1 ||
-                  case_command == READ_ADDR0 || case_command == READ_ADDR1) &&
-                 byte_timer >= BYTE_TIMEOUT) begin
-      // Referencia truncada: se descarta y se vuelve a IDLE.
-      case_command <= IDLE ;
-      data_counter <= 2'b00;
-      byte_timer   <= 23'b0;
+      // Sin este reset la FSM no tendría forma de salir de un estado de
+      // espera: una trama truncada la dejaría aguardando bytes que nunca
+      // llegan. El timeout cubre el mismo caso en operación normal, donde
+      // esta rama no se ejecuta nunca.
+      state       <=  4'd0;
+      byte_idx    <=  3'd0;
+      byte_timer  <= 23'b0;
+      resp_req    <=  1'b0;
+      rx_command  <=  8'b0;
+      cfg_flags   <= 32'b0;
+      frame_op    <=  8'b0;
+      frame_addr  <=  8'b0;
+      frame_value <= 32'b0;
+      frame_crc   <= 16'b0;
+      resp_status <=  8'b0;
+      resp_value  <= 32'b0;
+      resp_idx    <=  4'd0;
+      resp_crc    <= 16'b0;
+    end else if ((state == S_BYTE_WAIT || state == S_RESP_WAIT ||
+                  state == S_RESP_DROP) && byte_timer >= BYTE_TIMEOUT) begin
+      // Trama truncada, o empaquetador que no acusa: se abandona y se vuelve
+      // a esperar un sincronismo. Una trama a medias nunca se aplica, porque
+      // aplicar es lo último que pasa y sólo con el CRC verificado.
+      state      <=  4'd0;
+      byte_idx   <=  3'd0;
+      byte_timer <= 23'b0;
+      resp_req   <=  1'b0;
     end else begin
-      // El temporizador corre mientras se espera un byte de referencia y se
-      // reinicia con cada byte que llega.
-      if (case_command == READ_REF0 || case_command == READ_REF1 ||
-          case_command == ASSIGN_REF0 || case_command == ASSIGN_REF1 ||
-          case_command == READ_ADDR0 || case_command == READ_ADDR1)
+      // El temporizador corre mientras se espera algo y se reinicia con cada
+      // byte que llega.
+      if (state == S_BYTE_WAIT || state == S_RESP_WAIT || state == S_RESP_DROP)
         byte_timer <= (data_valid) ? 23'b0 : byte_timer + 23'd1;
-      else
-        byte_timer <= 23'b0;
+      else byte_timer <= 23'b0;
 
-      case (case_command)
-        IDLE: begin
-          if (data_valid == 1) begin
-            case_command <= WAIT_NEW_DATA;
-          end else if (data_valid == 0 && ref_sent == 1) case_command <= IDLE;
+      case (state)
+        //--------------------------------------------------------------
+        S_IDLE: begin
+          if (data_valid) state <= S_SYNC_TAKE;
         end
 
-        WAIT_NEW_DATA: begin
-          if (data_valid == 0) begin
-            if (received_byte <= 8'b0000_0111) begin
-              rx_command   <= received_byte;
-              tx_ref       <= 8'b0000_0000 ;
-              case_command <= IDLE         ;
-            end else if (received_byte <= 8'b0000_1011) begin
-              tx_ref           <= 8'b0000_0000                     ;
-              case_command_aux <= received_byte                    ;
-              case_command     <= READ_REF0                        ;
-              data_counter     <= 2'b00                            ;
-              data_temp        <= 24'b0000_0000_0000_0000_0000_0000;
-            end else if (received_byte <= MAX_TX_REF_CMD) begin
-              tx_ref       <= received_byte;
-              sent         <= 1'b0         ;
-              case_command <= REF          ;
-            end else if (received_byte == CONFIG_CMD) begin
-              // Escritura de configuración: siguen la dirección y 4 bytes de
-              // valor. No se toca rx_command ni tx_ref, así que una
-              // configuración enviada en medio de una transmisión no la corta.
-              case_command_aux <= CONFIG_MARKER                    ;
-              case_command     <= READ_ADDR0                       ;
-              data_counter     <= 2'b00                            ;
-              data_temp        <= 24'b0000_0000_0000_0000_0000_0000;
-            end else begin
-              // Byte no reconocido (ruido en la línea RX): se descarta.
-              case_command <= IDLE;
-            end
-          end else case_command <= WAIT_NEW_DATA;
-        end
-
-        REF: begin
-          if (ref_sent == 1) begin
-            sent <= 1'b1;
-          end else if (sent == 1'b1 && ref_sent == 0) begin
-            tx_ref       <= 8'b0000_0000;
-            case_command <= IDLE        ;
-          end else if (ref_sent == 0) begin
-            case_command <= REF         ;
+        // Un byte que no es el sincronismo se descarta sin más. Es el caso
+        // normal si algo acopla ruido a la línea RX, y también el de los
+        // bytes sobrantes de una trama que falló el CRC.
+        S_SYNC_TAKE: begin
+          if (!data_valid) begin
+            if (received_byte == SYNC) begin
+              byte_idx <= 3'd0       ;
+              state    <= S_BYTE_WAIT;
+            end else state <= S_IDLE;
           end
         end
 
-        // Captura del byte de dirección de una escritura de configuración.
-        // Sigue el mismo patrón de dos estados que el resto: uno espera el
-        // flanco de data_valid y el otro toma el dato cuando vuelve a cero.
-        READ_ADDR0: begin
-          if (data_valid == 1) case_command <= READ_ADDR1;
-          else case_command <= READ_ADDR0;
+        //--------------------------------------------------------------
+        S_BYTE_WAIT: begin
+          if (data_valid) state <= S_BYTE_TAKE;
         end
 
-        READ_ADDR1: begin
-          if (data_valid == 0) begin
-            cfg_addr     <= received_byte;
-            case_command <= READ_REF0    ;  // Los 4 bytes de valor van por el camino común
-          end else case_command <= READ_ADDR1;
-        end
-
-        READ_REF0: begin
-          if (data_valid == 1) case_command <= READ_REF1;
-          else case_command <= READ_REF0;
-        end
-
-        READ_REF1: begin
-          if (data_valid == 0) begin
-            data_temp[23-8*data_counter-:8] <= received_byte       ;
-            data_counter                    <= data_counter + 2'b01;
-            if (data_counter == 2'b10) case_command <= ASSIGN_REF0;
-            else case_command   <= READ_REF0;
-          end else case_command <= READ_REF1;
-        end
-
-
-        ASSIGN_REF0: begin
-          if (data_valid == 1) case_command <= ASSIGN_REF1;
-          else case_command <= ASSIGN_REF0;
-        end
-
-
-        ASSIGN_REF1: begin
-          if (data_valid == 0) begin
-            case (case_command_aux)
-              i_sc_ref_case : begin
-                I_sc_ref   <= {data_temp, received_byte};
-                ref_toggle <= ~ref_toggle               ;
-              end
-              i_bat_ref_case: begin
-                I_bat_ref  <= {data_temp, received_byte};
-                ref_toggle <= ~ref_toggle               ;
-              end
-              v_sc_ref_case : begin
-                V_sc_ref   <= {data_temp, received_byte};
-                ref_toggle <= ~ref_toggle               ;
-              end
-              v_bus_ref_case: begin
-                V_bus_ref  <= {data_temp, received_byte};
-                ref_toggle <= ~ref_toggle               ;
-              end
-              CONFIG_MARKER : begin
-                // Una dirección no implementada se descarta en silencio: el
-                // aviso igual se emite, de modo que el otro dominio no queda
-                // esperando por una escritura que nunca va a llegar.
-                if (cfg_addr == CFG_ADDR_FLAGS)
-                  cfg_flags <= {data_temp, received_byte};
-                cfg_toggle <= ~cfg_toggle;
-              end
+        S_BYTE_TAKE: begin
+          if (!data_valid) begin
+            case (byte_idx)
+              IDX_OP    : frame_op        <= received_byte;
+              IDX_ADDR  : frame_addr      <= received_byte;
+              IDX_CRC_LO: frame_crc[ 7:0] <= received_byte;
+              IDX_CRC_HI: frame_crc[15:8] <= received_byte;
+              default   : frame_value[31 - 8*(byte_idx - IDX_V3)-:8] <= received_byte;
             endcase
-            case_command <= IDLE;
-          end else case_command <= ASSIGN_REF1;
+
+            if (byte_idx == IDX_CRC_HI) state <= S_EXEC;
+            else begin
+              byte_idx <= byte_idx + 3'd1;
+              state    <= S_BYTE_WAIT    ;
+            end
+          end
         end
 
-        default: case_command <= IDLE;
+        //--------------------------------------------------------------
+        // Trama completa. frame_crc[15:8] se asignó en el mismo flanco que
+        // llevó la FSM hasta acá, así que ya está disponible.
+        S_EXEC: begin
+          if (rx_crc != frame_crc) begin
+            // CRC malo: no se aplica nada y no se contesta.
+            state <= S_IDLE;
+          end else begin
+            resp_idx <= 4'd0      ;
+            state    <= S_CRC_FEED;
+
+            if (frame_op == OP_WRITE) begin
+              case (frame_addr)
+                REG_CONFIG: begin
+                  // Sólo ocho bits son reales. Se guarda lo enmascarado y se
+                  // contesta eso mismo, así el anfitrión ve qué quedó.
+                  cfg_flags   <= {24'b0, frame_value[7:0]};
+                  cfg_toggle  <= ~cfg_toggle              ;
+                  resp_value  <= {24'b0, frame_value[7:0]};
+                  resp_status <= ST_OK                    ;
+                end
+                REG_STREAM: begin
+                  // Los modos válidos son 0 a 7. Un valor mayor no se aplica:
+                  // dejaría al empaquetador sin caso y cortaría la telemetría.
+                  if (frame_value > 32'd7) begin
+                    resp_value  <= {24'b0, rx_command};
+                    resp_status <= ST_RANGE           ;
+                  end else begin
+                    rx_command  <= frame_value[7:0]         ;
+                    resp_value  <= {24'b0, frame_value[7:0]};
+                    resp_status <= ST_OK                    ;
+                  end
+                end
+                REG_I_SC_REF: begin
+                  I_sc_ref    <= frame_value;
+                  ref_toggle  <= ~ref_toggle;
+                  resp_value  <= frame_value;
+                  resp_status <= ST_OK      ;
+                end
+                REG_I_BAT_REF: begin
+                  I_bat_ref   <= frame_value;
+                  ref_toggle  <= ~ref_toggle;
+                  resp_value  <= frame_value;
+                  resp_status <= ST_OK      ;
+                end
+                REG_V_SC_REF: begin
+                  V_sc_ref    <= frame_value;
+                  ref_toggle  <= ~ref_toggle;
+                  resp_value  <= frame_value;
+                  resp_status <= ST_OK      ;
+                end
+                REG_V_BUS_REF: begin
+                  // Se contesta el objetivo, no el valor instantáneo de la
+                  // rampa: es lo que quedó en el registro. La rampa es cosa
+                  // del dominio de clk y cambia en cada ciclo del lazo.
+                  V_bus_ref   <= frame_value;
+                  ref_toggle  <= ~ref_toggle;
+                  resp_value  <= frame_value;
+                  resp_status <= ST_OK      ;
+                end
+                REG_PROTO_VER: begin
+                  resp_value  <= PROTO_VERSION;
+                  resp_status <= ST_READ_ONLY ;
+                end
+                REG_BUILD_ID: begin
+                  resp_value  <= BUILD_ID    ;
+                  resp_status <= ST_READ_ONLY;
+                end
+                REG_CAPS: begin
+                  resp_value  <= CAPS        ;
+                  resp_status <= ST_READ_ONLY;
+                end
+                default: begin
+                  resp_value  <= 32'b0      ;
+                  resp_status <= ST_BAD_ADDR;
+                end
+              endcase
+            end else if (frame_op == OP_READ) begin
+              case (frame_addr)
+                REG_CONFIG: begin
+                  resp_value  <= cfg_flags;
+                  resp_status <= ST_OK    ;
+                end
+                REG_STREAM: begin
+                  resp_value  <= {24'b0, rx_command};
+                  resp_status <= ST_OK              ;
+                end
+                REG_I_SC_REF: begin
+                  resp_value  <= I_sc_ref;
+                  resp_status <= ST_OK   ;
+                end
+                REG_I_BAT_REF: begin
+                  resp_value  <= I_bat_ref;
+                  resp_status <= ST_OK    ;
+                end
+                REG_V_SC_REF: begin
+                  resp_value  <= V_sc_ref;
+                  resp_status <= ST_OK   ;
+                end
+                REG_V_BUS_REF: begin
+                  resp_value  <= V_bus_ref;
+                  resp_status <= ST_OK    ;
+                end
+                REG_PROTO_VER: begin
+                  resp_value  <= PROTO_VERSION;
+                  resp_status <= ST_OK        ;
+                end
+                REG_BUILD_ID: begin
+                  resp_value  <= BUILD_ID;
+                  resp_status <= ST_OK   ;
+                end
+                REG_CAPS: begin
+                  resp_value  <= CAPS ;
+                  resp_status <= ST_OK;
+                end
+                default: begin
+                  resp_value  <= 32'b0      ;
+                  resp_status <= ST_BAD_ADDR;
+                end
+              endcase
+            end else begin
+              resp_value  <= 32'b0    ;
+              resp_status <= ST_BAD_OP;
+            end
+          end
+        end
+
+        //--------------------------------------------------------------
+        // Diez bytes, uno por ciclo, hacia el acumulador de CRC.
+        S_CRC_FEED: begin
+          if (resp_idx == 4'd9) state <= S_CRC_DONE;
+          else resp_idx <= resp_idx + 4'd1;
+        end
+
+        // El CRC queda registrado un ciclo después del último byte.
+        S_CRC_DONE: begin
+          resp_crc <= tx_crc     ;
+          resp_req <= 1'b1       ;
+          state    <= S_RESP_WAIT;
+        end
+
+        //--------------------------------------------------------------
+        // Handshake de cuatro fases con el empaquetador. resp_packet queda
+        // quieto durante toda la espera, así que el otro dominio lo muestrea
+        // sin riesgo: lo único que cruza como flanco es resp_req.
+        S_RESP_WAIT: begin
+          if (ack_sync) begin
+            resp_req <= 1'b0       ;
+            state    <= S_RESP_DROP;
+          end
+        end
+
+        S_RESP_DROP: begin
+          if (!ack_sync) state <= S_IDLE;
+        end
+
+        default: state <= S_IDLE;
       endcase
     end
   end
@@ -361,9 +585,9 @@ module uart_rx_decoder (
 
   // El esquema supone que entre dos escrituras completas pasan al menos dos
   // ciclos de clk. Si dos avisos se invirtieran dentro del mismo ciclo el bit
-  // volvería a su valor anterior y no habría flanco que detectar. La escritura
-  // más corta del protocolo son cinco bytes, unos 54 us a 921600 baudios, más
-  // de diez veces el período de clk, así que no puede ocurrir por la UART.
+  // volvería a su valor anterior y no habría flanco que detectar. Una trama
+  // entera son nueve bytes, unos 98 us a 921600 baudios, más de veinte veces
+  // el período de clk, así que no puede ocurrir por la UART.
   always @(posedge clk) begin
     ref_tog_meta <= ref_toggle  ;
     ref_tog_sync <= ref_tog_meta;
@@ -398,6 +622,10 @@ module uart_rx_decoder (
       change_ref <= 1'b1     ;
       count      <= 8'b0     ;
     end else if (change_ref) begin
+      // Rampa de la referencia del bus: se acerca al objetivo de a un paso por
+      // ciclo del lazo en vez de saltar, para no pedirle al convertidor un
+      // escalón de tensión. Quitar KEY[0] no la afectó; sigue siendo el
+      // limitador de pendiente de esta referencia y de ninguna otra.
       if (v_bus_ref - V_bus_ref < step || V_bus_ref - v_bus_ref < step) begin
         v_bus_ref  <= V_bus_ref;
         change_ref <= 1'b0     ;
@@ -412,4 +640,5 @@ module uart_rx_decoder (
       end
     end
   end
+
 endmodule

@@ -23,10 +23,11 @@
 // Este módulo encapsula toda la cadena de comunicación del sistema. Sus
 // responsabilidades incluyen:
 // 1.  Recepción física (UART): Recibe bytes serie a través del pin `uart_rx_pin`.
-// 2.  Decodificación de protocolo: Interpreta los bytes recibidos, decodifica
-//     comandos y actualiza las referencias de control (`i_sc_ref`, etc.).
-// 3.  Empaquetado de datos (KLV): En respuesta a los comandos, recopila datos
-//     del sistema (mediciones y referencias) y los empaqueta en formato KLV.
+// 2.  Decodificación de protocolo: Verifica las tramas de comando de nueve
+//     bytes, aplica las escrituras al banco de registros del control y prepara
+//     la respuesta correspondiente. Ver `uart_rx_decoder`.
+// 3.  Empaquetado de datos (KLV): Arma los paquetes de telemetría y copia las
+//     respuestas del banco de registros. Ver `klv_packer`.
 // 4.  Gestión de transmisión: Serializa el paquete KLV y lo envía byte a byte
 //     al transmisor UART.
 // 5.  Transmisión física (UART): Envía los bytes serie a través del pin `uart_tx_pin`.
@@ -34,6 +35,20 @@
 // El subsistema interactúa con el resto del diseño a través de una interfaz de
 // alto nivel, exponiendo las referencias actualizadas y aceptando los datos a
 // transmitir, mientras oculta la complejidad del protocolo UART/KLV.
+//
+// Las dos direcciones del enlace no son simétricas y no tienen por qué serlo:
+//
+//   PC  -> placa   trama fija de 9 bytes con sincronismo y CRC-16/MODBUS.
+//                  Son comandos: uno corrompido cambia el estado de un
+//                  convertidor energizado, así que se verifica antes de
+//                  aplicarlo.
+//
+//   placa -> PC    paquetes KLV como siempre. La telemetría son miles de
+//                  muestras por segundo y una corrupta es un pico en un
+//                  gráfico; el chequeo de rango y el de continuidad del
+//                  anfitrión alcanzan. La excepción es la clave 8, la
+//                  respuesta del banco de registros, que sí lleva CRC propio
+//                  porque también es información de control.
 //
 // @port      clk         		  - Entrada, Reloj principal de 50 MHz para la lógica UART.
 // @port      loop_clk          - Entrada, Reloj del lazo de control para la lógica de decodificación y empaquetado.
@@ -90,11 +105,17 @@ module communication_subsystem (
   wire init_tx;
   wire bytes_sent;
   wire [7:0] Rx_command;
-  wire [7:0] tx_ref;
   wire [95:0] wr_stream_klv;
   wire [7:0] klv_len;
   wire uart_tx_active;
   wire uart_tx_done;
+
+  // Respuesta del banco de registros: el decodificador la arma entera y el
+  // empaquetador la copia. Sólo el pedido y el acuse cruzan de dominio, y cada
+  // uno lo hace por dos flip-flops del lado que lo recibe.
+  wire [95:0] resp_packet;
+  wire resp_req;
+  wire resp_ack;
 
   //--------------------------------------------------------------------
   // Instanciación de los módulos de comunicación
@@ -116,10 +137,11 @@ module communication_subsystem (
       .clk_50(clk),
       .reset_n(enable),
       .data_valid(rxDV),
-      .ref_sent(bytes_sent),
       .received_byte(rd_data),
+      .resp_ack(resp_ack),
       .rx_command(Rx_command),
-      .tx_ref(tx_ref),
+      .resp_packet(resp_packet),
+      .resp_req(resp_req),
       .control_config(control_config),
       .i_sc_ref(i_sc_ref),
       .i_bat_ref(i_bat_ref),
@@ -132,8 +154,10 @@ module communication_subsystem (
       .clk(loop_clk),
       .reset_n(enable),
       .data_command(Rx_command),
-      .ref_command(tx_ref),
       .pack_trigger(bytes_sent),
+      .resp_req(resp_req),
+      .resp_packet(resp_packet),
+      .resp_ack(resp_ack),
       // El orden de los canales del ADC lo fija acquisition_subsystem:
       // 1=i_sc, 2=v_bus, 3=i_bat, 4=v_sc, 5=v_bat (igual que en
       // processing_subsystem).
@@ -146,10 +170,8 @@ module communication_subsystem (
       .i_bat({4'b0, adc_channel_3}),
       .v_sc({4'b0, adc_channel_4}),
       .v_bat({4'b0, adc_channel_5}),
-      .i_sc_ref(i_sc_ref),
-      .v_sc_ref(v_sc_ref),
-      .i_bat_ref(i_bat_ref),
-      .v_bus_ref(v_bus_ref),
+      // Las referencias ya no entran acá: leerlas es una lectura de registro
+      // (0x10 a 0x13) que contesta el decodificador desde su propio banco.
       .klv_packet(wr_stream_klv),
       .klv_packet_len(klv_len),
       .send_trigger(init_tx)

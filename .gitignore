@@ -59,6 +59,7 @@
 !/ip/
 !/tb/
 !/scripts/
+!/docs/
 
 !*.tcl
 

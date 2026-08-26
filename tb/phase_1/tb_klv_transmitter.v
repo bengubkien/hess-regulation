@@ -34,11 +34,13 @@ module tb_klv_transmitter ();
   reg         clk;
   reg         reset_n;
   reg  [7:0]  data_command;
-  reg  [7:0]  ref_command;
   reg         pack_trigger;
-  
+
+  reg         resp_req;
+  reg  [95:0] resp_packet;
+  wire        resp_ack;
+
   reg  [15:0] i_sc, v_sc, i_bat, v_bus, v_bat;
-  reg  [31:0] i_sc_ref, v_sc_ref, i_bat_ref, v_bus_ref;
 
   wire [95:0] klv_packet;
   wire [7:0]  klv_packet_len;
@@ -58,9 +60,10 @@ module tb_klv_transmitter ();
   integer pass_count = 0;
   integer fail_count = 0;
   integer total_tests = 0;
+  integer tx_guard = 0;
 
   task check;
-    input [255:0] name;
+    input [511:0] name;
     input         condition;
     begin
       total_tests = total_tests + 1;
@@ -81,17 +84,15 @@ module tb_klv_transmitter ();
     .clk            (clk),
     .reset_n        (reset_n),
     .data_command   (data_command),
-    .ref_command    (ref_command),
     .pack_trigger   (pack_trigger),
+    .resp_req       (resp_req),
+    .resp_packet    (resp_packet),
+    .resp_ack       (resp_ack),
     .i_sc           (i_sc),
     .v_sc           (v_sc),
     .i_bat          (i_bat),
     .v_bus          (v_bus),
     .v_bat          (v_bat),
-    .i_sc_ref       (i_sc_ref),
-    .v_sc_ref       (v_sc_ref),
-    .i_bat_ref      (i_bat_ref),
-    .v_bus_ref      (v_bus_ref),
     .klv_packet     (klv_packet),
     .klv_packet_len (klv_packet_len),
     .send_trigger   (send_trigger)
@@ -126,8 +127,9 @@ module tb_klv_transmitter ();
 
     reset_n = 1'b0;
     data_command = 8'h00;
-    ref_command = 8'h00;
     pack_trigger = 1'b0;
+    resp_req = 1'b0;
+    resp_packet = 96'h0;
     uart_tx_active = 1'b0;
     uart_tx_done = 1'b0;
     i_sc = 16'h1111; v_sc = 16'h2222; i_bat = 16'h3333; v_bus = 16'h4444;
@@ -164,14 +166,94 @@ module tb_klv_transmitter ();
     check("Paquete KLV: 5 senales, v_bat",
           klv_packet == {8'hFF, 8'h7A, 16'h1111, 16'h3333, 16'h4444, 16'h2222, 16'h5555});
 
-    // Omitir el resto por brevedad en la simulación
-    force TX_GEN.byte_index = 11;
-    uart_tx_done = 1'b1; @(posedge clk);
-    uart_tx_done = 1'b0;
-    release TX_GEN.byte_index;
-
-    wait(packet_tx_done);
+    // Se completa el paquete acusando byte a byte. Antes esto se saltaba
+    // forzando TX_GEN.byte_index, pero un force/release sobre un registro que
+    // la propia FSM maneja no se resuelve igual en todos los simuladores y
+    // dejaba la secuencia colgada.
+    tx_guard = 0;
+    while (packet_tx_done !== 1'b1 && tx_guard < 20) begin
+      uart_tx_active = 1'b1; @(posedge clk);
+      uart_tx_active = 1'b0;
+      uart_tx_done   = 1'b1; @(posedge clk);
+      uart_tx_done   = 1'b0;
+      repeat (2) @(posedge clk);
+      tx_guard = tx_guard + 1;
+    end
     check("Finalización de transmisión", packet_tx_done == 1'b1);
+
+    //------------------------------------------------------------------
+    // Test 3: la respuesta del banco de registros
+    //------------------------------------------------------------------
+    // El decodificador la entrega armada de punta a punta. El empaquetador
+    // sólo la copia, la acusa y le da prioridad sobre la telemetría.
+    $display("  Respuesta del banco de registros...");
+    pack_trigger = 1'b0;
+    data_command = 8'h07;              // telemetría corriendo
+    resp_packet  = {8'hFF, 8'h8A, 8'h01, 8'h00, 8'h00, 8'h00,
+                    32'h0000008E, 8'h34, 8'h12};
+    resp_req     = 1'b1;
+    repeat (4) @(posedge clk);   // deja cruzar el pedido los dos flip-flops
+
+    // El disparo se pulsa, no se sostiene: sostenido, el empaquetador arma un
+    // paquete por ciclo y send_trigger se queda en alto sin flancos.
+    pack_trigger = 1'b1;
+    repeat (2) @(posedge clk);
+    pack_trigger = 1'b0;
+    repeat (2) @(posedge clk);
+    check("la respuesta desplaza a la telemetria",
+          klv_packet == {8'hFF, 8'h8A, 8'h01, 8'h00, 8'h00, 8'h00,
+                         32'h0000008E, 8'h34, 8'h12});
+    check("la respuesta ocupa 12 bytes", klv_packet_len == 8'd12);
+    check("el empaquetador acusa la respuesta", resp_ack == 1'b1);
+
+    // Disparo único: aunque el pedido siga en alto y se vuelva a disparar, la
+    // respuesta no puede salir de nuevo. Lo que sale es telemetría, y el
+    // acuse sigue en pie porque el decodificador todavía no retiró el pedido.
+    pack_trigger = 1'b1;
+    repeat (6) @(posedge clk);
+    pack_trigger = 1'b0;
+    check("la respuesta no se repite mientras sigue acusada",
+          klv_packet[87:80] == 8'h7A);
+    check("el acuse sigue en pie hasta que baje el pedido", resp_ack == 1'b1);
+
+    // Retirado el pedido, el acuse baja.
+    resp_req = 1'b0;
+    repeat (6) @(posedge clk);
+    check("el acuse baja con el pedido", resp_ack == 1'b0);
+
+    //------------------------------------------------------------------
+    // Test 4: la respuesta no se repite despues de un hueco largo
+    //------------------------------------------------------------------
+    // El caso real, y el que la guarda del acuse sola no cubre: mientras el
+    // paquete sale por la UART, pack_trigger se queda en bajo unos 130 us y
+    // command_case no se actualiza. El acuse, en cambio, se retira en unos
+    // 12 us. Si al liberarse el transmisor command_case siguiera apuntando a
+    // la respuesta, saldria una segunda copia con datos viejos.
+    $display("  Hueco largo entre paquetes...");
+    resp_packet = {8'hFF, 8'h8A, 8'h02, 8'h00, 8'h00, 8'h13,
+                   32'h01800000, 8'h56, 8'h78};
+    resp_req    = 1'b1;
+    repeat (4) @(posedge clk);
+    pack_trigger = 1'b1;
+    repeat (3) @(posedge clk);
+    pack_trigger = 1'b0;                  // el transmisor se ocupa
+    check("la segunda respuesta sale",
+          klv_packet == {8'hFF, 8'h8A, 8'h02, 8'h00, 8'h00, 8'h13,
+                         32'h01800000, 8'h56, 8'h78});
+
+    // El decodificador cierra el handshake mientras el paquete todavia viaja.
+    resp_req = 1'b0;
+    repeat (10) @(posedge clk);
+    check("el acuse ya se retiro", resp_ack == 1'b0);
+
+    // Hueco largo, y recien despues se libera el transmisor.
+    repeat (400) @(posedge clk);
+    data_command = 8'h05;                 // otra telemetria, para distinguir
+    pack_trigger = 1'b1;
+    repeat (6) @(posedge clk);
+    pack_trigger = 1'b0;
+    check("al liberarse el transmisor sale telemetria, no la respuesta vieja",
+          klv_packet[87:80] == 8'h54);
 
     //------------------------------------------------------------------
     // Resumen

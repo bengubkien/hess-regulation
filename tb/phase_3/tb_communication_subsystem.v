@@ -4,20 +4,28 @@
 // @brief      Testbench de integración completa para el subsistema de comunicaciones.
 //
 // @author     bengubkien
-// @date       2026-03-27
+// @date       2026-08-26
 //
 //======================================================================
 
 //======================================================================
 // @module    tb_communication_subsystem
-// @brief     Verifica el flujo completo: Comando UART -> Decodificador -> KLV -> TX.
+// @brief     Verifica el lazo completo: trama por UART -> decodificador ->
+//            banco de registros -> empaquetador -> UART de vuelta.
 //
 // @details
-// Valida la integración de todos los módulos de comunicación:
-// 1. Recepción de comandos desde una "PC" simulada.
-// 2. Decodificación y actualización de referencias internas.
-// 3. Respuesta automática con tramas KLV conteniendo telemetría.
-// 4. Verificación de la integridad de los datos en el lazo completo de ida y vuelta.
+// Este es el único testbench donde los bytes recorren el camino entero, por
+// dos UART reales y sin atajos. Valida:
+//
+// 1. Que una trama de comando de nueve bytes se reciba, se verifique y se
+//    aplique.
+// 2. Que la respuesta salga por el cable como un paquete KLV de clave 8, con
+//    su propio CRC, y que el CRC que llega sea el que corresponde.
+// 3. Que la telemetría siga funcionando igual que antes, y que el modo lo
+//    seleccione ahora una escritura al registro 0x01.
+// 4. Que la respuesta tenga prioridad sobre la telemetría y no la interrumpa.
+// 5. Que el ruido en la línea RX no sea un comando. Con el protocolo anterior
+//    cada byte por debajo de 0x10 lo era.
 //
 //======================================================================
 `timescale 1 ns / 1 ns
@@ -27,9 +35,20 @@ module tb_communication_subsystem ();
   //--------------------------------------------------------------------
   // Parámetros
   //--------------------------------------------------------------------
-  parameter CLK_50MHz_PERIOD = 20;   // 50 MHz
-  parameter CLK_LOOP_PERIOD  = 5000; // 5 us
-  parameter CLKS_PER_BIT     = 100;  // Alta velocidad para simulación
+  parameter CLK_50MHz_PERIOD = 20;    // 50 MHz
+  parameter CLK_LOOP_PERIOD  = 5000;  // 5 us
+
+  localparam [7:0] SYNC = 8'hAA;
+
+  localparam [7:0] OP_WRITE = 8'h01;
+  localparam [7:0] OP_READ  = 8'h02;
+
+  localparam [7:0] ST_OK       = 8'h00;
+  localparam [7:0] ST_BAD_ADDR = 8'h01;
+
+  localparam [7:0] REG_CONFIG   = 8'h00;
+  localparam [7:0] REG_STREAM   = 8'h01;
+  localparam [7:0] REG_I_SC_REF = 8'h10;
 
   //--------------------------------------------------------------------
   // Señales
@@ -38,19 +57,24 @@ module tb_communication_subsystem ();
   reg clk_loop;
   reg reset_n;
   wire [7:0] control_config;
-  
+
   // Entradas
   reg        pc_tx_dv;
   reg  [7:0] pc_tx_byte;
   wire       pc_to_fpga_serial;
-  
+
   // Salidas
   wire       fpga_to_pc_serial;
   wire       pc_rx_dv;
   wire [7:0] pc_rx_byte;
+  wire       pc_tx_active;
 
   // Salidas del DUT
   wire [31:0] i_sc_ref, i_bat_ref, v_sc_ref, v_bus_ref;
+
+  // Bytes recogidos de una respuesta
+  reg [7:0] got [0:11];
+  integer   k;
 
   //--------------------------------------------------------------------
   // Infraestructura de pruebas
@@ -60,7 +84,7 @@ module tb_communication_subsystem ();
   integer total_tests = 0;
 
   task check;
-    input [255:0] name;
+    input [511:0] name;
     input         condition;
     begin
       total_tests = total_tests + 1;
@@ -74,21 +98,180 @@ module tb_communication_subsystem ();
     end
   endtask
 
+  //--------------------------------------------------------------------
+  // CRC-16/MODBUS, calculado por el testbench
+  //--------------------------------------------------------------------
+  function [15:0] crc_step;
+    input [15:0] c;
+    input [ 7:0] b;
+    reg   [15:0] acc;
+    integer      i  ;
+    begin
+      acc = c ^ {8'h00, b};
+      for (i = 0; i < 8; i = i + 1) begin
+        if (acc[0]) acc = (acc >> 1) ^ 16'hA001;
+        else acc        = (acc >> 1)           ;
+      end
+      crc_step = acc;
+    end
+  endfunction
+
+  function [15:0] frame_crc;
+    input [ 7:0] op;
+    input [ 7:0] addr;
+    input [31:0] value;
+    reg   [15:0] c;
+    begin
+      c = 16'hFFFF;
+      c = crc_step(c, SYNC);
+      c = crc_step(c, op  );
+      c = crc_step(c, addr);
+      c = crc_step(c, value[31:24]);
+      c = crc_step(c, value[23:16]);
+      c = crc_step(c, value[15: 8]);
+      c = crc_step(c, value[ 7: 0]);
+      frame_crc = c;
+    end
+  endfunction
+
+  //--------------------------------------------------------------------
+  // "PC": envío y recepción de bytes
+  //--------------------------------------------------------------------
+  // El estímulo cambia en el flanco de bajada. Puesto en el de subida, la
+  // baja de pc_tx_dv cae en el mismo paso de simulación en que el transmisor
+  // lo muestrea, y qué ve depende del orden en que el simulador atienda los
+  // dos bloques: en Questa salía el byte y en Icarus no salía ninguno.
   task pc_send_byte;
     input [7:0] b;
     begin
+      // El transmisor sólo mira data_valid estando en reposo. Si todavía está
+      // sacando el byte anterior, este se descarta sin aviso y la trama llega
+      // corta -- que es exactamente lo que el decodificador está preparado
+      // para descartar, así que el síntoma es un silencio, no un error.
+      while (pc_tx_active) @(posedge clk);
+      @(negedge clk);
       pc_tx_byte = b;
-      pc_tx_dv = 1'b1;
-      @(posedge clk);
-      pc_tx_dv = 1'b0;
-      wait(DUT.UART_RX_INST.data_valid);
+      pc_tx_dv   = 1'b1;
+      @(negedge clk);
+      pc_tx_dv   = 1'b0;
+      // Y se espera a que el byte entero llegue al decodificador antes de
+      // empezar el siguiente. Un flanco, no un nivel: con `wait` sobre el
+      // nivel, un data_valid todavía en alto del byte anterior lo daría por
+      // recibido de inmediato.
+      @(posedge DUT.UART_RX_INST.data_valid);
       @(posedge clk);
     end
   endtask
 
-  //--------------------------------------------------------------------
-  // Módulos de FPGA
-  //--------------------------------------------------------------------
+  task pc_send_frame;
+    input [ 7:0] op;
+    input [ 7:0] addr;
+    input [31:0] value;
+    reg   [15:0] c;
+    begin
+      c = frame_crc(op, addr, value);
+      pc_send_byte(SYNC        );
+      pc_send_byte(op          );
+      pc_send_byte(addr        );
+      pc_send_byte(value[31:24]);
+      pc_send_byte(value[23:16]);
+      pc_send_byte(value[15: 8]);
+      pc_send_byte(value[ 7: 0]);
+      pc_send_byte(c[ 7:0]     );  // byte bajo primero, como en Modbus
+      pc_send_byte(c[15:8]     );
+    end
+  endtask
+
+  // uart_rx deja received_byte válido justo después de que cae data_valid.
+  task pc_get_byte;
+    output [7:0] b;
+    begin
+      @(posedge pc_rx_dv);
+      @(negedge pc_rx_dv);
+      @(posedge clk);
+      b = pc_rx_byte;
+    end
+  endtask
+
+  // Recoge los doce bytes de un paquete de respuesta y los deja en `got`.
+  // Sólo sirve con la telemetría detenida, cuando la respuesta es lo único
+  // que sale del DUT.
+  task pc_get_response;
+    integer j;
+    begin
+      for (j = 0; j < 12; j = j + 1) pc_get_byte(got[j]);
+    end
+  endtask
+
+  // Con la telemetría corriendo, descarta paquetes hasta encontrar la
+  // respuesta, y la deja en `got`.
+  //
+  // La respuesta tiene prioridad, pero eso no quiere decir que salga primero.
+  // El empaquetador lee `command_case` un ciclo más tarde de lo que lo
+  // escribe, así que entre que el pedido cruza de dominio y que la respuesta
+  // sale caben uno o dos paquetes de telemetría. Es la estructura que el
+  // módulo ya tenía y la lectura de referencias vieja tenía el mismo retardo;
+  // a 7.700 paquetes por segundo son unos 130 us.
+  //
+  // tele_len -- bytes de un paquete de telemetría, cabecera incluida.
+  task pc_find_response;
+    input [7:0] tele_len;
+    integer guard;
+    integer j;
+    begin
+      guard  = 0;
+      got[1] = 8'h00;
+      while (got[1] != 8'h8A && guard < 40) begin
+        pc_get_byte(got[0]);
+        if (got[0] == 8'hFF) begin
+          pc_get_byte(got[1]);
+          if (got[1] == 8'h8A) begin
+            for (j = 2; j < 12; j = j + 1) pc_get_byte(got[j]);
+          end else begin
+            // Telemetría: se consume entera para no perder el alineamiento.
+            for (j = 2; j < tele_len; j = j + 1) pc_get_byte(got[j]);
+            guard = guard + 1;
+          end
+        end else guard = guard + 1;
+      end
+    end
+  endtask
+
+  // Comprueba el paquete que quedó en `got` contra lo esperado.
+  task check_response;
+    input [511:0] name;
+    input [  7:0] op;
+    input [  7:0] status;
+    input [  7:0] addr;
+    input [ 31:0] value;
+    reg   [ 15:0] expected;
+    reg   [ 15:0] arrived;
+    begin
+      expected = 16'hFFFF;
+      expected = crc_step(expected, 8'hFF  );
+      expected = crc_step(expected, 8'h8A  );
+      expected = crc_step(expected, op     );
+      expected = crc_step(expected, status );
+      expected = crc_step(expected, 8'h00  );
+      expected = crc_step(expected, addr   );
+      expected = crc_step(expected, value[31:24]);
+      expected = crc_step(expected, value[23:16]);
+      expected = crc_step(expected, value[15: 8]);
+      expected = crc_step(expected, value[ 7: 0]);
+      arrived  = {got[11], got[10]};   // llega el byte bajo primero
+
+      check(name, got[0] == 8'hFF && got[1] == 8'h8A &&
+                  got[2] == op && got[3] == status &&
+                  got[4] == 8'h00 && got[5] == addr &&
+                  got[6] == value[31:24] && got[7] == value[23:16] &&
+                  got[8] == value[15:8] && got[9] == value[7:0] &&
+                  arrived == expected);
+      if (got[0] !== 8'hFF || arrived !== expected)
+        $display("        recibido: %02h %02h %02h %02h %02h %02h %02h %02h %02h %02h %02h %02h",
+                 got[0], got[1], got[2], got[3], got[4], got[5],
+                 got[6], got[7], got[8], got[9], got[10], got[11]);
+    end
+  endtask
 
   //--------------------------------------------------------------------
   // Instanciación del DUT
@@ -114,7 +297,7 @@ module tb_communication_subsystem ();
   );
 
   //--------------------------------------------------------------------
-  // Módulos "PC" simulados (la tasa de baudios debe coincidir con los 54 clks/bit del DUT)
+  // Módulos "PC" simulados (la tasa de baudios debe coincidir con la del DUT)
   //--------------------------------------------------------------------
   localparam BAUD_CLKS = 54;
 
@@ -122,7 +305,7 @@ module tb_communication_subsystem ();
     .clk          (clk),
     .data_valid   (pc_tx_dv),
     .byte_to_send (pc_tx_byte),
-    .tx_active    (),
+    .tx_active    (pc_tx_active),
     .serial_data  (pc_to_fpga_serial),
     .tx_done      ()
   );
@@ -144,6 +327,34 @@ module tb_communication_subsystem ();
   always #(CLK_LOOP_PERIOD/2) clk_loop = ~clk_loop;
 
   //--------------------------------------------------------------------
+  // Perro guardián
+  //--------------------------------------------------------------------
+  // Casi todas las esperas de este testbench son por un byte que tiene que
+  // salir del DUT. Si no sale, la simulación se queda colgada sin decir por
+  // qué; esto la corta e imprime el estado interno, que es lo que hace falta
+  // para saber dónde se trabó.
+  initial begin
+    #20_000_000;  // 20 ms, mil veces lo que tarda la prueba más larga
+    $display("*** PERRO GUARDIAN: la simulacion no avanzo ***");
+    $display("    decodificador: estado=%0d  byte=%0d  crc_rx=%04h  crc_trama=%04h",
+             DUT.RX_DECODER_INST.state, DUT.RX_DECODER_INST.byte_idx,
+             DUT.RX_DECODER_INST.rx_crc, DUT.RX_DECODER_INST.frame_crc);
+    $display("    respuesta: req=%b ack=%b status=%02h valor=%08h",
+             DUT.resp_req, DUT.resp_ack,
+             DUT.RX_DECODER_INST.resp_status, DUT.RX_DECODER_INST.resp_value);
+    $display("    empaquetador: caso=%02h len=%0d disparo=%b",
+             DUT.KLV_PACKER_INST.command_case, DUT.KLV_PACKER_INST.klv_packet_len_r,
+             DUT.KLV_PACKER_INST.send_trigger);
+    $display("    transmisor: estado=%0d indice=%0d listo=%b",
+             DUT.KLV_TX_INST.state, DUT.KLV_TX_INST.byte_index,
+             DUT.KLV_TX_INST.packet_tx_done);
+    $display("    control_config=%02h  Rx_command=%02h", control_config, DUT.Rx_command);
+    $display(" Subsistema de comunicaciones: %0d/%0d APROBADOS (INCOMPLETO)",
+             pass_count, total_tests);
+    $finish;
+  end
+
+  //--------------------------------------------------------------------
   // Secuencia de pruebas
   //--------------------------------------------------------------------
   initial begin
@@ -155,34 +366,117 @@ module tb_communication_subsystem ();
     pc_tx_dv = 1'b0;
     repeat (10) @(posedge clk);
     reset_n = 1'b1;
+    repeat (4) @(posedge clk_loop);
 
     //------------------------------------------------------------------
-    // Prueba 1: Solicitud de datos
+    // 1. Escritura de configuración, con la respuesta por el cable
     //------------------------------------------------------------------
-    // Esperado: 0xFF, 0x12, 0x0A, 0xAA (el ADC es de 12 bits: el nibble alto es cero)
-    $display("  Sending Req: i_sc (0x01)...");
-    pc_send_byte(8'h01);
-    
-    // Esperar respuesta en PC RX
-    wait(pc_rx_dv); 
-    repeat (2) @(posedge clk);
-    check("Resp Part 1: Header 0xFF", pc_rx_byte == 8'hFF);
-    wait(!pc_rx_dv);
+    // Con el modo de transmisión en 0 no hay telemetría, así que lo único que
+    // sale del DUT es la respuesta.
+    $display("  Escribiendo la configuracion del control...");
+    pc_send_frame(OP_WRITE, REG_CONFIG, 32'h0000008E);
+    pc_get_response;
+    check_response("respuesta a la escritura de configuracion",
+                   OP_WRITE, ST_OK, REG_CONFIG, 32'h0000008E);
+    repeat (4) @(posedge clk_loop);
+    check("control_config llego al bus del control", control_config == 8'h8E);
 
-    wait(pc_rx_dv);
-    repeat (2) @(posedge clk);
-    check("Resp Part 2: Key/Len 0x12", pc_rx_byte == 8'h12);
-    wait(!pc_rx_dv);
+    //------------------------------------------------------------------
+    // 2. Lectura de vuelta
+    //------------------------------------------------------------------
+    pc_send_frame(OP_READ, REG_CONFIG, 32'h00000000);
+    pc_get_response;
+    check_response("respuesta a la lectura de configuracion",
+                   OP_READ, ST_OK, REG_CONFIG, 32'h0000008E);
 
-    wait(pc_rx_dv);
-    repeat (2) @(posedge clk);
-    check("Resp Part 3: Data MSB 0x0A", pc_rx_byte == 8'h0A);
-    wait(!pc_rx_dv);
+    //------------------------------------------------------------------
+    // 3. Referencia: escritura y lectura
+    //------------------------------------------------------------------
+    pc_send_frame(OP_WRITE, REG_I_SC_REF, 32'h01800000);
+    pc_get_response;
+    check_response("respuesta a la escritura de i_sc_ref",
+                   OP_WRITE, ST_OK, REG_I_SC_REF, 32'h01800000);
+    repeat (4) @(posedge clk_loop);
+    check("i_sc_ref llego al lazo de control", i_sc_ref == 32'h01800000);
 
-    wait(pc_rx_dv);
-    repeat (2) @(posedge clk);
-    check("Resp Part 4: Data LSB 0xAA", pc_rx_byte == 8'hAA);
+    pc_send_frame(OP_READ, REG_I_SC_REF, 32'h00000000);
+    pc_get_response;
+    check_response("respuesta a la lectura de i_sc_ref",
+                   OP_READ, ST_OK, REG_I_SC_REF, 32'h01800000);
 
+    //------------------------------------------------------------------
+    // 4. Una direccion inexistente se rechaza, no se ignora
+    //------------------------------------------------------------------
+    pc_send_frame(OP_WRITE, 8'h55, 32'h000000FF);
+    pc_get_response;
+    check_response("respuesta a una direccion inexistente",
+                   OP_WRITE, ST_BAD_ADDR, 8'h55, 32'h00000000);
+    repeat (4) @(posedge clk_loop);
+    check("una direccion inexistente no toca la configuracion",
+          control_config == 8'h8E);
+
+    //------------------------------------------------------------------
+    // 5. Ruido en la línea RX
+    //------------------------------------------------------------------
+    // El motivo de todo el protocolo. Cada uno de estos bytes era un comando:
+    // 0x01 pedia i_sc, 0x00 detenia la transmision, 0x0B empezaba a escribir
+    // la referencia del bus con lo que viniera detras.
+    $display("  Inyectando ruido en la linea RX...");
+    pc_send_byte(8'h01); pc_send_byte(8'h00); pc_send_byte(8'h0B);
+    pc_send_byte(8'h07); pc_send_byte(8'h1F); pc_send_byte(8'h04);
+    pc_send_byte(8'h0F); pc_send_byte(8'h03);
+    repeat (8) @(posedge clk_loop);
+    check("el ruido no cambio la configuracion", control_config == 8'h8E);
+    check("el ruido no cambio la referencia", i_sc_ref == 32'h01800000);
+    check("el ruido no arranco la telemetria", pc_rx_dv == 1'b0);
+
+    //------------------------------------------------------------------
+    // 6. Telemetría: el modo se elige escribiendo el registro 0x01
+    //------------------------------------------------------------------
+    $display("  Arrancando la telemetria de i_sc (modo 1)...");
+    pc_send_frame(OP_WRITE, REG_STREAM, 32'h00000001);
+
+    // El modo se aplica en cuanto la trama se verifica, y la respuesta tarda
+    // un poco más en cruzar al otro dominio, así que la telemetría ya está
+    // saliendo cuando aparece. Se busca entre los paquetes.
+    pc_find_response(8'd4);
+    check_response("respuesta a la seleccion de modo",
+                   OP_WRITE, ST_OK, REG_STREAM, 32'h00000001);
+
+    // Y la telemetría de siempre, que la respuesta no alteró: FF, 0x12, 0x0A,
+    // 0xAA. El ADC es de 12 bits, así que el nibble alto de la muestra es
+    // cero. La respuesta terminó en un límite de paquete, de modo que el
+    // siguiente byte es una cabecera.
+    for (k = 0; k < 4; k = k + 1) pc_get_byte(got[k]);
+    check("telemetria: cabecera 0xFF", got[0] == 8'hFF);
+    check("telemetria: clave/longitud 0x12", got[1] == 8'h12);
+    check("telemetria: muestra alta 0x0A", got[2] == 8'h0A);
+    check("telemetria: muestra baja 0xAA", got[3] == 8'hAA);
+
+    // Un segundo paquete, para ver que el flujo se sostiene solo.
+    for (k = 0; k < 4; k = k + 1) pc_get_byte(got[k]);
+    check("la telemetria sigue fluyendo",
+          got[0] == 8'hFF && got[1] == 8'h12 &&
+          got[2] == 8'h0A && got[3] == 8'hAA);
+
+    //------------------------------------------------------------------
+    // 7. Una respuesta en medio de la telemetría
+    //------------------------------------------------------------------
+    // Se intercala entre dos paquetes, no dentro de uno: el empaquetador sólo
+    // elige qué armar cuando el transmisor está libre.
+    $display("  Preguntando con la telemetria corriendo...");
+    pc_send_frame(OP_READ, REG_CONFIG, 32'h00000000);
+
+    pc_find_response(8'd4);
+    check_response("respuesta entregada en medio de la telemetria",
+                   OP_READ, ST_OK, REG_CONFIG, 32'h0000008E);
+
+    //------------------------------------------------------------------
+    // 8. Detener la telemetría
+    //------------------------------------------------------------------
+    pc_send_frame(OP_WRITE, REG_STREAM, 32'h00000000);
+    repeat (200) @(posedge clk_loop);
+    check("la telemetria se detiene", DUT.Rx_command == 8'h00);
 
     //------------------------------------------------------------------
     // Resumen
