@@ -61,9 +61,7 @@ module tb_uart_rx_decoder ();
   localparam [7:0] REG_I_BAT_REF = 8'h11;
   localparam [7:0] REG_V_SC_REF  = 8'h12;
   localparam [7:0] REG_V_BUS_REF = 8'h13;
-  localparam [7:0] REG_PROTO_VER = 8'h70;
   localparam [7:0] REG_BUILD_ID  = 8'h71;
-  localparam [7:0] REG_CAPS      = 8'h72;
 
   //--------------------------------------------------------------------
   // Señales del DUT
@@ -78,7 +76,7 @@ module tb_uart_rx_decoder ();
   wire [ 7:0] rx_command    ;
   wire [95:0] resp_packet   ;
   wire        resp_req      ;
-  wire [ 7:0] control_config;
+  wire [15:0] control_config;
   wire [31:0] i_sc_ref      ;
   wire [31:0] i_bat_ref     ;
   wire [31:0] v_sc_ref      ;
@@ -340,7 +338,7 @@ module tb_uart_rx_decoder ();
     //------------------------------------------------------------------
     // 1. Estado inicial
     //------------------------------------------------------------------
-    check("control_config arranca en cero", control_config == 8'h00);
+    check("control_config arranca en cero", control_config == 16'h0000);
     check("rx_command arranca en cero", rx_command == 8'h00);
 
     //------------------------------------------------------------------
@@ -349,7 +347,7 @@ module tb_uart_rx_decoder ();
     send_frame(OP_WRITE, REG_CONFIG, 32'h0000008E);
     wait_apply;
     check("hay respuesta a una escritura", captured_valid == 1'b1);
-    check("control_config toma el valor escrito", control_config == 8'h8E);
+    check("control_config toma el valor escrito", control_config == 16'h008E);
     check("la respuesta lleva la cabecera KLV", resp_hdr == 8'hFF);
     check("la respuesta es clave 8, longitud 10", resp_keylen == 8'h8A);
     check("la respuesta repite la operacion", resp_op == OP_WRITE);
@@ -369,18 +367,27 @@ module tb_uart_rx_decoder ();
     check("la lectura repite su operacion", resp_op == OP_READ);
 
     //------------------------------------------------------------------
-    // 4. La configuración se enmascara a ocho bits, y se dice
+    // 4. La configuración se enmascara a dieciséis bits, y se dice
     //------------------------------------------------------------------
     send_frame(OP_WRITE, REG_CONFIG, 32'hDEADBEEF);
     wait_apply;
-    check("solo los ocho bits bajos llegan al control", control_config == 8'hEF);
+    check("solo los dieciseis bits bajos llegan al control",
+          control_config == 16'hBEEF);
     check("la respuesta informa el valor enmascarado",
-          resp_value == 32'h000000EF);
+          resp_value == 32'h0000BEEF);
+
+    // El byte alto es tan real como el bajo. Los bits 8-15 no los lee todavía
+    // ningún controlador, pero el registro los guarda y los devuelve: es la
+    // diferencia entre un bit libre y un bit que no existe.
+    send_frame(OP_WRITE, REG_CONFIG, 32'h00000100);
+    wait_apply;
+    check("un bit del byte alto se guarda", control_config == 16'h0100);
+    check("y vuelve en la respuesta", resp_value == 32'h00000100);
 
     // Se deja en algo conocido para el resto de la prueba.
     send_frame(OP_WRITE, REG_CONFIG, 32'h00000002);
     wait_apply;
-    check("control_config se puede volver a escribir", control_config == 8'h02);
+    check("control_config se puede volver a escribir", control_config == 16'h0002);
 
     //------------------------------------------------------------------
     // 5. Modo de transmisión
@@ -437,27 +444,35 @@ module tb_uart_rx_decoder ();
     check("v_bus_ref llego al objetivo", v_bus_ref == 32'h00080000);
 
     //------------------------------------------------------------------
-    // 8. Registros de identificación
+    // 8. Registro de identificación
     //------------------------------------------------------------------
-    send_frame(OP_READ, REG_PROTO_VER, 32'h00000000);
-    check("la version de protocolo es 1", resp_value == 32'd1);
-
+    // Es el único que queda. Que conteste ST_OK es lo que la interfaz usa
+    // para saber que del otro lado hay una placa que entiende estas tramas.
     send_frame(OP_READ, REG_BUILD_ID, 32'h00000000);
     check("hay identificador de compilacion", resp_status == ST_OK);
+    check("y trae el valor de la compilacion", resp_value == 32'h20260827);
 
-    send_frame(OP_READ, REG_CAPS, 32'h00000000);
-    check("las capacidades son cero con USE_STC = 0", resp_value == 32'h0);
-
-    send_frame(OP_WRITE, REG_CAPS, 32'h00000001);
+    send_frame(OP_WRITE, REG_BUILD_ID, 32'h00000001);
     check("un registro de solo lectura rechaza la escritura",
           resp_status == ST_READ_ONLY);
+
+    // Las direcciones de la versión de protocolo y de las capacidades ya no
+    // existen. Se comprueba que se rechacen como cualquier otra desconocida,
+    // y no que contesten algo por inercia.
+    send_frame(OP_READ, 8'h70, 32'h00000000);
+    check("la version de protocolo ya no es una direccion",
+          resp_status == ST_BAD_ADDR);
+
+    send_frame(OP_READ, 8'h72, 32'h00000000);
+    check("las capacidades ya no son una direccion",
+          resp_status == ST_BAD_ADDR);
 
     //------------------------------------------------------------------
     // 9. Rechazos
     //------------------------------------------------------------------
     send_frame(OP_WRITE, 8'h55, 32'h000000FF);
     check("una direccion desconocida se rechaza", resp_status == ST_BAD_ADDR);
-    check("y no toca el registro 0", control_config == 8'h02);
+    check("y no toca el registro 0", control_config == 16'h0002);
 
     send_frame(OP_READ, 8'h55, 32'h00000000);
     check("leer una direccion desconocida tambien se rechaza",
@@ -465,20 +480,20 @@ module tb_uart_rx_decoder ();
 
     send_frame(8'h7F, REG_CONFIG, 32'h00000000);
     check("una operacion desconocida se rechaza", resp_status == ST_BAD_OP);
-    check("y tampoco toca el registro 0", control_config == 8'h02);
+    check("y tampoco toca el registro 0", control_config == 16'h0002);
 
     //------------------------------------------------------------------
     // 10. CRC malo: no se aplica y no se contesta
     //------------------------------------------------------------------
     send_bad_frame(OP_WRITE, REG_CONFIG, 32'h000000FF);
     wait_apply;
-    check("una trama con CRC malo no se aplica", control_config == 8'h02);
+    check("una trama con CRC malo no se aplica", control_config == 16'h0002);
     check("una trama con CRC malo no se contesta", captured_valid == 1'b0);
 
     // Y la siguiente trama buena sí, es decir la FSM no quedó trabada.
     send_frame(OP_WRITE, REG_CONFIG, 32'h0000000A);
     wait_apply;
-    check("la FSM se recupera de un CRC malo", control_config == 8'h0A);
+    check("la FSM se recupera de un CRC malo", control_config == 16'h000A);
 
     //------------------------------------------------------------------
     // 11. Ruido en la línea RX
@@ -491,7 +506,7 @@ module tb_uart_rx_decoder ();
     send_byte(8'h04); send_byte(8'h0F); send_byte(8'h03); send_byte(8'hFF);
     wait_apply;
     check("el ruido no cambia el modo de transmision", rx_command == 8'h07);
-    check("el ruido no cambia la configuracion", control_config == 8'h0A);
+    check("el ruido no cambia la configuracion", control_config == 16'h000A);
     check("el ruido no cambia las referencias", i_sc_ref == 32'h12345678);
     check("el ruido no genera respuestas", captured_valid == 1'b0);
 
@@ -502,7 +517,7 @@ module tb_uart_rx_decoder ();
     send_byte(8'hFF); send_byte(8'h00); send_byte(8'h00);
     wait_apply;
     check("un sincronismo con CRC inventado no se aplica",
-          control_config == 8'h0A);
+          control_config == 16'h000A);
     check("un sincronismo con CRC inventado no se contesta",
           captured_valid == 1'b0);
 
@@ -510,7 +525,7 @@ module tb_uart_rx_decoder ();
     send_frame(OP_WRITE, REG_CONFIG, 32'h0000000C);
     wait_apply;
     check("una trama valida despues del ruido se aplica",
-          control_config == 8'h0C);
+          control_config == 16'h000C);
 
     //------------------------------------------------------------------
     // 12. Trama truncada
@@ -520,12 +535,12 @@ module tb_uart_rx_decoder ();
     send_byte(SYNC); send_byte(OP_WRITE); send_byte(REG_CONFIG);
     send_byte(8'h00); send_byte(8'h00); send_byte(8'h00);
     repeat (6000) @(posedge clk_50);   // 120 us: no alcanza el timeout
-    check("una trama a medias no se aplica todavia", control_config == 8'h0C);
+    check("una trama a medias no se aplica todavia", control_config == 16'h000C);
     #101_000_000;                      // 101 ms: ahora si
     send_frame(OP_WRITE, REG_CONFIG, 32'h00000011);
     wait_apply;
     check("la FSM se recupera de una trama truncada",
-          control_config == 8'h11);
+          control_config == 16'h0011);
 
     //------------------------------------------------------------------
     // 13. Reset
@@ -534,7 +549,7 @@ module tb_uart_rx_decoder ();
     repeat (4) @(posedge clk_loop);
     reset_n = 1'b1;
     repeat (4) @(posedge clk_loop);
-    check("control_config se limpia con el reset", control_config == 8'h00);
+    check("control_config se limpia con el reset", control_config == 16'h0000);
     check("rx_command se limpia con el reset", rx_command == 8'h00);
 
     send_frame(OP_WRITE, REG_STREAM, 32'h00000005);

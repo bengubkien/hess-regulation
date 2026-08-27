@@ -346,6 +346,7 @@ set_global_assignment -name VERILOG_FILE src/rtl/control/pi/k_i.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/stc/stc.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/stc/s_sc.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/stc/s_bat.v
+set_global_assignment -name VERILOG_FILE src/rtl/control/stc/adaptive_law.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/feedforward/feedforward_voltage.v
 set_global_assignment -name VERILOG_FILE src/rtl/processing/processing_subsystem.v
 set_global_assignment -name VERILOG_FILE src/rtl/processing/adc_scaler.v

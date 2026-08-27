@@ -65,7 +65,7 @@
 //
 // @portgroup Referencias y configuración hacia el sistema
 // @port      i_sc_ref a v_bus_ref 				- Salida,  Nuevas referencias de control decodificadas desde UART.
-// @port      control_config                    - Salida,  Palabra de configuración del control recibida por UART.
+// @port      control_config                    - Salida,  Palabra de configuración del control recibida por UART (16 bits).
 //======================================================================
 
 `timescale 1ns / 1ps
@@ -94,7 +94,7 @@ module communication_subsystem (
     output signed [31:0] v_bus_ref,
 
     // Configuración del control recibida por UART
-    output [7:0] control_config
+    output [15:0] control_config
 );
 
   // Wires internos para interconectar los módulos

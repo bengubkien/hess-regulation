@@ -56,7 +56,7 @@ module tb_communication_subsystem ();
   reg clk;
   reg clk_loop;
   reg reset_n;
-  wire [7:0] control_config;
+  wire [15:0] control_config;
 
   // Entradas
   reg        pc_tx_dv;
@@ -348,7 +348,7 @@ module tb_communication_subsystem ();
     $display("    transmisor: estado=%0d indice=%0d listo=%b",
              DUT.KLV_TX_INST.state, DUT.KLV_TX_INST.byte_index,
              DUT.KLV_TX_INST.packet_tx_done);
-    $display("    control_config=%02h  Rx_command=%02h", control_config, DUT.Rx_command);
+    $display("    control_config=%04h  Rx_command=%02h", control_config, DUT.Rx_command);
     $display(" Subsistema de comunicaciones: %0d/%0d APROBADOS (INCOMPLETO)",
              pass_count, total_tests);
     $finish;
@@ -379,7 +379,7 @@ module tb_communication_subsystem ();
     check_response("respuesta a la escritura de configuracion",
                    OP_WRITE, ST_OK, REG_CONFIG, 32'h0000008E);
     repeat (4) @(posedge clk_loop);
-    check("control_config llego al bus del control", control_config == 8'h8E);
+    check("control_config llego al bus del control", control_config == 16'h008E);
 
     //------------------------------------------------------------------
     // 2. Lectura de vuelta
@@ -413,7 +413,7 @@ module tb_communication_subsystem ();
                    OP_WRITE, ST_BAD_ADDR, 8'h55, 32'h00000000);
     repeat (4) @(posedge clk_loop);
     check("una direccion inexistente no toca la configuracion",
-          control_config == 8'h8E);
+          control_config == 16'h008E);
 
     //------------------------------------------------------------------
     // 5. Ruido en la línea RX
@@ -426,7 +426,7 @@ module tb_communication_subsystem ();
     pc_send_byte(8'h07); pc_send_byte(8'h1F); pc_send_byte(8'h04);
     pc_send_byte(8'h0F); pc_send_byte(8'h03);
     repeat (8) @(posedge clk_loop);
-    check("el ruido no cambio la configuracion", control_config == 8'h8E);
+    check("el ruido no cambio la configuracion", control_config == 16'h008E);
     check("el ruido no cambio la referencia", i_sc_ref == 32'h01800000);
     check("el ruido no arranco la telemetria", pc_rx_dv == 1'b0);
 

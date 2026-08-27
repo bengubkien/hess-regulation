@@ -17,16 +17,16 @@
 // batería para cerrar los lazos de control y verificar:
 // 1. Regulación del bus DC a 24V y de la tensión del SC a 12.5V.
 // 2. Respuesta ante saltos de carga (load jumps) y dinámica del bus.
-// 3. Mapeo de la palabra de configuración del control (control_config[7:0]),
+// 3. Mapeo de la palabra de configuración del control (control_config[15:0]),
 //    que ahora escribe la interfaz gráfica por UART en vez de los switches:
-//    [0]: Selección de controlador (sin uso mientras USE_STC = 0),
+//    [0]: Selección de controlador PI/STC,
 //    [1]: Cascada del convertidor 1, [2]: Cascada del convertidor 2,
-//    [3]: Habilitación feedforward, [7]: Habilitación gain scheduling.
+//    [3]: Habilitación feedforward, [5:4]: Ley adaptiva (sin efecto todavía),
+//    [7]: Habilitación gain scheduling, [15:8]: libres.
 //    El bit [6] manejaba la acción integral del PI de corriente de batería;
 //    esa habilitación se eliminó y el bit quedó sin uso.
 //
-// La corrida en modo STC queda desactivada junto con la rama super-twisting
-// del RTL: ver RUN_STC_SIM más abajo.
+// La corrida en modo STC vuelve a ejecutarse: ver RUN_STC_SIM más abajo.
 //
 //======================================================================
 `timescale 1 ns / 1 ns
@@ -42,14 +42,14 @@ module tb_control_subsystem ();
   // Debe seguir a control_subsystem.USE_STC. Con la rama STC fuera del diseño
   // la segunda corrida mediría los PI y etiquetaría el resultado como STC, así
   // que se saltea entera y no se regenera su archivo de datos.
-  localparam RUN_STC_SIM = 0;
+  localparam RUN_STC_SIM = 1;
 
   //--------------------------------------------------------------------
   // Señales del DUT
   //--------------------------------------------------------------------
   reg                clk;
   reg                reset_n;
-  reg [7:0]          control_config;
+  reg [15:0]         control_config;
 
   // Señales medidas de modelo de planta
   reg  signed [31:0] i_sc_meas;
@@ -204,8 +204,10 @@ module tb_control_subsystem ();
   always @(posedge clk) begin
     if (reset_n) begin
       // Exportar todas las señales de control relevantes directamente de los nodos internos
-      // Las superficies de deslizamiento se dejaron de registrar: viven dentro
-      // del generate del STC y su ruta jerárquica ya no existe con USE_STC = 0.
+      // Las superficies de deslizamiento siguen sin registrarse. Con USE_STC = 1
+      // la ruta DUT.g_stc.w_s1/w_s2 vuelve a existir, así que ya se podrían
+      // sacar; agregarlas cambia las columnas del CSV y obliga a tocar
+      // plot_controller_results.m, y eso es trabajo aparte.
       $fdisplay(log_file, "%t,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
                 $time, v_bus_ref, v_bus_meas, DUT.Isc_ref_input_pi, i_sc_meas, d_1,
                 v_sc_ref, v_sc_meas, DUT.Ibat_ref_input_pi, i_bat_meas, d_2);
@@ -228,7 +230,7 @@ module tb_control_subsystem ();
     
     $display(">>> INICIANDO SIMULACIÓN EN MODO PI");
     reset_n = 1'b0;
-    control_config = 8'b0000_0000;
+    control_config = 16'b0000_0000_0000_0000;
     v_bus_ref = 48 * Q20; 
     v_sc_ref  = 32'h1800000; // 24.0V
     i_sc_ref  = 32'd0;
@@ -239,7 +241,7 @@ module tb_control_subsystem ();
     // bit1 (SW3) habilita la cascada del bus; bit2 (SW4) la de tension de SC.
     // Antes bit2 quedaba en 0 y el banco forzaba el reset del PI a mano para
     // sortear la polaridad invertida; con el RTL corregido ya no hace falta.
-    control_config = 8'b1000_0110; // Ambas cascadas activas, FF OFF, GS ON
+    control_config = 16'b0000_0000_1000_0110; // Ambas cascadas activas, FF OFF, GS ON
     
     // Escenario de prueba completo: 150W -> 400 -> 150 -> 100 -> 150 -> 500 -> 150 -> -50 -> 150
     $display("  [PI: 0ms]   Carga base = 150W");
@@ -282,7 +284,7 @@ module tb_control_subsystem ();
     $display(">>> FINALIZADA SIMULACIÓN PI");
 
     //------------------------------------------------------------------
-    // SIMULACIÓN 2: MODO STC (desactivada, ver RUN_STC_SIM)
+    // SIMULACIÓN 2: MODO STC (ver RUN_STC_SIM)
     //------------------------------------------------------------------
     if (RUN_STC_SIM) begin
       //------------------------------------------------------------------
@@ -305,7 +307,7 @@ module tb_control_subsystem ();
       repeat (100) @(posedge clk);
 
       reset_n = 1'b1;
-      control_config = 8'b1000_0011; // Modo STC, FF OFF
+      control_config = 16'b0000_0000_1000_0011; // Modo STC, FF OFF
 
       // Escenario de prueba completo
       $display("  [STC: 0ms]   Carga base = 150W");

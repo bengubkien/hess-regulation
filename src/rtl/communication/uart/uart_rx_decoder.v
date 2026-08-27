@@ -76,20 +76,25 @@
 //   0x13        v_bus_ref
 //   0x20-0x2F   reservado: ganancias del Super-Twisting
 //   0x30-0x3F   reservado: ganancias de los PI
-//   0x70        versión de protocolo         (sólo lectura)
 //   0x71        identificador de compilación (sólo lectura)
-//   0x72        bits de capacidad            (sólo lectura)
 //
 // Registro 0x00 - palabra de configuración del control. Sus bits están
 // alineados uno a uno con el bus control_config de control_subsystem, para
 // que no haya que reordenarlos en ningún lado:
-//   bit 0     selector PI/STC (sin efecto mientras USE_STC = 0)
-//   bit 1     cascada del convertidor 1 (PI de tensión del bus)
-//   bit 2     cascada del convertidor 2 (PI de tensión de los SC)
-//   bit 3     prealimentación (feedforward)
-//   bits 4-5  ley adaptiva por convertidor (sin efecto mientras USE_STC = 0)
-//   bit 6     sin uso
-//   bit 7     gain scheduling
+//   bit 0      selector PI/STC
+//   bit 1      cascada del convertidor 1 (PI de tensión del bus)
+//   bit 2      cascada del convertidor 2 (PI de tensión de los SC)
+//   bit 3      prealimentación (feedforward)
+//   bits 4-5   ley adaptiva por convertidor (sin efecto: adaptive_law todavía
+//              no se instancia)
+//   bit 6      sin uso
+//   bit 7      gain scheduling
+//   bits 8-15  libres
+//
+// El registro guarda dieciséis bits, no ocho. El campo de valor de la trama
+// siempre fue de 32, así que ensancharlo no cambia nada en el cable; lo que
+// evita es tener que hacerlo más adelante, con bitstreams de ocho bits ya en
+// uso y una interfaz obligada a distinguirlos.
 //
 // @port      clk             - Entrada,  1-bit, Reloj del lazo de control.
 // @port      clk_50          - Entrada,  1-bit, Reloj principal, dominio de la FSM.
@@ -104,7 +109,7 @@
 // @port      rx_command      - Salida ,  8-bit, Modo de transmisión, registro 0x01.
 // @port      resp_packet     - Salida , 96-bit, Paquete KLV de respuesta, completo.
 // @port      resp_req        - Salida ,  1-bit, Hay una respuesta esperando (dominio clk_50).
-// @port      control_config  - Salida ,  8-bit, Registro 0x00, sincronizado al dominio de clk.
+// @port      control_config  - Salida , 16-bit, Registro 0x00, sincronizado al dominio de clk.
 // @port      i_sc_ref        - Salida , 32-bit, Referencia de corriente del supercapacitor.
 // @port      i_bat_ref       - Salida , 32-bit, Referencia de corriente de la batería.
 // @port      v_sc_ref        - Salida , 32-bit, Referencia de tensión del supercapacitor.
@@ -122,7 +127,7 @@ module uart_rx_decoder (
     output reg  [ 7:0] rx_command     =  8'b0,
     output wire [95:0] resp_packet           ,
     output reg         resp_req       =  1'b0,
-    output reg  [ 7:0] control_config =  8'b0,
+    output reg  [15:0] control_config = 16'b0,
     output reg  [31:0] i_sc_ref       = 32'b0,
     output reg  [31:0] i_bat_ref      = 32'b0,
     output reg  [31:0] v_sc_ref       = 32'b0,
@@ -149,27 +154,14 @@ module uart_rx_decoder (
   localparam [7:0] REG_I_BAT_REF = 8'h11;
   localparam [7:0] REG_V_SC_REF  = 8'h12;
   localparam [7:0] REG_V_BUS_REF = 8'h13;
-  localparam [7:0] REG_PROTO_VER = 8'h70;
   localparam [7:0] REG_BUILD_ID  = 8'h71;
-  localparam [7:0] REG_CAPS      = 8'h72;
-
-  // Versión del protocolo de tramas. Se incrementa cuando cambia el formato
-  // del cable, no cuando se agrega un registro: agregar registros es
-  // justamente lo que este protocolo permite hacer sin cambiar nada.
-  localparam [31:0] PROTO_VERSION = 32'd1;
 
   // Identificador de compilación. Se actualiza a mano al generar un bitstream
   // que valga la pena distinguir; sirve para que la interfaz pueda decir qué
-  // firmware está corriendo en vez de suponerlo.
-  localparam [31:0] BUILD_ID = 32'h20260826;
-
-  // Bits de capacidad. Le dicen a la interfaz qué partes del control existen
-  // realmente en este bitstream, en vez de que las ofrezca a ciegas:
-  //   bit 0  la arquitectura Super-Twisting está elaborada (USE_STC != 0)
-  //   bit 1  la ley adaptiva está instanciada
-  // Ambos en cero hoy: la rama STC está dentro de un generate que no elabora
-  // y adaptive_law ni siquiera se instancia.
-  localparam [31:0] CAPS = 32'h00000000;
+  // firmware está corriendo en vez de suponerlo. Es el único registro de
+  // identificación que quedó: que conteste ST_OK es lo que le dice a la
+  // interfaz que del otro lado hay una placa que entiende estas tramas.
+  localparam [31:0] BUILD_ID = 32'h20260827;
 
   //------------------------------------------------------------------
   // Estados de la FSM de recepción (dominio clk_50)
@@ -432,12 +424,12 @@ module uart_rx_decoder (
             if (frame_op == OP_WRITE) begin
               case (frame_addr)
                 REG_CONFIG: begin
-                  // Sólo ocho bits son reales. Se guarda lo enmascarado y se
-                  // contesta eso mismo, así el anfitrión ve qué quedó.
-                  cfg_flags   <= {24'b0, frame_value[7:0]};
-                  cfg_toggle  <= ~cfg_toggle              ;
-                  resp_value  <= {24'b0, frame_value[7:0]};
-                  resp_status <= ST_OK                    ;
+                  // Sólo dieciséis bits son reales. Se guarda lo enmascarado y
+                  // se contesta eso mismo, así el anfitrión ve qué quedó.
+                  cfg_flags   <= {16'b0, frame_value[15:0]};
+                  cfg_toggle  <= ~cfg_toggle               ;
+                  resp_value  <= {16'b0, frame_value[15:0]};
+                  resp_status <= ST_OK                     ;
                 end
                 REG_STREAM: begin
                   // Los modos válidos son 0 a 7. Un valor mayor no se aplica:
@@ -478,16 +470,8 @@ module uart_rx_decoder (
                   resp_value  <= frame_value;
                   resp_status <= ST_OK      ;
                 end
-                REG_PROTO_VER: begin
-                  resp_value  <= PROTO_VERSION;
-                  resp_status <= ST_READ_ONLY ;
-                end
                 REG_BUILD_ID: begin
                   resp_value  <= BUILD_ID    ;
-                  resp_status <= ST_READ_ONLY;
-                end
-                REG_CAPS: begin
-                  resp_value  <= CAPS        ;
                   resp_status <= ST_READ_ONLY;
                 end
                 default: begin
@@ -521,17 +505,9 @@ module uart_rx_decoder (
                   resp_value  <= V_bus_ref;
                   resp_status <= ST_OK    ;
                 end
-                REG_PROTO_VER: begin
-                  resp_value  <= PROTO_VERSION;
-                  resp_status <= ST_OK        ;
-                end
                 REG_BUILD_ID: begin
                   resp_value  <= BUILD_ID;
                   resp_status <= ST_OK   ;
-                end
-                REG_CAPS: begin
-                  resp_value  <= CAPS ;
-                  resp_status <= ST_OK;
                 end
                 default: begin
                   resp_value  <= 32'b0      ;
@@ -602,8 +578,8 @@ module uart_rx_decoder (
     // El reset se atiende acá y no en el dominio de clk_50 porque este es el
     // registro que ve el control: si sólo se limpiara cfg_flags, la salida
     // seguiría entregando el valor viejo hasta la escritura siguiente.
-    if (~reset_n) control_config <= 8'b0;
-    else if (cfg_tog_sync ^ cfg_tog_prev) control_config <= cfg_flags[7:0];
+    if (~reset_n) control_config <= 16'b0;
+    else if (cfg_tog_sync ^ cfg_tog_prev) control_config <= cfg_flags[15:0];
   end
 
   // Un flanco en cualquier sentido del bit de aviso es una referencia nueva.

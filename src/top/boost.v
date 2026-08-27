@@ -153,7 +153,7 @@ module boost (
   wire signed [31:0] ibat_ref_display;
 
   // Configuración del control, escrita por la interfaz gráfica vía UART.
-  wire        [ 7:0] control_config;
+  wire        [15:0] control_config;
 
   // Señales de adquisición de datos
   wire        [11:0] adc_channel_1;

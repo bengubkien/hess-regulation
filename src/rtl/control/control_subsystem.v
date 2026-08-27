@@ -40,19 +40,25 @@
 //
 // @port      clk          	  - Entrada, Reloj para la lógica síncrona del control.
 // @port      reset_n    		  - Entrada, Reset principal del sistema.
-// @port      control_config    - Entrada, Bus de 8 bits con la configuración del control. Ya no viene de los
+// @port      control_config    - Entrada, Bus de 16 bits con la configuración del control. Ya no viene de los
 //                                switches: lo escribe la interfaz gráfica por UART (registro 0x00 del
 //                                decodificador). Los switches de la placa quedaron sólo para habilitar
 //                                las salidas PWM.
-//                                 control_config[0]: Selección de controlador (PI/STC);
-//                                                    sin uso mientras USE_STC = 0.
+//                                 control_config[0]: Selección de controlador (PI/STC).
 //                                 control_config[1]: Cascada del convertidor 1 (PI de tensión del bus).
 //                                                    En 0 el lazo de corriente toma la referencia externa.
 //                                 control_config[2]: Cascada del convertidor 2 (PI de tensión de los SC).
 //                                                    En 0 el lazo de corriente toma la referencia externa.
 //                                 control_config[3]: Habilitación de feedforward.
-//                                 control_config[6:4]: Sin uso.
+//                                 control_config[5:4]: Ley adaptiva por convertidor. Reservados: adaptive_law
+//                                                    está en el proyecto pero todavía no se instancia, así
+//                                                    que hoy no los lee nadie.
+//                                 control_config[6]: Sin uso.
 //                                 control_config[7]: Habilitación de gain-scheduling.
+//                                 control_config[15:8]: Libres. El bus se llevó a 16 bits antes de necesitar
+//                                                    el primero de ellos: cambiar el ancho del registro con
+//                                                    bitstreams ya en uso obliga a que la interfaz distinga
+//                                                    dos formatos, y esto lo evita de una vez.
 //
 // @portgroup Entradas de Señales Medidas
 // @port      i_sc, i_bat, v_sc, v_bat, v_bus - Entradas de 32 bits con las señales filtradas.
@@ -73,9 +79,9 @@
 
 module control_subsystem (
     // --- Entradas de Control y Reloj ---
-    input       clk,
-    input       reset_n,
-    input [7:0] control_config,
+    input        clk,
+    input        reset_n,
+    input [15:0] control_config,
 
     // --- Entradas de Señales Medidas ---
     input signed [31:0] i_sc,
@@ -113,34 +119,34 @@ module control_subsystem (
 
   //----------- Selección de arquitectura de control -----------
   //
-  // USE_STC = 0 deja fuera del diseño toda la rama super-twisting: sus módulos
-  // siguen en el proyecto y se siguen compilando y verificando por separado
-  // (tb_stc, tb_s_bat, tb_s_sc), pero no se instancian aquí. Volver a
-  // conectarla es poner este parámetro en 1.
+  // USE_STC = 1 elabora la rama super-twisting y la deja alcanzable desde la
+  // interfaz con control_config[0]. El parámetro sigue existiendo porque es el
+  // interruptor que saca la rama entera del diseño si hace falta volver a un
+  // bitstream sólo-PI: con 0, las expresiones `& ~stc_en` de los PI se
+  // simplifican solas y ningún módulo del STC ocupa lógica.
   //
-  // Motivo de la desconexión, mientras se termina de pulir la interfaz del PI:
-  //   1. SW[2] servía a la vez de selector del display y de selector de
-  //      controlador, así que mirar el convertidor 2 en el display cambiaba la
-  //      ley de control con la etapa de potencia en marcha. (Desde el traslado
-  //      de la configuración a la interfaz, el selector vive en
-  //      control_config[0] y ese acoplamiento ya no existe.)
-  //   2. Las superficies s_bat/s_sc toman las referencias externas directamente
+  // Quien cambie este parámetro tiene que cambiar dos cosas más:
+  //   - tb_control_subsystem.RUN_STC_SIM, que decide si el banco corre la
+  //     segunda simulación o la saltea.
+  //   - La interfaz gráfica, que ya no le pregunta a la placa qué contiene:
+  //     ofrece el selector de arquitectura siempre. Con USE_STC = 0 el bit
+  //     llega a lógica que no se elaboró y la placa lo acusa igual, así que
+  //     un bitstream sólo-PI hay que saberlo, no se detecta.
+  //
+  // Dos cosas que valían cuando la rama estaba desconectada siguen valiendo, y
+  // no las arregla este parámetro:
+  //   1. Las superficies s_bat/s_sc toman las referencias externas directamente
   //      y no pasan por el mux de cascada, de modo que control_config[1] y
-  //      control_config[2] no significan nada en modo STC.
-  //   3. El pasaje entre PI y STC no es sin salto: resetea el integrador de uno
-  //      y libera el otro con estado cero, sin dejar de conmutar.
-  //
-  // Nota para cuando se reconecte: el selector va en control_config[0], que ya
-  // está reservado para eso. No reutilizar los switches de la placa: los dos
-  // que quedan habilitan físicamente las salidas PWM y acoplar ambas funciones
-  // pondría la etapa de potencia detrás del mismo control que la ley de
-  // control.
-  localparam USE_STC = 0;
+  //      control_config[2] no significan nada en modo STC. La interfaz ya no
+  //      los manda cuando el selector está en STC.
+  //   2. El pasaje entre PI y STC no es sin salto: resetea el integrador de uno
+  //      y libera el otro con estado cero, sin dejar de conmutar. Hoy lo único
+  //      que lo contiene es el operador y los switches de PWM; el enclavamiento
+  //      que lo impide con la potencia energizada es trabajo aparte.
+  localparam USE_STC = 1;
 
   wire stc_en;
 
-  // Con USE_STC = 0 esto es una constante: las expresiones `& ~stc_en` de los PI
-  // se simplifican solas y control_config[0] queda sin conectar.
   assign stc_en = (USE_STC != 0) ? control_config[0] : 1'b0;
 
   //----------- Lógica Interna del Subsistema -----------
@@ -208,9 +214,13 @@ module control_subsystem (
   // --- ARQUITECTURA DE CONTROLADORES SUPER-TWISTING ---
   //====================================================================
   //
-  // Desconectada mientras USE_STC = 0 (ver el comentario del parámetro más
-  // arriba). Queda dentro de un generate en vez de comentada para que siga
-  // compilando y para que reconectarla sea un solo cambio.
+  // Elaborada con USE_STC = 1 (ver el comentario del parámetro más arriba).
+  // Queda dentro de un generate, y no descomentada, para que sacarla del
+  // diseño vuelva a ser un solo cambio.
+  //
+  // Las ganancias son constantes acá. Los registros 0x20-0x2F del decodificador
+  // están reservados para hacerlas escribibles desde la interfaz, que es lo que
+  // hace falta para sintonizar sin recompilar, pero todavía no se cablearon.
 
   generate
     if (USE_STC != 0) begin : g_stc
