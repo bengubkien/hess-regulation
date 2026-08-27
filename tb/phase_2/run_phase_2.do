@@ -14,6 +14,7 @@ vlog src/rtl/control/duty_cycle_calculator.v
 vlog src/rtl/utils/sqrt.v
 vlog src/rtl/control/stc/stc.v
 vlog src/rtl/control/stc/s_sc.v
+vlog src/rtl/control/stc/s_current.v
 
 # Compile testbenches
 vlog tb/phase_2/tb_pi_current.v
@@ -21,9 +22,10 @@ vlog tb/phase_2/tb_pi_voltage.v
 vlog tb/phase_2/tb_pi_gs_voltage.v
 vlog tb/phase_2/tb_duty_cycle_calculator.v
 vlog tb/phase_2/tb_stc.v
+vlog tb/phase_2/tb_stc_current.v
 
 # Run each testbench sequentially
-foreach tb {tb_pi_current tb_pi_voltage tb_pi_gs_voltage tb_duty_cycle_calculator tb_stc} {
+foreach tb {tb_pi_current tb_pi_voltage tb_pi_gs_voltage tb_duty_cycle_calculator tb_stc tb_stc_current} {
     echo "============================================="
     echo "  Running TB: $tb"
     echo "============================================="

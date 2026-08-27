@@ -13,12 +13,31 @@
 // @brief     Calcula la raíz cuadrada de un número de 32 bits en punto fijo.
 //
 // @details
-// Implementa un algoritmo de raíz cuadrada sin resta (non-restoring)
-// totalmente segmentado con una latencia de 28 ciclos de reloj.
+// Implementa un algoritmo de raíz cuadrada sin resta (non-restoring), ahora
+// puramente combinacional.
 //
-// @port      clk    - Entrada, Reloj del sistema.
-// @port      reset  - Entrada, Reset sincrónico ACTIVO EN ALTO.
-// @port      enb    - Entrada, Habilitación del pipeline.
+// Venía segmentado en 28 etapas, y avanzaba una etapa por ciclo del lazo de
+// control. Como ese lazo corre a 250 kHz, la latencia efectiva no eran 28
+// ciclos de reloj rápido sino 28 ciclos de 4 us: 112 us de retardo muerto
+// dentro del lazo. Medido en tb_stc_current, eso deja al Super-Twisting sin
+// ninguna ganancia utilizable, porque en 112 us la corriente del inductor ya
+// se movió más de 13 A y el control todavía no vio su propia acción.
+//
+// Quitar los registros es legítimo porque el algoritmo es de avance puro: cada
+// etapa lee sólo la anterior, así que sin registros queda un grafo
+// combinacional sin realimentación. Y el presupuesto de tiempo es enorme: hay
+// 4 us de período para un camino que sintetiza en el orden de cientos de
+// nanosegundos. La alternativa era llevar el pipeline al reloj de 82 MHz, que
+// obliga a cruzar dominios con un bus de 32 bits y a agregar un reloj a este
+// módulo y a los dos que lo contienen.
+//
+// Efecto secundario: stc.v ya no necesita sus tres cadenas de 28 registros de
+// 32 bits para alinear lambda y el signo con esta salida, lo que ahorra unos
+// 2700 flip-flops por instancia del controlador.
+//
+// @note Este archivo salió de HDL Coder y esta transformación se hizo encima.
+//       Regenerarlo desde Simulink la deshace.
+//
 // @port      din    - Entrada, 32-bit (sfix32_En20), Dato de entrada.
 // @port      dout   - Salida , 32-bit (sfix32_En20), Raíz cuadrada calculada.
 //======================================================================
@@ -26,16 +45,10 @@
 `timescale 1 ns / 1 ns
 
 module Sqrt
-          (clk,
-           reset,
-           enb,
-           din,
+          (din,
            dout);
 
 
-  input   clk;
-  input   reset;
-  input   enb;
   input   signed [31:0] din;  // sfix32_En20
   output  signed [31:0] dout;  // sfix32_En20
 
@@ -48,10 +61,10 @@ module Sqrt
   wire [3:0] root_0_temp0;  // ufix4
   wire [3:0] root_0_temp1;  // ufix4
   wire [3:0] Root_0;  // ufix4
-  reg [3:0] currentRoot1_p;  // ufix4
+  wire [3:0] currentRoot1_p;  // ufix4
   wire [7:0] Root_Square3_temp0;  // ufix8
   wire [7:0] Root_Square0;  // ufix8
-  reg [7:0] currentRoot_Square1_p;  // ufix8
+  wire [7:0] currentRoot_Square1_p;  // ufix8
   wire [1:0] constant_01;  // ufix2
   wire [9:0] prevRoot_Square_extend1;  // ufix10
   wire [1:0] constant_01_1;  // ufix2
@@ -60,14 +73,14 @@ module Sqrt
   wire [10:0] adder_1;  // ufix11
   wire [10:0] adder_2;  // ufix11
   wire [9:0] Root_Square4_temp1;  // ufix10
-  reg [63:0] resizedin1_p;  // ufix64
+  wire [63:0] resizedin1_p;  // ufix64
   wire [9:0] din_temp_1;  // ufix10
   wire cmp1;  // ufix1
   wire [4:0] Root_1;  // ufix5
-  reg [4:0] currentRoot2_p;  // ufix5
+  wire [4:0] currentRoot2_p;  // ufix5
   wire [9:0] Root_Square4_temp0;  // ufix10
   wire [9:0] Root_Square1;  // ufix10
-  reg [9:0] currentRoot_Square2_p;  // ufix10
+  wire [9:0] currentRoot_Square2_p;  // ufix10
   wire [1:0] constant_02;  // ufix2
   wire [11:0] prevRoot_Square_extend2;  // ufix12
   wire [1:0] constant_02_1;  // ufix2
@@ -76,14 +89,14 @@ module Sqrt
   wire [12:0] adder_4;  // ufix13
   wire [12:0] adder_5;  // ufix13
   wire [11:0] Root_Square5_temp1;  // ufix12
-  reg [63:0] resizedin2_p;  // ufix64
+  wire [63:0] resizedin2_p;  // ufix64
   wire [11:0] din_temp_2;  // ufix12
   wire cmp2;  // ufix1
   wire [5:0] Root_2;  // ufix6
-  reg [5:0] currentRoot3_p;  // ufix6
+  wire [5:0] currentRoot3_p;  // ufix6
   wire [11:0] Root_Square5_temp0;  // ufix12
   wire [11:0] Root_Square2;  // ufix12
-  reg [11:0] currentRoot_Square3_p;  // ufix12
+  wire [11:0] currentRoot_Square3_p;  // ufix12
   wire [1:0] constant_03;  // ufix2
   wire [13:0] prevRoot_Square_extend3;  // ufix14
   wire [1:0] constant_03_1;  // ufix2
@@ -92,14 +105,14 @@ module Sqrt
   wire [14:0] adder_7;  // ufix15
   wire [14:0] adder_8;  // ufix15
   wire [13:0] Root_Square6_temp1;  // ufix14
-  reg [63:0] resizedin3_p;  // ufix64
+  wire [63:0] resizedin3_p;  // ufix64
   wire [13:0] din_temp_3;  // ufix14
   wire cmp3;  // ufix1
   wire [6:0] Root_3;  // ufix7
-  reg [6:0] currentRoot4_p;  // ufix7
+  wire [6:0] currentRoot4_p;  // ufix7
   wire [13:0] Root_Square6_temp0;  // ufix14
   wire [13:0] Root_Square3;  // ufix14
-  reg [13:0] currentRoot_Square4_p;  // ufix14
+  wire [13:0] currentRoot_Square4_p;  // ufix14
   wire [1:0] constant_04;  // ufix2
   wire [15:0] prevRoot_Square_extend4;  // ufix16
   wire [1:0] constant_04_1;  // ufix2
@@ -108,14 +121,14 @@ module Sqrt
   wire [16:0] adder_10;  // ufix17
   wire [16:0] adder_11;  // ufix17
   wire [15:0] Root_Square7_temp1;  // ufix16
-  reg [63:0] resizedin4_p;  // ufix64
+  wire [63:0] resizedin4_p;  // ufix64
   wire [15:0] din_temp_4;  // ufix16
   wire cmp4;  // ufix1
   wire [7:0] Root_4;  // ufix8
-  reg [7:0] currentRoot5_p;  // ufix8
+  wire [7:0] currentRoot5_p;  // ufix8
   wire [15:0] Root_Square7_temp0;  // ufix16
   wire [15:0] Root_Square4;  // ufix16
-  reg [15:0] currentRoot_Square5_p;  // ufix16
+  wire [15:0] currentRoot_Square5_p;  // ufix16
   wire [1:0] constant_05;  // ufix2
   wire [17:0] prevRoot_Square_extend5;  // ufix18
   wire [1:0] constant_05_1;  // ufix2
@@ -124,14 +137,14 @@ module Sqrt
   wire [18:0] adder_13;  // ufix19
   wire [18:0] adder_14;  // ufix19
   wire [17:0] Root_Square8_temp1;  // ufix18
-  reg [63:0] resizedin5_p;  // ufix64
+  wire [63:0] resizedin5_p;  // ufix64
   wire [17:0] din_temp_5;  // ufix18
   wire cmp5;  // ufix1
   wire [8:0] Root_5;  // ufix9
-  reg [8:0] currentRoot6_p;  // ufix9
+  wire [8:0] currentRoot6_p;  // ufix9
   wire [17:0] Root_Square8_temp0;  // ufix18
   wire [17:0] Root_Square5;  // ufix18
-  reg [17:0] currentRoot_Square6_p;  // ufix18
+  wire [17:0] currentRoot_Square6_p;  // ufix18
   wire [1:0] constant_06;  // ufix2
   wire [19:0] prevRoot_Square_extend6;  // ufix20
   wire [1:0] constant_06_1;  // ufix2
@@ -140,14 +153,14 @@ module Sqrt
   wire [20:0] adder_16;  // ufix21
   wire [20:0] adder_17;  // ufix21
   wire [19:0] Root_Square9_temp1;  // ufix20
-  reg [63:0] resizedin6_p;  // ufix64
+  wire [63:0] resizedin6_p;  // ufix64
   wire [19:0] din_temp_6;  // ufix20
   wire cmp6;  // ufix1
   wire [9:0] Root_6;  // ufix10
-  reg [9:0] currentRoot7_p;  // ufix10
+  wire [9:0] currentRoot7_p;  // ufix10
   wire [19:0] Root_Square9_temp0;  // ufix20
   wire [19:0] Root_Square6;  // ufix20
-  reg [19:0] currentRoot_Square7_p;  // ufix20
+  wire [19:0] currentRoot_Square7_p;  // ufix20
   wire [1:0] constant_07;  // ufix2
   wire [21:0] prevRoot_Square_extend7;  // ufix22
   wire [1:0] constant_07_1;  // ufix2
@@ -156,14 +169,14 @@ module Sqrt
   wire [22:0] adder_19;  // ufix23
   wire [22:0] adder_20;  // ufix23
   wire [21:0] Root_Square10_temp1;  // ufix22
-  reg [63:0] resizedin7_p;  // ufix64
+  wire [63:0] resizedin7_p;  // ufix64
   wire [21:0] din_temp_7;  // ufix22
   wire cmp7;  // ufix1
   wire [10:0] Root_7;  // ufix11
-  reg [10:0] currentRoot8_p;  // ufix11
+  wire [10:0] currentRoot8_p;  // ufix11
   wire [21:0] Root_Square10_temp0;  // ufix22
   wire [21:0] Root_Square7;  // ufix22
-  reg [21:0] currentRoot_Square8_p;  // ufix22
+  wire [21:0] currentRoot_Square8_p;  // ufix22
   wire [1:0] constant_08;  // ufix2
   wire [23:0] prevRoot_Square_extend8;  // ufix24
   wire [1:0] constant_08_1;  // ufix2
@@ -172,14 +185,14 @@ module Sqrt
   wire [24:0] adder_22;  // ufix25
   wire [24:0] adder_23;  // ufix25
   wire [23:0] Root_Square11_temp1;  // ufix24
-  reg [63:0] resizedin8_p;  // ufix64
+  wire [63:0] resizedin8_p;  // ufix64
   wire [23:0] din_temp_8;  // ufix24
   wire cmp8;  // ufix1
   wire [11:0] Root_8;  // ufix12
-  reg [11:0] currentRoot9_p;  // ufix12
+  wire [11:0] currentRoot9_p;  // ufix12
   wire [23:0] Root_Square11_temp0;  // ufix24
   wire [23:0] Root_Square8;  // ufix24
-  reg [23:0] currentRoot_Square9_p;  // ufix24
+  wire [23:0] currentRoot_Square9_p;  // ufix24
   wire [1:0] constant_09;  // ufix2
   wire [25:0] prevRoot_Square_extend9;  // ufix26
   wire [1:0] constant_09_1;  // ufix2
@@ -188,14 +201,14 @@ module Sqrt
   wire [26:0] adder_25;  // ufix27
   wire [26:0] adder_26;  // ufix27
   wire [25:0] Root_Square12_temp1;  // ufix26
-  reg [63:0] resizedin9_p;  // ufix64
+  wire [63:0] resizedin9_p;  // ufix64
   wire [25:0] din_temp_9;  // ufix26
   wire cmp9;  // ufix1
   wire [12:0] Root_9;  // ufix13
-  reg [12:0] currentRoot10_p;  // ufix13
+  wire [12:0] currentRoot10_p;  // ufix13
   wire [25:0] Root_Square12_temp0;  // ufix26
   wire [25:0] Root_Square9;  // ufix26
-  reg [25:0] currentRoot_Square10_p;  // ufix26
+  wire [25:0] currentRoot_Square10_p;  // ufix26
   wire [1:0] constant_010;  // ufix2
   wire [27:0] prevRoot_Square_extend10;  // ufix28
   wire [1:0] constant_010_1;  // ufix2
@@ -204,14 +217,14 @@ module Sqrt
   wire [28:0] adder_28;  // ufix29
   wire [28:0] adder_29;  // ufix29
   wire [27:0] Root_Square13_temp1;  // ufix28
-  reg [63:0] resizedin10_p;  // ufix64
+  wire [63:0] resizedin10_p;  // ufix64
   wire [27:0] din_temp_10;  // ufix28
   wire cmp10;  // ufix1
   wire [13:0] Root_10;  // ufix14
-  reg [13:0] currentRoot11_p;  // ufix14
+  wire [13:0] currentRoot11_p;  // ufix14
   wire [27:0] Root_Square13_temp0;  // ufix28
   wire [27:0] Root_Square10;  // ufix28
-  reg [27:0] currentRoot_Square11_p;  // ufix28
+  wire [27:0] currentRoot_Square11_p;  // ufix28
   wire [1:0] constant_011;  // ufix2
   wire [29:0] prevRoot_Square_extend11;  // ufix30
   wire [1:0] constant_011_1;  // ufix2
@@ -220,14 +233,14 @@ module Sqrt
   wire [30:0] adder_31;  // ufix31
   wire [30:0] adder_32;  // ufix31
   wire [29:0] Root_Square14_temp1;  // ufix30
-  reg [63:0] resizedin11_p;  // ufix64
+  wire [63:0] resizedin11_p;  // ufix64
   wire [29:0] din_temp_11;  // ufix30
   wire cmp11;  // ufix1
   wire [14:0] Root_11;  // ufix15
-  reg [14:0] currentRoot12_p;  // ufix15
+  wire [14:0] currentRoot12_p;  // ufix15
   wire [29:0] Root_Square14_temp0;  // ufix30
   wire [29:0] Root_Square11;  // ufix30
-  reg [29:0] currentRoot_Square12_p;  // ufix30
+  wire [29:0] currentRoot_Square12_p;  // ufix30
   wire [1:0] constant_012;  // ufix2
   wire [31:0] prevRoot_Square_extend12;  // ufix32
   wire [1:0] constant_012_1;  // ufix2
@@ -236,14 +249,14 @@ module Sqrt
   wire [32:0] adder_34;  // ufix33
   wire [32:0] adder_35;  // ufix33
   wire [31:0] Root_Square15_temp1;  // ufix32
-  reg [63:0] resizedin12_p;  // ufix64
+  wire [63:0] resizedin12_p;  // ufix64
   wire [31:0] din_temp_12;  // ufix32
   wire cmp12;  // ufix1
   wire [15:0] Root_12;  // ufix16
-  reg [15:0] currentRoot13_p;  // ufix16
+  wire [15:0] currentRoot13_p;  // ufix16
   wire [31:0] Root_Square15_temp0;  // ufix32
   wire [31:0] Root_Square12;  // ufix32
-  reg [31:0] currentRoot_Square13_p;  // ufix32
+  wire [31:0] currentRoot_Square13_p;  // ufix32
   wire [1:0] constant_013;  // ufix2
   wire [33:0] prevRoot_Square_extend13;  // ufix34
   wire [1:0] constant_013_1;  // ufix2
@@ -252,14 +265,14 @@ module Sqrt
   wire [34:0] adder_37;  // ufix35
   wire [34:0] adder_38;  // ufix35
   wire [33:0] Root_Square16_temp1;  // ufix34
-  reg [63:0] resizedin13_p;  // ufix64
+  wire [63:0] resizedin13_p;  // ufix64
   wire [33:0] din_temp_13;  // ufix34
   wire cmp13;  // ufix1
   wire [16:0] Root_13;  // ufix17
-  reg [16:0] currentRoot14_p;  // ufix17
+  wire [16:0] currentRoot14_p;  // ufix17
   wire [33:0] Root_Square16_temp0;  // ufix34
   wire [33:0] Root_Square13;  // ufix34
-  reg [33:0] currentRoot_Square14_p;  // ufix34
+  wire [33:0] currentRoot_Square14_p;  // ufix34
   wire [1:0] constant_014;  // ufix2
   wire [35:0] prevRoot_Square_extend14;  // ufix36
   wire [1:0] constant_014_1;  // ufix2
@@ -268,14 +281,14 @@ module Sqrt
   wire [36:0] adder_40;  // ufix37
   wire [36:0] adder_41;  // ufix37
   wire [35:0] Root_Square17_temp1;  // ufix36
-  reg [63:0] resizedin14_p;  // ufix64
+  wire [63:0] resizedin14_p;  // ufix64
   wire [35:0] din_temp_14;  // ufix36
   wire cmp14;  // ufix1
   wire [17:0] Root_14;  // ufix18
-  reg [17:0] currentRoot15_p;  // ufix18
+  wire [17:0] currentRoot15_p;  // ufix18
   wire [35:0] Root_Square17_temp0;  // ufix36
   wire [35:0] Root_Square14;  // ufix36
-  reg [35:0] currentRoot_Square15_p;  // ufix36
+  wire [35:0] currentRoot_Square15_p;  // ufix36
   wire [1:0] constant_015;  // ufix2
   wire [37:0] prevRoot_Square_extend15;  // ufix38
   wire [1:0] constant_015_1;  // ufix2
@@ -284,14 +297,14 @@ module Sqrt
   wire [38:0] adder_43;  // ufix39
   wire [38:0] adder_44;  // ufix39
   wire [37:0] Root_Square18_temp1;  // ufix38
-  reg [63:0] resizedin15_p;  // ufix64
+  wire [63:0] resizedin15_p;  // ufix64
   wire [37:0] din_temp_15;  // ufix38
   wire cmp15;  // ufix1
   wire [18:0] Root_15;  // ufix19
-  reg [18:0] currentRoot16_p;  // ufix19
+  wire [18:0] currentRoot16_p;  // ufix19
   wire [37:0] Root_Square18_temp0;  // ufix38
   wire [37:0] Root_Square15;  // ufix38
-  reg [37:0] currentRoot_Square16_p;  // ufix38
+  wire [37:0] currentRoot_Square16_p;  // ufix38
   wire [1:0] constant_016;  // ufix2
   wire [39:0] prevRoot_Square_extend16;  // ufix40
   wire [1:0] constant_016_1;  // ufix2
@@ -300,14 +313,14 @@ module Sqrt
   wire [40:0] adder_46;  // ufix41
   wire [40:0] adder_47;  // ufix41
   wire [39:0] Root_Square19_temp1;  // ufix40
-  reg [63:0] resizedin16_p;  // ufix64
+  wire [63:0] resizedin16_p;  // ufix64
   wire [39:0] din_temp_16;  // ufix40
   wire cmp16;  // ufix1
   wire [19:0] Root_16;  // ufix20
-  reg [19:0] currentRoot17_p;  // ufix20
+  wire [19:0] currentRoot17_p;  // ufix20
   wire [39:0] Root_Square19_temp0;  // ufix40
   wire [39:0] Root_Square16;  // ufix40
-  reg [39:0] currentRoot_Square17_p;  // ufix40
+  wire [39:0] currentRoot_Square17_p;  // ufix40
   wire [1:0] constant_017;  // ufix2
   wire [41:0] prevRoot_Square_extend17;  // ufix42
   wire [1:0] constant_017_1;  // ufix2
@@ -316,14 +329,14 @@ module Sqrt
   wire [42:0] adder_49;  // ufix43
   wire [42:0] adder_50;  // ufix43
   wire [41:0] Root_Square20_temp1;  // ufix42
-  reg [63:0] resizedin17_p;  // ufix64
+  wire [63:0] resizedin17_p;  // ufix64
   wire [41:0] din_temp_17;  // ufix42
   wire cmp17;  // ufix1
   wire [20:0] Root_17;  // ufix21
-  reg [20:0] currentRoot18_p;  // ufix21
+  wire [20:0] currentRoot18_p;  // ufix21
   wire [41:0] Root_Square20_temp0;  // ufix42
   wire [41:0] Root_Square17;  // ufix42
-  reg [41:0] currentRoot_Square18_p;  // ufix42
+  wire [41:0] currentRoot_Square18_p;  // ufix42
   wire [1:0] constant_018;  // ufix2
   wire [43:0] prevRoot_Square_extend18;  // ufix44
   wire [1:0] constant_018_1;  // ufix2
@@ -332,14 +345,14 @@ module Sqrt
   wire [44:0] adder_52;  // ufix45
   wire [44:0] adder_53;  // ufix45
   wire [43:0] Root_Square21_temp1;  // ufix44
-  reg [63:0] resizedin18_p;  // ufix64
+  wire [63:0] resizedin18_p;  // ufix64
   wire [43:0] din_temp_18;  // ufix44
   wire cmp18;  // ufix1
   wire [21:0] Root_18;  // ufix22
-  reg [21:0] currentRoot19_p;  // ufix22
+  wire [21:0] currentRoot19_p;  // ufix22
   wire [43:0] Root_Square21_temp0;  // ufix44
   wire [43:0] Root_Square18;  // ufix44
-  reg [43:0] currentRoot_Square19_p;  // ufix44
+  wire [43:0] currentRoot_Square19_p;  // ufix44
   wire [1:0] constant_019;  // ufix2
   wire [45:0] prevRoot_Square_extend19;  // ufix46
   wire [1:0] constant_019_1;  // ufix2
@@ -348,14 +361,14 @@ module Sqrt
   wire [46:0] adder_55;  // ufix47
   wire [46:0] adder_56;  // ufix47
   wire [45:0] Root_Square22_temp1;  // ufix46
-  reg [63:0] resizedin19_p;  // ufix64
+  wire [63:0] resizedin19_p;  // ufix64
   wire [45:0] din_temp_19;  // ufix46
   wire cmp19;  // ufix1
   wire [22:0] Root_19;  // ufix23
-  reg [22:0] currentRoot20_p;  // ufix23
+  wire [22:0] currentRoot20_p;  // ufix23
   wire [45:0] Root_Square22_temp0;  // ufix46
   wire [45:0] Root_Square19;  // ufix46
-  reg [45:0] currentRoot_Square20_p;  // ufix46
+  wire [45:0] currentRoot_Square20_p;  // ufix46
   wire [1:0] constant_020;  // ufix2
   wire [47:0] prevRoot_Square_extend20;  // ufix48
   wire [1:0] constant_020_1;  // ufix2
@@ -364,14 +377,14 @@ module Sqrt
   wire [48:0] adder_58;  // ufix49
   wire [48:0] adder_59;  // ufix49
   wire [47:0] Root_Square23_temp1;  // ufix48
-  reg [63:0] resizedin20_p;  // ufix64
+  wire [63:0] resizedin20_p;  // ufix64
   wire [47:0] din_temp_20;  // ufix48
   wire cmp20;  // ufix1
   wire [23:0] Root_20;  // ufix24
-  reg [23:0] currentRoot21_p;  // ufix24
+  wire [23:0] currentRoot21_p;  // ufix24
   wire [47:0] Root_Square23_temp0;  // ufix48
   wire [47:0] Root_Square20;  // ufix48
-  reg [47:0] currentRoot_Square21_p;  // ufix48
+  wire [47:0] currentRoot_Square21_p;  // ufix48
   wire [1:0] constant_021;  // ufix2
   wire [49:0] prevRoot_Square_extend21;  // ufix50
   wire [1:0] constant_021_1;  // ufix2
@@ -380,14 +393,14 @@ module Sqrt
   wire [50:0] adder_61;  // ufix51
   wire [50:0] adder_62;  // ufix51
   wire [49:0] Root_Square24_temp1;  // ufix50
-  reg [63:0] resizedin21_p;  // ufix64
+  wire [63:0] resizedin21_p;  // ufix64
   wire [49:0] din_temp_21;  // ufix50
   wire cmp21;  // ufix1
   wire [24:0] Root_21;  // ufix25
-  reg [24:0] currentRoot22_p;  // ufix25
+  wire [24:0] currentRoot22_p;  // ufix25
   wire [49:0] Root_Square24_temp0;  // ufix50
   wire [49:0] Root_Square21;  // ufix50
-  reg [49:0] currentRoot_Square22_p;  // ufix50
+  wire [49:0] currentRoot_Square22_p;  // ufix50
   wire [1:0] constant_022;  // ufix2
   wire [51:0] prevRoot_Square_extend22;  // ufix52
   wire [1:0] constant_022_1;  // ufix2
@@ -396,14 +409,14 @@ module Sqrt
   wire [52:0] adder_64;  // ufix53
   wire [52:0] adder_65;  // ufix53
   wire [51:0] Root_Square25_temp1;  // ufix52
-  reg [63:0] resizedin22_p;  // ufix64
+  wire [63:0] resizedin22_p;  // ufix64
   wire [51:0] din_temp_22;  // ufix52
   wire cmp22;  // ufix1
   wire [25:0] Root_22;  // ufix26
-  reg [25:0] currentRoot23_p;  // ufix26
+  wire [25:0] currentRoot23_p;  // ufix26
   wire [51:0] Root_Square25_temp0;  // ufix52
   wire [51:0] Root_Square22;  // ufix52
-  reg [51:0] currentRoot_Square23_p;  // ufix52
+  wire [51:0] currentRoot_Square23_p;  // ufix52
   wire [1:0] constant_023;  // ufix2
   wire [53:0] prevRoot_Square_extend23;  // ufix54
   wire [1:0] constant_023_1;  // ufix2
@@ -412,14 +425,14 @@ module Sqrt
   wire [54:0] adder_67;  // ufix55
   wire [54:0] adder_68;  // ufix55
   wire [53:0] Root_Square26_temp1;  // ufix54
-  reg [63:0] resizedin23_p;  // ufix64
+  wire [63:0] resizedin23_p;  // ufix64
   wire [53:0] din_temp_23;  // ufix54
   wire cmp23;  // ufix1
   wire [26:0] Root_23;  // ufix27
-  reg [26:0] currentRoot24_p;  // ufix27
+  wire [26:0] currentRoot24_p;  // ufix27
   wire [53:0] Root_Square26_temp0;  // ufix54
   wire [53:0] Root_Square23;  // ufix54
-  reg [53:0] currentRoot_Square24_p;  // ufix54
+  wire [53:0] currentRoot_Square24_p;  // ufix54
   wire [1:0] constant_024;  // ufix2
   wire [55:0] prevRoot_Square_extend24;  // ufix56
   wire [1:0] constant_024_1;  // ufix2
@@ -428,14 +441,14 @@ module Sqrt
   wire [56:0] adder_70;  // ufix57
   wire [56:0] adder_71;  // ufix57
   wire [55:0] Root_Square27_temp1;  // ufix56
-  reg [63:0] resizedin24_p;  // ufix64
+  wire [63:0] resizedin24_p;  // ufix64
   wire [55:0] din_temp_24;  // ufix56
   wire cmp24;  // ufix1
   wire [27:0] Root_24;  // ufix28
-  reg [27:0] currentRoot25_p;  // ufix28
+  wire [27:0] currentRoot25_p;  // ufix28
   wire [55:0] Root_Square27_temp0;  // ufix56
   wire [55:0] Root_Square24;  // ufix56
-  reg [55:0] currentRoot_Square25_p;  // ufix56
+  wire [55:0] currentRoot_Square25_p;  // ufix56
   wire [1:0] constant_025;  // ufix2
   wire [57:0] prevRoot_Square_extend25;  // ufix58
   wire [1:0] constant_025_1;  // ufix2
@@ -444,17 +457,13 @@ module Sqrt
   wire [58:0] adder_73;  // ufix59
   wire [58:0] adder_74;  // ufix59
   wire [57:0] Root_Square28_temp1;  // ufix58
-  reg [63:0] resizedin25_p;  // ufix64
+  wire [63:0] resizedin25_p;  // ufix64
   wire [57:0] din_temp_25;  // ufix58
   wire cmp25;  // ufix1
   wire [28:0] Root_25;  // ufix29
-  reg [28:0] currentRoot26_p;  // ufix29
-  reg [28:0] prevRoot_p2_reg [0:1];  // ufix29 [2]
-  wire [28:0] prevRoot_p2_reg_next [0:1];  // ufix29 [2]
+  wire [28:0] currentRoot26_p;  // ufix29
   wire [28:0] prevRoot_p_2;  // ufix29
   wire signed [31:0] outdata_1;  // sfix32_En20
-  reg signed [31:0] prevRoot_p2_t_0_0;  // int32
-  reg signed [31:0] prevRoot_p2_t_1;  // int32
 
   // Sqrt Implementation using Shift
 
@@ -477,34 +486,14 @@ module Sqrt
   assign Root_0 = (cmp0 == 1'b0 ? root_0_temp0 :
               root_0_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_process
-      if (reset == 1'b1) begin
-        currentRoot1_p <= 4'b0000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot1_p <= Root_0;
-        end
-      end
-    end
+  assign currentRoot1_p = Root_0;
 
   assign Root_Square3_temp0 = 8'b00000000;
 
   assign Root_Square0 = (cmp0 == 1'b0 ? Root_Square3_temp0 :
               Root_Square3_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_process
-      if (reset == 1'b1) begin
-        currentRoot_Square1_p <= 8'b00000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square1_p <= Root_Square0;
-        end
-      end
-    end
+  assign currentRoot_Square1_p = Root_Square0;
 
   assign constant_01 = 2'b01;
 
@@ -520,17 +509,7 @@ module Sqrt
   assign Root_Square4_temp1 = (adder_add_temp[10] != 1'b0 ? 10'b1111111111 :
               adder_add_temp[9:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_process
-      if (reset == 1'b1) begin
-        resizedin1_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin1_p <= resizedin_temp;
-        end
-      end
-    end
+  assign resizedin1_p = resizedin_temp;
 
   assign din_temp_1 = resizedin1_p[57:48];
 
@@ -538,34 +517,14 @@ module Sqrt
 
   assign Root_1 = {currentRoot1_p, cmp1};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_1_process
-      if (reset == 1'b1) begin
-        currentRoot2_p <= 5'b00000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot2_p <= Root_1;
-        end
-      end
-    end
+  assign currentRoot2_p = Root_1;
 
   assign Root_Square4_temp0 = {currentRoot_Square1_p, constant_01_1};
 
   assign Root_Square1 = (cmp1 == 1'b0 ? Root_Square4_temp0 :
               Root_Square4_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_1_process
-      if (reset == 1'b1) begin
-        currentRoot_Square2_p <= 10'b0000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square2_p <= Root_Square1;
-        end
-      end
-    end
+  assign currentRoot_Square2_p = Root_Square1;
 
   assign constant_02 = 2'b01;
 
@@ -581,17 +540,7 @@ module Sqrt
   assign Root_Square5_temp1 = (adder_add_temp_1[12] != 1'b0 ? 12'b111111111111 :
               adder_add_temp_1[11:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_1_process
-      if (reset == 1'b1) begin
-        resizedin2_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin2_p <= resizedin1_p;
-        end
-      end
-    end
+  assign resizedin2_p = resizedin1_p;
 
   assign din_temp_2 = resizedin2_p[57:46];
 
@@ -599,34 +548,14 @@ module Sqrt
 
   assign Root_2 = {currentRoot2_p, cmp2};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_2_process
-      if (reset == 1'b1) begin
-        currentRoot3_p <= 6'b000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot3_p <= Root_2;
-        end
-      end
-    end
+  assign currentRoot3_p = Root_2;
 
   assign Root_Square5_temp0 = {currentRoot_Square2_p, constant_02_1};
 
   assign Root_Square2 = (cmp2 == 1'b0 ? Root_Square5_temp0 :
               Root_Square5_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_2_process
-      if (reset == 1'b1) begin
-        currentRoot_Square3_p <= 12'b000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square3_p <= Root_Square2;
-        end
-      end
-    end
+  assign currentRoot_Square3_p = Root_Square2;
 
   assign constant_03 = 2'b01;
 
@@ -642,17 +571,7 @@ module Sqrt
   assign Root_Square6_temp1 = (adder_add_temp_2[14] != 1'b0 ? 14'b11111111111111 :
               adder_add_temp_2[13:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_2_process
-      if (reset == 1'b1) begin
-        resizedin3_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin3_p <= resizedin2_p;
-        end
-      end
-    end
+  assign resizedin3_p = resizedin2_p;
 
   assign din_temp_3 = resizedin3_p[57:44];
 
@@ -660,34 +579,14 @@ module Sqrt
 
   assign Root_3 = {currentRoot3_p, cmp3};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_3_process
-      if (reset == 1'b1) begin
-        currentRoot4_p <= 7'b0000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot4_p <= Root_3;
-        end
-      end
-    end
+  assign currentRoot4_p = Root_3;
 
   assign Root_Square6_temp0 = {currentRoot_Square3_p, constant_03_1};
 
   assign Root_Square3 = (cmp3 == 1'b0 ? Root_Square6_temp0 :
               Root_Square6_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_3_process
-      if (reset == 1'b1) begin
-        currentRoot_Square4_p <= 14'b00000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square4_p <= Root_Square3;
-        end
-      end
-    end
+  assign currentRoot_Square4_p = Root_Square3;
 
   assign constant_04 = 2'b01;
 
@@ -703,17 +602,7 @@ module Sqrt
   assign Root_Square7_temp1 = (adder_add_temp_3[16] != 1'b0 ? 16'b1111111111111111 :
               adder_add_temp_3[15:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_3_process
-      if (reset == 1'b1) begin
-        resizedin4_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin4_p <= resizedin3_p;
-        end
-      end
-    end
+  assign resizedin4_p = resizedin3_p;
 
   assign din_temp_4 = resizedin4_p[57:42];
 
@@ -721,34 +610,14 @@ module Sqrt
 
   assign Root_4 = {currentRoot4_p, cmp4};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_4_process
-      if (reset == 1'b1) begin
-        currentRoot5_p <= 8'b00000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot5_p <= Root_4;
-        end
-      end
-    end
+  assign currentRoot5_p = Root_4;
 
   assign Root_Square7_temp0 = {currentRoot_Square4_p, constant_04_1};
 
   assign Root_Square4 = (cmp4 == 1'b0 ? Root_Square7_temp0 :
               Root_Square7_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_4_process
-      if (reset == 1'b1) begin
-        currentRoot_Square5_p <= 16'b0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square5_p <= Root_Square4;
-        end
-      end
-    end
+  assign currentRoot_Square5_p = Root_Square4;
 
   assign constant_05 = 2'b01;
 
@@ -764,17 +633,7 @@ module Sqrt
   assign Root_Square8_temp1 = (adder_add_temp_4[18] != 1'b0 ? 18'b111111111111111111 :
               adder_add_temp_4[17:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_4_process
-      if (reset == 1'b1) begin
-        resizedin5_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin5_p <= resizedin4_p;
-        end
-      end
-    end
+  assign resizedin5_p = resizedin4_p;
 
   assign din_temp_5 = resizedin5_p[57:40];
 
@@ -782,34 +641,14 @@ module Sqrt
 
   assign Root_5 = {currentRoot5_p, cmp5};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_5_process
-      if (reset == 1'b1) begin
-        currentRoot6_p <= 9'b000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot6_p <= Root_5;
-        end
-      end
-    end
+  assign currentRoot6_p = Root_5;
 
   assign Root_Square8_temp0 = {currentRoot_Square5_p, constant_05_1};
 
   assign Root_Square5 = (cmp5 == 1'b0 ? Root_Square8_temp0 :
               Root_Square8_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_5_process
-      if (reset == 1'b1) begin
-        currentRoot_Square6_p <= 18'b000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square6_p <= Root_Square5;
-        end
-      end
-    end
+  assign currentRoot_Square6_p = Root_Square5;
 
   assign constant_06 = 2'b01;
 
@@ -825,17 +664,7 @@ module Sqrt
   assign Root_Square9_temp1 = (adder_add_temp_5[20] != 1'b0 ? 20'b11111111111111111111 :
               adder_add_temp_5[19:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_5_process
-      if (reset == 1'b1) begin
-        resizedin6_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin6_p <= resizedin5_p;
-        end
-      end
-    end
+  assign resizedin6_p = resizedin5_p;
 
   assign din_temp_6 = resizedin6_p[57:38];
 
@@ -843,34 +672,14 @@ module Sqrt
 
   assign Root_6 = {currentRoot6_p, cmp6};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_6_process
-      if (reset == 1'b1) begin
-        currentRoot7_p <= 10'b0000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot7_p <= Root_6;
-        end
-      end
-    end
+  assign currentRoot7_p = Root_6;
 
   assign Root_Square9_temp0 = {currentRoot_Square6_p, constant_06_1};
 
   assign Root_Square6 = (cmp6 == 1'b0 ? Root_Square9_temp0 :
               Root_Square9_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_6_process
-      if (reset == 1'b1) begin
-        currentRoot_Square7_p <= 20'b00000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square7_p <= Root_Square6;
-        end
-      end
-    end
+  assign currentRoot_Square7_p = Root_Square6;
 
   assign constant_07 = 2'b01;
 
@@ -886,17 +695,7 @@ module Sqrt
   assign Root_Square10_temp1 = (adder_add_temp_6[22] != 1'b0 ? 22'b1111111111111111111111 :
               adder_add_temp_6[21:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_6_process
-      if (reset == 1'b1) begin
-        resizedin7_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin7_p <= resizedin6_p;
-        end
-      end
-    end
+  assign resizedin7_p = resizedin6_p;
 
   assign din_temp_7 = resizedin7_p[57:36];
 
@@ -904,34 +703,14 @@ module Sqrt
 
   assign Root_7 = {currentRoot7_p, cmp7};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_7_process
-      if (reset == 1'b1) begin
-        currentRoot8_p <= 11'b00000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot8_p <= Root_7;
-        end
-      end
-    end
+  assign currentRoot8_p = Root_7;
 
   assign Root_Square10_temp0 = {currentRoot_Square7_p, constant_07_1};
 
   assign Root_Square7 = (cmp7 == 1'b0 ? Root_Square10_temp0 :
               Root_Square10_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_7_process
-      if (reset == 1'b1) begin
-        currentRoot_Square8_p <= 22'b0000000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square8_p <= Root_Square7;
-        end
-      end
-    end
+  assign currentRoot_Square8_p = Root_Square7;
 
   assign constant_08 = 2'b01;
 
@@ -947,17 +726,7 @@ module Sqrt
   assign Root_Square11_temp1 = (adder_add_temp_7[24] != 1'b0 ? 24'b111111111111111111111111 :
               adder_add_temp_7[23:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_7_process
-      if (reset == 1'b1) begin
-        resizedin8_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin8_p <= resizedin7_p;
-        end
-      end
-    end
+  assign resizedin8_p = resizedin7_p;
 
   assign din_temp_8 = resizedin8_p[57:34];
 
@@ -965,34 +734,14 @@ module Sqrt
 
   assign Root_8 = {currentRoot8_p, cmp8};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_8_process
-      if (reset == 1'b1) begin
-        currentRoot9_p <= 12'b000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot9_p <= Root_8;
-        end
-      end
-    end
+  assign currentRoot9_p = Root_8;
 
   assign Root_Square11_temp0 = {currentRoot_Square8_p, constant_08_1};
 
   assign Root_Square8 = (cmp8 == 1'b0 ? Root_Square11_temp0 :
               Root_Square11_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_8_process
-      if (reset == 1'b1) begin
-        currentRoot_Square9_p <= 24'b000000000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square9_p <= Root_Square8;
-        end
-      end
-    end
+  assign currentRoot_Square9_p = Root_Square8;
 
   assign constant_09 = 2'b01;
 
@@ -1008,17 +757,7 @@ module Sqrt
   assign Root_Square12_temp1 = (adder_add_temp_8[26] != 1'b0 ? 26'b11111111111111111111111111 :
               adder_add_temp_8[25:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_8_process
-      if (reset == 1'b1) begin
-        resizedin9_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin9_p <= resizedin8_p;
-        end
-      end
-    end
+  assign resizedin9_p = resizedin8_p;
 
   assign din_temp_9 = resizedin9_p[57:32];
 
@@ -1026,34 +765,14 @@ module Sqrt
 
   assign Root_9 = {currentRoot9_p, cmp9};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_9_process
-      if (reset == 1'b1) begin
-        currentRoot10_p <= 13'b0000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot10_p <= Root_9;
-        end
-      end
-    end
+  assign currentRoot10_p = Root_9;
 
   assign Root_Square12_temp0 = {currentRoot_Square9_p, constant_09_1};
 
   assign Root_Square9 = (cmp9 == 1'b0 ? Root_Square12_temp0 :
               Root_Square12_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_9_process
-      if (reset == 1'b1) begin
-        currentRoot_Square10_p <= 26'b00000000000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square10_p <= Root_Square9;
-        end
-      end
-    end
+  assign currentRoot_Square10_p = Root_Square9;
 
   assign constant_010 = 2'b01;
 
@@ -1069,17 +788,7 @@ module Sqrt
   assign Root_Square13_temp1 = (adder_add_temp_9[28] != 1'b0 ? 28'b1111111111111111111111111111 :
               adder_add_temp_9[27:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_9_process
-      if (reset == 1'b1) begin
-        resizedin10_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin10_p <= resizedin9_p;
-        end
-      end
-    end
+  assign resizedin10_p = resizedin9_p;
 
   assign din_temp_10 = resizedin10_p[57:30];
 
@@ -1087,34 +796,14 @@ module Sqrt
 
   assign Root_10 = {currentRoot10_p, cmp10};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_10_process
-      if (reset == 1'b1) begin
-        currentRoot11_p <= 14'b00000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot11_p <= Root_10;
-        end
-      end
-    end
+  assign currentRoot11_p = Root_10;
 
   assign Root_Square13_temp0 = {currentRoot_Square10_p, constant_010_1};
 
   assign Root_Square10 = (cmp10 == 1'b0 ? Root_Square13_temp0 :
               Root_Square13_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_10_process
-      if (reset == 1'b1) begin
-        currentRoot_Square11_p <= 28'b0000000000000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square11_p <= Root_Square10;
-        end
-      end
-    end
+  assign currentRoot_Square11_p = Root_Square10;
 
   assign constant_011 = 2'b01;
 
@@ -1130,17 +819,7 @@ module Sqrt
   assign Root_Square14_temp1 = (adder_add_temp_10[30] != 1'b0 ? 30'b111111111111111111111111111111 :
               adder_add_temp_10[29:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_10_process
-      if (reset == 1'b1) begin
-        resizedin11_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin11_p <= resizedin10_p;
-        end
-      end
-    end
+  assign resizedin11_p = resizedin10_p;
 
   assign din_temp_11 = resizedin11_p[57:28];
 
@@ -1148,34 +827,14 @@ module Sqrt
 
   assign Root_11 = {currentRoot11_p, cmp11};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_11_process
-      if (reset == 1'b1) begin
-        currentRoot12_p <= 15'b000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot12_p <= Root_11;
-        end
-      end
-    end
+  assign currentRoot12_p = Root_11;
 
   assign Root_Square14_temp0 = {currentRoot_Square11_p, constant_011_1};
 
   assign Root_Square11 = (cmp11 == 1'b0 ? Root_Square14_temp0 :
               Root_Square14_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_11_process
-      if (reset == 1'b1) begin
-        currentRoot_Square12_p <= 30'b000000000000000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square12_p <= Root_Square11;
-        end
-      end
-    end
+  assign currentRoot_Square12_p = Root_Square11;
 
   assign constant_012 = 2'b01;
 
@@ -1191,17 +850,7 @@ module Sqrt
   assign Root_Square15_temp1 = (adder_add_temp_11[32] != 1'b0 ? 32'b11111111111111111111111111111111 :
               adder_add_temp_11[31:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_11_process
-      if (reset == 1'b1) begin
-        resizedin12_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin12_p <= resizedin11_p;
-        end
-      end
-    end
+  assign resizedin12_p = resizedin11_p;
 
   assign din_temp_12 = resizedin12_p[57:26];
 
@@ -1209,34 +858,14 @@ module Sqrt
 
   assign Root_12 = {currentRoot12_p, cmp12};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_12_process
-      if (reset == 1'b1) begin
-        currentRoot13_p <= 16'b0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot13_p <= Root_12;
-        end
-      end
-    end
+  assign currentRoot13_p = Root_12;
 
   assign Root_Square15_temp0 = {currentRoot_Square12_p, constant_012_1};
 
   assign Root_Square12 = (cmp12 == 1'b0 ? Root_Square15_temp0 :
               Root_Square15_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_12_process
-      if (reset == 1'b1) begin
-        currentRoot_Square13_p <= 32'b00000000000000000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square13_p <= Root_Square12;
-        end
-      end
-    end
+  assign currentRoot_Square13_p = Root_Square12;
 
   assign constant_013 = 2'b01;
 
@@ -1252,17 +881,7 @@ module Sqrt
   assign Root_Square16_temp1 = (adder_add_temp_12[34] != 1'b0 ? 34'h3FFFFFFFF :
               adder_add_temp_12[33:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_12_process
-      if (reset == 1'b1) begin
-        resizedin13_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin13_p <= resizedin12_p;
-        end
-      end
-    end
+  assign resizedin13_p = resizedin12_p;
 
   assign din_temp_13 = resizedin13_p[57:24];
 
@@ -1270,34 +889,14 @@ module Sqrt
 
   assign Root_13 = {currentRoot13_p, cmp13};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_13_process
-      if (reset == 1'b1) begin
-        currentRoot14_p <= 17'b00000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot14_p <= Root_13;
-        end
-      end
-    end
+  assign currentRoot14_p = Root_13;
 
   assign Root_Square16_temp0 = {currentRoot_Square13_p, constant_013_1};
 
   assign Root_Square13 = (cmp13 == 1'b0 ? Root_Square16_temp0 :
               Root_Square16_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_13_process
-      if (reset == 1'b1) begin
-        currentRoot_Square14_p <= 34'h000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square14_p <= Root_Square13;
-        end
-      end
-    end
+  assign currentRoot_Square14_p = Root_Square13;
 
   assign constant_014 = 2'b01;
 
@@ -1313,17 +912,7 @@ module Sqrt
   assign Root_Square17_temp1 = (adder_add_temp_13[36] != 1'b0 ? 36'hFFFFFFFFF :
               adder_add_temp_13[35:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_13_process
-      if (reset == 1'b1) begin
-        resizedin14_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin14_p <= resizedin13_p;
-        end
-      end
-    end
+  assign resizedin14_p = resizedin13_p;
 
   assign din_temp_14 = resizedin14_p[57:22];
 
@@ -1331,34 +920,14 @@ module Sqrt
 
   assign Root_14 = {currentRoot14_p, cmp14};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_14_process
-      if (reset == 1'b1) begin
-        currentRoot15_p <= 18'b000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot15_p <= Root_14;
-        end
-      end
-    end
+  assign currentRoot15_p = Root_14;
 
   assign Root_Square17_temp0 = {currentRoot_Square14_p, constant_014_1};
 
   assign Root_Square14 = (cmp14 == 1'b0 ? Root_Square17_temp0 :
               Root_Square17_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_14_process
-      if (reset == 1'b1) begin
-        currentRoot_Square15_p <= 36'h000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square15_p <= Root_Square14;
-        end
-      end
-    end
+  assign currentRoot_Square15_p = Root_Square14;
 
   assign constant_015 = 2'b01;
 
@@ -1374,17 +943,7 @@ module Sqrt
   assign Root_Square18_temp1 = (adder_add_temp_14[38] != 1'b0 ? 38'h3FFFFFFFFF :
               adder_add_temp_14[37:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_14_process
-      if (reset == 1'b1) begin
-        resizedin15_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin15_p <= resizedin14_p;
-        end
-      end
-    end
+  assign resizedin15_p = resizedin14_p;
 
   assign din_temp_15 = resizedin15_p[57:20];
 
@@ -1392,34 +951,14 @@ module Sqrt
 
   assign Root_15 = {currentRoot15_p, cmp15};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_15_process
-      if (reset == 1'b1) begin
-        currentRoot16_p <= 19'b0000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot16_p <= Root_15;
-        end
-      end
-    end
+  assign currentRoot16_p = Root_15;
 
   assign Root_Square18_temp0 = {currentRoot_Square15_p, constant_015_1};
 
   assign Root_Square15 = (cmp15 == 1'b0 ? Root_Square18_temp0 :
               Root_Square18_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_15_process
-      if (reset == 1'b1) begin
-        currentRoot_Square16_p <= 38'h0000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square16_p <= Root_Square15;
-        end
-      end
-    end
+  assign currentRoot_Square16_p = Root_Square15;
 
   assign constant_016 = 2'b01;
 
@@ -1435,17 +974,7 @@ module Sqrt
   assign Root_Square19_temp1 = (adder_add_temp_15[40] != 1'b0 ? 40'hFFFFFFFFFF :
               adder_add_temp_15[39:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_15_process
-      if (reset == 1'b1) begin
-        resizedin16_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin16_p <= resizedin15_p;
-        end
-      end
-    end
+  assign resizedin16_p = resizedin15_p;
 
   assign din_temp_16 = resizedin16_p[57:18];
 
@@ -1453,34 +982,14 @@ module Sqrt
 
   assign Root_16 = {currentRoot16_p, cmp16};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_16_process
-      if (reset == 1'b1) begin
-        currentRoot17_p <= 20'b00000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot17_p <= Root_16;
-        end
-      end
-    end
+  assign currentRoot17_p = Root_16;
 
   assign Root_Square19_temp0 = {currentRoot_Square16_p, constant_016_1};
 
   assign Root_Square16 = (cmp16 == 1'b0 ? Root_Square19_temp0 :
               Root_Square19_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_16_process
-      if (reset == 1'b1) begin
-        currentRoot_Square17_p <= 40'h0000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square17_p <= Root_Square16;
-        end
-      end
-    end
+  assign currentRoot_Square17_p = Root_Square16;
 
   assign constant_017 = 2'b01;
 
@@ -1496,17 +1005,7 @@ module Sqrt
   assign Root_Square20_temp1 = (adder_add_temp_16[42] != 1'b0 ? 42'h3FFFFFFFFFF :
               adder_add_temp_16[41:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_16_process
-      if (reset == 1'b1) begin
-        resizedin17_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin17_p <= resizedin16_p;
-        end
-      end
-    end
+  assign resizedin17_p = resizedin16_p;
 
   assign din_temp_17 = resizedin17_p[57:16];
 
@@ -1514,34 +1013,14 @@ module Sqrt
 
   assign Root_17 = {currentRoot17_p, cmp17};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_17_process
-      if (reset == 1'b1) begin
-        currentRoot18_p <= 21'b000000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot18_p <= Root_17;
-        end
-      end
-    end
+  assign currentRoot18_p = Root_17;
 
   assign Root_Square20_temp0 = {currentRoot_Square17_p, constant_017_1};
 
   assign Root_Square17 = (cmp17 == 1'b0 ? Root_Square20_temp0 :
               Root_Square20_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_17_process
-      if (reset == 1'b1) begin
-        currentRoot_Square18_p <= 42'h00000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square18_p <= Root_Square17;
-        end
-      end
-    end
+  assign currentRoot_Square18_p = Root_Square17;
 
   assign constant_018 = 2'b01;
 
@@ -1557,17 +1036,7 @@ module Sqrt
   assign Root_Square21_temp1 = (adder_add_temp_17[44] != 1'b0 ? 44'hFFFFFFFFFFF :
               adder_add_temp_17[43:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_17_process
-      if (reset == 1'b1) begin
-        resizedin18_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin18_p <= resizedin17_p;
-        end
-      end
-    end
+  assign resizedin18_p = resizedin17_p;
 
   assign din_temp_18 = resizedin18_p[57:14];
 
@@ -1575,34 +1044,14 @@ module Sqrt
 
   assign Root_18 = {currentRoot18_p, cmp18};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_18_process
-      if (reset == 1'b1) begin
-        currentRoot19_p <= 22'b0000000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot19_p <= Root_18;
-        end
-      end
-    end
+  assign currentRoot19_p = Root_18;
 
   assign Root_Square21_temp0 = {currentRoot_Square18_p, constant_018_1};
 
   assign Root_Square18 = (cmp18 == 1'b0 ? Root_Square21_temp0 :
               Root_Square21_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_18_process
-      if (reset == 1'b1) begin
-        currentRoot_Square19_p <= 44'h00000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square19_p <= Root_Square18;
-        end
-      end
-    end
+  assign currentRoot_Square19_p = Root_Square18;
 
   assign constant_019 = 2'b01;
 
@@ -1618,17 +1067,7 @@ module Sqrt
   assign Root_Square22_temp1 = (adder_add_temp_18[46] != 1'b0 ? 46'h3FFFFFFFFFFF :
               adder_add_temp_18[45:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_18_process
-      if (reset == 1'b1) begin
-        resizedin19_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin19_p <= resizedin18_p;
-        end
-      end
-    end
+  assign resizedin19_p = resizedin18_p;
 
   assign din_temp_19 = resizedin19_p[57:12];
 
@@ -1636,34 +1075,14 @@ module Sqrt
 
   assign Root_19 = {currentRoot19_p, cmp19};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_19_process
-      if (reset == 1'b1) begin
-        currentRoot20_p <= 23'b00000000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot20_p <= Root_19;
-        end
-      end
-    end
+  assign currentRoot20_p = Root_19;
 
   assign Root_Square22_temp0 = {currentRoot_Square19_p, constant_019_1};
 
   assign Root_Square19 = (cmp19 == 1'b0 ? Root_Square22_temp0 :
               Root_Square22_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_19_process
-      if (reset == 1'b1) begin
-        currentRoot_Square20_p <= 46'h000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square20_p <= Root_Square19;
-        end
-      end
-    end
+  assign currentRoot_Square20_p = Root_Square19;
 
   assign constant_020 = 2'b01;
 
@@ -1679,17 +1098,7 @@ module Sqrt
   assign Root_Square23_temp1 = (adder_add_temp_19[48] != 1'b0 ? 48'hFFFFFFFFFFFF :
               adder_add_temp_19[47:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_19_process
-      if (reset == 1'b1) begin
-        resizedin20_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin20_p <= resizedin19_p;
-        end
-      end
-    end
+  assign resizedin20_p = resizedin19_p;
 
   assign din_temp_20 = resizedin20_p[57:10];
 
@@ -1697,34 +1106,14 @@ module Sqrt
 
   assign Root_20 = {currentRoot20_p, cmp20};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_20_process
-      if (reset == 1'b1) begin
-        currentRoot21_p <= 24'b000000000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot21_p <= Root_20;
-        end
-      end
-    end
+  assign currentRoot21_p = Root_20;
 
   assign Root_Square23_temp0 = {currentRoot_Square20_p, constant_020_1};
 
   assign Root_Square20 = (cmp20 == 1'b0 ? Root_Square23_temp0 :
               Root_Square23_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_20_process
-      if (reset == 1'b1) begin
-        currentRoot_Square21_p <= 48'h000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square21_p <= Root_Square20;
-        end
-      end
-    end
+  assign currentRoot_Square21_p = Root_Square20;
 
   assign constant_021 = 2'b01;
 
@@ -1740,17 +1129,7 @@ module Sqrt
   assign Root_Square24_temp1 = (adder_add_temp_20[50] != 1'b0 ? 50'h3FFFFFFFFFFFF :
               adder_add_temp_20[49:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_20_process
-      if (reset == 1'b1) begin
-        resizedin21_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin21_p <= resizedin20_p;
-        end
-      end
-    end
+  assign resizedin21_p = resizedin20_p;
 
   assign din_temp_21 = resizedin21_p[57:8];
 
@@ -1758,34 +1137,14 @@ module Sqrt
 
   assign Root_21 = {currentRoot21_p, cmp21};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_21_process
-      if (reset == 1'b1) begin
-        currentRoot22_p <= 25'b0000000000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot22_p <= Root_21;
-        end
-      end
-    end
+  assign currentRoot22_p = Root_21;
 
   assign Root_Square24_temp0 = {currentRoot_Square21_p, constant_021_1};
 
   assign Root_Square21 = (cmp21 == 1'b0 ? Root_Square24_temp0 :
               Root_Square24_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_21_process
-      if (reset == 1'b1) begin
-        currentRoot_Square22_p <= 50'h0000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square22_p <= Root_Square21;
-        end
-      end
-    end
+  assign currentRoot_Square22_p = Root_Square21;
 
   assign constant_022 = 2'b01;
 
@@ -1801,17 +1160,7 @@ module Sqrt
   assign Root_Square25_temp1 = (adder_add_temp_21[52] != 1'b0 ? 52'hFFFFFFFFFFFFF :
               adder_add_temp_21[51:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_21_process
-      if (reset == 1'b1) begin
-        resizedin22_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin22_p <= resizedin21_p;
-        end
-      end
-    end
+  assign resizedin22_p = resizedin21_p;
 
   assign din_temp_22 = resizedin22_p[57:6];
 
@@ -1819,34 +1168,14 @@ module Sqrt
 
   assign Root_22 = {currentRoot22_p, cmp22};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_22_process
-      if (reset == 1'b1) begin
-        currentRoot23_p <= 26'b00000000000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot23_p <= Root_22;
-        end
-      end
-    end
+  assign currentRoot23_p = Root_22;
 
   assign Root_Square25_temp0 = {currentRoot_Square22_p, constant_022_1};
 
   assign Root_Square22 = (cmp22 == 1'b0 ? Root_Square25_temp0 :
               Root_Square25_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_22_process
-      if (reset == 1'b1) begin
-        currentRoot_Square23_p <= 52'h0000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square23_p <= Root_Square22;
-        end
-      end
-    end
+  assign currentRoot_Square23_p = Root_Square22;
 
   assign constant_023 = 2'b01;
 
@@ -1862,17 +1191,7 @@ module Sqrt
   assign Root_Square26_temp1 = (adder_add_temp_22[54] != 1'b0 ? 54'h3FFFFFFFFFFFFF :
               adder_add_temp_22[53:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_22_process
-      if (reset == 1'b1) begin
-        resizedin23_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin23_p <= resizedin22_p;
-        end
-      end
-    end
+  assign resizedin23_p = resizedin22_p;
 
   assign din_temp_23 = resizedin23_p[57:4];
 
@@ -1880,34 +1199,14 @@ module Sqrt
 
   assign Root_23 = {currentRoot23_p, cmp23};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_23_process
-      if (reset == 1'b1) begin
-        currentRoot24_p <= 27'b000000000000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot24_p <= Root_23;
-        end
-      end
-    end
+  assign currentRoot24_p = Root_23;
 
   assign Root_Square26_temp0 = {currentRoot_Square23_p, constant_023_1};
 
   assign Root_Square23 = (cmp23 == 1'b0 ? Root_Square26_temp0 :
               Root_Square26_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_23_process
-      if (reset == 1'b1) begin
-        currentRoot_Square24_p <= 54'h00000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square24_p <= Root_Square23;
-        end
-      end
-    end
+  assign currentRoot_Square24_p = Root_Square23;
 
   assign constant_024 = 2'b01;
 
@@ -1923,17 +1222,7 @@ module Sqrt
   assign Root_Square27_temp1 = (adder_add_temp_23[56] != 1'b0 ? 56'hFFFFFFFFFFFFFF :
               adder_add_temp_23[55:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_23_process
-      if (reset == 1'b1) begin
-        resizedin24_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin24_p <= resizedin23_p;
-        end
-      end
-    end
+  assign resizedin24_p = resizedin23_p;
 
   assign din_temp_24 = resizedin24_p[57:2];
 
@@ -1941,34 +1230,14 @@ module Sqrt
 
   assign Root_24 = {currentRoot24_p, cmp24};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_24_process
-      if (reset == 1'b1) begin
-        currentRoot25_p <= 28'b0000000000000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot25_p <= Root_24;
-        end
-      end
-    end
+  assign currentRoot25_p = Root_24;
 
   assign Root_Square27_temp0 = {currentRoot_Square24_p, constant_024_1};
 
   assign Root_Square24 = (cmp24 == 1'b0 ? Root_Square27_temp0 :
               Root_Square27_temp1);
 
-  always @(posedge clk or posedge reset)
-    begin : root_sq_p_reg_24_process
-      if (reset == 1'b1) begin
-        currentRoot_Square25_p <= 56'h00000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot_Square25_p <= Root_Square24;
-        end
-      end
-    end
+  assign currentRoot_Square25_p = Root_Square24;
 
   assign constant_025 = 2'b01;
 
@@ -1984,17 +1253,7 @@ module Sqrt
   assign Root_Square28_temp1 = (adder_add_temp_24[58] != 1'b0 ? 58'h3FFFFFFFFFFFFFF :
               adder_add_temp_24[57:0]);
 
-  always @(posedge clk or posedge reset)
-    begin : resizedin_reg_24_process
-      if (reset == 1'b1) begin
-        resizedin25_p <= 64'h0000000000000000;
-      end
-      else begin
-        if (enb) begin
-          resizedin25_p <= resizedin24_p;
-        end
-      end
-    end
+  assign resizedin25_p = resizedin24_p;
 
   assign din_temp_25 = resizedin25_p[57:0];
 
@@ -2002,37 +1261,10 @@ module Sqrt
 
   assign Root_25 = {currentRoot25_p, cmp25};
 
-  always @(posedge clk or posedge reset)
-    begin : root_reg_25_process
-      if (reset == 1'b1) begin
-        currentRoot26_p <= 29'b00000000000000000000000000000;
-      end
-      else begin
-        if (enb) begin
-          currentRoot26_p <= Root_25;
-        end
-      end
-    end
+  assign currentRoot26_p = Root_25;
 
-  always @(posedge clk or posedge reset)
-    begin : prevRoot_p2_process
-      if (reset == 1'b1) begin
-        for(prevRoot_p2_t_1 = 32'sd0; prevRoot_p2_t_1 <= 32'sd1; prevRoot_p2_t_1 = prevRoot_p2_t_1 + 32'sd1) begin
-          prevRoot_p2_reg[prevRoot_p2_t_1] <= 29'b00000000000000000000000000000;
-        end
-      end
-      else begin
-        if (enb) begin
-          for(prevRoot_p2_t_0_0 = 32'sd0; prevRoot_p2_t_0_0 <= 32'sd1; prevRoot_p2_t_0_0 = prevRoot_p2_t_0_0 + 32'sd1) begin
-            prevRoot_p2_reg[prevRoot_p2_t_0_0] <= prevRoot_p2_reg_next[prevRoot_p2_t_0_0];
-          end
-        end
-      end
-    end
 
-  assign prevRoot_p_2 = prevRoot_p2_reg[1];
-  assign prevRoot_p2_reg_next[0] = currentRoot26_p;
-  assign prevRoot_p2_reg_next[1] = prevRoot_p2_reg[0];
+  assign prevRoot_p_2 = currentRoot26_p;
 
   assign outdata_1 = {3'b0, prevRoot_p_2};
 

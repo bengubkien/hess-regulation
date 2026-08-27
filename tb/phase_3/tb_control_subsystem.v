@@ -307,7 +307,13 @@ module tb_control_subsystem ();
       repeat (100) @(posedge clk);
 
       reset_n = 1'b1;
-      control_config = 16'b0000_0000_1000_0011; // Modo STC, FF OFF
+      // Bits 8 y 9 encendidos: superficies cruzadas. Es lo que corresponde
+      // acá, porque este banco cierra el bus con los dos convertidores y las
+      // superficies de corriente pura no regulan el bus: con ellas la carga
+      // de potencia constante lo dispara y lo que se mediría es eso.
+      // El paso 1, con corriente pura y un solo convertidor, se mide en
+      // tb_stc_current.
+      control_config = 16'b0000_0011_1000_0011; // Modo STC, cruzadas, FF OFF
 
       // Escenario de prueba completo
       $display("  [STC: 0ms]   Carga base = 150W");

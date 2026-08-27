@@ -55,10 +55,11 @@
 //                                                    que hoy no los lee nadie.
 //                                 control_config[6]: Sin uso.
 //                                 control_config[7]: Habilitación de gain-scheduling.
-//                                 control_config[15:8]: Libres. El bus se llevó a 16 bits antes de necesitar
-//                                                    el primero de ellos: cambiar el ancho del registro con
-//                                                    bitstreams ya en uso obliga a que la interfaz distinga
-//                                                    dos formatos, y esto lo evita de una vez.
+//                                 control_config[8]: Superficie cruzada del convertidor 1 (s_sc).
+//                                                    En 0, corriente pura: s = i_sc - i_sc_ref.
+//                                 control_config[9]: Superficie cruzada del convertidor 2 (s_bat).
+//                                                    En 0, corriente pura: s = i_bat - i_bat_ref.
+//                                 control_config[15:10]: Libres.
 //
 // @portgroup Entradas de Señales Medidas
 // @port      i_sc, i_bat, v_sc, v_bat, v_bus - Entradas de 32 bits con las señales filtradas.
@@ -77,7 +78,47 @@
 
 `timescale 1ns / 1ps
 
-module control_subsystem (
+module control_subsystem #(
+    //----------------------------------------------------------------------
+    // Ganancias del Super-Twisting, en sfix32_En12.
+    //
+    // Son parámetros y no literales enterrados en las instancias para que un
+    // banco de pruebas pueda barrerlas sin editar este archivo. Los registros
+    // 0x20-0x2F del decodificador están reservados para hacerlas escribibles
+    // desde la interfaz, que es lo que hace falta para sintonizar sobre la
+    // mesa sin recompilar; todavía no se cablearon.
+    //
+    // Los valores que traía el diseño (lambda 50 y 60, alpha 1000 y 1500) eran
+    // unas doscientas veces más grandes de lo que este control admite, y por
+    // eso saturaban el ciclo de trabajo de forma permanente. La cuenta es
+    // directa: el término proporcional es lambda*|s|^0.5 y la salida satura en
+    // +/-1.0, así que con errores de corriente del orden de 0.5 A hace falta
+    // lambda del orden de la unidad, no de las decenas.
+    //
+    // Los de acá salen del barrido de tb_stc_current, con la superficie de
+    // corriente pura y la raíz cuadrada ya combinacional: lambda = 0.5 con
+    // alpha = 10 sigue la referencia con 0.19 A de error medio, sin tocar
+    // nunca un extremo del PWM. El barrido también encontró lambda = 0.2 /
+    // alpha = 4 con 0.03 A, seis veces mejor; se eligió el punto de más
+    // ganancia por margen frente a perturbaciones, que es de lo que se trata
+    // el modo deslizante.
+    //
+    // Tres advertencias antes de creerles demasiado:
+    //   - Salen de simulación, de un solo punto de operación (24 V a 48 V,
+    //     200 uH, referencia de 2 A) y del modelo del convertidor de la
+    //     batería. Los mismos números para el convertidor del supercapacitor
+    //     son una extrapolación, no una medición.
+    //   - Valen para la superficie de corriente pura. Las cruzadas cambian la
+    //     escala de s y por lo tanto la ganancia efectiva; hay que rehacer el
+    //     barrido antes de encender control_config[8] o [9].
+    //   - Siguen sin reconciliarse con las del trabajo publicado ni con
+    //     adaptive_law (lambda_0 = 16200), que es un asunto abierto.
+    //----------------------------------------------------------------------
+    parameter signed [31:0] LAMBDA_SC  = 32'h0000800,  // 0.5
+    parameter signed [31:0] ALPHA_SC   = 32'h000A000,  // 10.0
+    parameter signed [31:0] LAMBDA_BAT = 32'h0000800,  // 0.5
+    parameter signed [31:0] ALPHA_BAT  = 32'h000A000   // 10.0
+) (
     // --- Entradas de Control y Reloj ---
     input        clk,
     input        reset_n,
@@ -227,6 +268,10 @@ module control_subsystem (
 
       wire signed [31:0] w_s1;
       wire signed [31:0] w_s2;
+      wire signed [31:0] w_s1_cross;
+      wire signed [31:0] w_s2_cross;
+      wire signed [31:0] w_s1_curr;
+      wire signed [31:0] w_s2_curr;
       wire signed [20:0] w_D_feedback1_stc;
       wire signed [20:0] w_D_feedback2_stc;
       wire               stc_reset;
@@ -234,22 +279,53 @@ module control_subsystem (
       // Reset del STC si el sistema está en reset o el STC está deshabilitado.
       assign stc_reset = ~reset_n | ~stc_en;
 
-      // Cálculo de las superficies de deslizamiento
-      s_bat SURFACE_BAT_INST (
+      //----------------------------------------------------------------
+      // Superficies de deslizamiento
+      //----------------------------------------------------------------
+      // Se calculan las dos formas siempre y se elige con un multiplexor. Son
+      // combinacionales y baratas; alternar entre ellas con un enable dentro
+      // de cada módulo costaría lo mismo y dejaría la expresión de la
+      // superficie repartida en dos lugares.
+      //
+      // El que manda es control_config[8] y [9], en cero al arrancar, de modo
+      // que el estado de encendido es el de corriente pura: un convertidor
+      // siguiendo su referencia y nada más. Las cruzadas se piden a propósito.
+      //
+      // Cambiar de superficie con la etapa de potencia conmutando no es sin
+      // salto: la superficie cambia de valor de golpe y el integrador del STC
+      // sigue con el estado que traía, que corresponde a la otra. El
+      // enclavamiento que lo impide vive en la interfaz, no acá.
+
+      s_bat SURFACE_BAT_CROSS_INST (
           .i_bat(i_bat),
           .i_bat_ref(i_bat_ref),
           .v_sc_ref(v_sc_ref),
           .v_sc(v_sc),
-          .s_bat(w_s1)
+          .s_bat(w_s1_cross)
       );
 
-      s_sc SURFACE_SC_INST (
+      s_sc SURFACE_SC_CROSS_INST (
           .v_bus(v_bus),
           .v_bus_ref(v_bus_ref),
           .i_sc_ref(i_sc_ref),
           .i_sc(i_sc),
-          .s_sc(w_s2)
+          .s_sc(w_s2_cross)
       );
+
+      s_current SURFACE_BAT_CURR_INST (
+          .i    (i_bat),
+          .i_ref(i_bat_ref),
+          .s    (w_s1_curr)
+      );
+
+      s_current SURFACE_SC_CURR_INST (
+          .i    (i_sc),
+          .i_ref(i_sc_ref),
+          .s    (w_s2_curr)
+      );
+
+      assign w_s1 = (control_config[9]) ? w_s1_cross : w_s1_curr;
+      assign w_s2 = (control_config[8]) ? w_s2_cross : w_s2_curr;
 
       // Controladores Super-Twisting para ambos convertidores
       stc STC_SC_INST (
@@ -257,8 +333,8 @@ module control_subsystem (
           .reset(stc_reset),
           .clk_enable(1'b1),
           .s(w_s2),
-          .alpha(32'h5DC000),  // alpha_sc = 1500.0 (En12)
-          .lambda(32'h3C000),  // lambda_sc = 60.0 (En12)
+          .alpha(ALPHA_SC),
+          .lambda(LAMBDA_SC),
           .ce_out(),
           .u(w_D_feedback1_stc)
       );
@@ -268,8 +344,8 @@ module control_subsystem (
           .reset(stc_reset),
           .clk_enable(1'b1),
           .s(w_s1),
-          .alpha(32'h3E8000),  // alpha_bat = 1000.0 (En12)
-          .lambda(32'h32000),  // lambda_bat = 50.0 (En12)
+          .alpha(ALPHA_BAT),
+          .lambda(LAMBDA_BAT),
           .ce_out(),
           .u(w_D_feedback2_stc)
       );
