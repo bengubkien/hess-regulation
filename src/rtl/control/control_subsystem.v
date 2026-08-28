@@ -59,7 +59,10 @@
 //                                                    En 0, corriente pura: s = i_sc - i_sc_ref.
 //                                 control_config[9]: Superficie cruzada del convertidor 2 (s_bat).
 //                                                    En 0, corriente pura: s = i_bat - i_bat_ref.
-//                                 control_config[15:10]: Libres.
+//                                 control_config[10]: Desacoplamiento difeomórfico.
+//                                                    En 0 la salida del STC se usa como
+//                                                    ciclo de trabajo directo.
+//                                 control_config[15:11]: Libres.
 //
 // @portgroup Entradas de Señales Medidas
 // @port      i_sc, i_bat, v_sc, v_bat, v_bus - Entradas de 32 bits con las señales filtradas.
@@ -96,23 +99,33 @@ module control_subsystem #(
     // lambda del orden de la unidad, no de las decenas.
     //
     // Los de acá salen del barrido de tb_stc_current, con la superficie de
-    // corriente pura y la raíz cuadrada ya combinacional: lambda = 0.5 con
-    // alpha = 10 sigue la referencia con 0.19 A de error medio, sin tocar
-    // nunca un extremo del PWM. El barrido también encontró lambda = 0.2 /
-    // alpha = 4 con 0.03 A, seis veces mejor; se eligió el punto de más
-    // ganancia por margen frente a perturbaciones, que es de lo que se trata
-    // el modo deslizante.
+    // corriente pura, la raíz cuadrada ya combinacional y SIN desacoplamiento:
+    // lambda = 0.5 con alpha = 10 sigue la referencia con 0.19 A de error
+    // medio, sin tocar nunca un extremo del PWM. El barrido también encontró
+    // lambda = 0.2 / alpha = 4 con 0.03 A, seis veces mejor; se eligió el punto
+    // de más ganancia por margen frente a perturbaciones, que es de lo que se
+    // trata el modo deslizante.
     //
-    // Tres advertencias antes de creerles demasiado:
-    //   - Salen de simulación, de un solo punto de operación (24 V a 48 V,
-    //     200 uH, referencia de 2 A) y del modelo del convertidor de la
-    //     batería. Los mismos números para el convertidor del supercapacitor
-    //     son una extrapolación, no una medición.
-    //   - Valen para la superficie de corriente pura. Las cruzadas cambian la
-    //     escala de s y por lo tanto la ganancia efectiva; hay que rehacer el
-    //     barrido antes de encender control_config[8] o [9].
-    //   - Siguen sin reconciliarse con las del trabajo publicado ni con
-    //     adaptive_law (lambda_0 = 16200), que es un asunto abierto.
+    // CON desacoplamiento (control_config[10]) hacen falta OTROS valores: los
+    // del trabajo publicado divididos por 2^W_SHIFT de decoupling.v.
+    //
+    //   canal 1, batería  = convertidor 2 : lambda 32'h0000A60  alpha 32'h00067C2
+    //   canal 2, bus/SC   = convertidor 1 : lambda 32'h0001FA4  alpha 32'h00278D0
+    //
+    // Con esos, tb_control_subsystem regula el bus a 47.94 V de media contra
+    // una referencia de 48, con excursión de 0.86 V y sin saturar nunca el
+    // ciclo de trabajo. Los de acá, en cambio, dejan el lazo desacoplado mal
+    // sintonizado. Los dos juegos no son intercambiables, y hasta que las
+    // ganancias se puedan escribir por los registros 0x20-0x2F hay que elegir
+    // acá el que corresponda al modo.
+    //
+    // Dos advertencias antes de creerles demasiado:
+    //   - Salen de simulación. Los sin desacoplar, además, de un solo punto de
+    //     operación (24 V a 48 V, 200 uH, referencia de 2 A) y del modelo del
+    //     convertidor de la batería; los mismos números para el convertidor del
+    //     supercapacitor son una extrapolación, no una medición.
+    //   - Los sin desacoplar valen para la superficie de corriente pura. Las
+    //     cruzadas cambian la escala de s y por lo tanto la ganancia efectiva.
     //----------------------------------------------------------------------
     parameter signed [31:0] LAMBDA_SC  = 32'h0000800,  // 0.5
     parameter signed [31:0] ALPHA_SC   = 32'h000A000,  // 10.0
@@ -350,9 +363,50 @@ module control_subsystem #(
           .u(w_D_feedback2_stc)
       );
 
+      //----------------------------------------------------------------
+      // Desacoplamiento difeomórfico
+      //----------------------------------------------------------------
+      // Con control_config[10] la salida del STC se interpreta como la acción
+      // en el espacio de la derivada de la superficie (la w del modelo) y se
+      // divide por la ganancia de entrada de la planta para obtener el ciclo
+      // de trabajo. Sin él, se usa tal cual, que es como funcionó siempre.
+      //
+      // Ojo con la numeración, que se cruza. El trabajo numera los canales por
+      // superficie y la placa numera los convertidores por su hardware:
+      //
+      //   canal 1 del trabajo = s_bat  -> convertidor 2 (batería) -> d_2
+      //   canal 2 del trabajo = s_sc   -> convertidor 1 (SC)      -> d_1
+      //
+      // Por eso w_1 del desacoplamiento toma la salida del STC de la batería y
+      // su u_1 vuelve al camino de d_2.
+      //
+      // Las ganancias del STC tienen que corresponder al modo: en desacoplado
+      // son las del trabajo divididas por 2^W_SHIFT (ver decoupling.v), y sin
+      // desacoplar son las que midió tb_stc_current. No hay un juego que sirva
+      // para los dos.
+      wire signed [20:0] w_D_dec_bat;
+      wire signed [20:0] w_D_dec_sc;
+      wire        [ 1:0] w_dec_clamped;
+
+      decoupling DECOUPLING_INST (
+          .w_1    (w_D_feedback2_stc),  // canal 1 del trabajo: batería
+          .w_2    (w_D_feedback1_stc),  // canal 2 del trabajo: bus
+          .i_bat  (i_bat            ),
+          .i_sc   (i_sc             ),
+          .v_bus  (v_bus            ),
+          .u_1    (w_D_dec_bat      ),
+          .u_2    (w_D_dec_sc       ),
+          .clamped(w_dec_clamped    )
+      );
+
+      wire signed [20:0] w_D_stc1 = (control_config[10]) ? w_D_dec_sc
+                                                         : w_D_feedback1_stc;
+      wire signed [20:0] w_D_stc2 = (control_config[10]) ? w_D_dec_bat
+                                                         : w_D_feedback2_stc;
+
       // Multiplexor de selección de controlador
-      assign w_D_feedback1 = (stc_en) ? w_D_feedback1_stc : w_D_feedback1_pi;
-      assign w_D_feedback2 = (stc_en) ? w_D_feedback2_stc : w_D_feedback2_pi;
+      assign w_D_feedback1 = (stc_en) ? w_D_stc1 : w_D_feedback1_pi;
+      assign w_D_feedback2 = (stc_en) ? w_D_stc2 : w_D_feedback2_pi;
 
     end else begin : g_pi_only
 

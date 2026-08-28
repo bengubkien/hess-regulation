@@ -44,6 +44,21 @@ module tb_control_subsystem ();
   // que se saltea entera y no se regenera su archivo de datos.
   localparam RUN_STC_SIM = 1;
 
+  // Con 1, la corrida STC usa el desacoplamiento difeomórfico
+  // (control_config[10]) y las ganancias del trabajo publicado divididas por
+  // 2^W_SHIFT. Con 0, la salida del STC se usa como ciclo de trabajo directo y
+  // las ganancias son las que midió tb_stc_current. Los dos juegos no son
+  // intercambiables: cada uno vale para su modo.
+  localparam USE_DECOUPLING = 1;
+
+  // Canal 1 del trabajo = batería = convertidor 2; canal 2 = bus = convertidor 1.
+  //   lambda_1 = 1.7e5 / 2^18 = 0.6485   alpha_1 = 10 * lambda_1
+  //   lambda_2 = 1.62e4 / 2^13 = 1.9775  alpha_2 = 20 * lambda_2
+  localparam signed [31:0] LAM_SC  = USE_DECOUPLING ? 32'h0001FA4 : 32'h0000800;
+  localparam signed [31:0] ALP_SC  = USE_DECOUPLING ? 32'h00278D0 : 32'h000A000;
+  localparam signed [31:0] LAM_BAT = USE_DECOUPLING ? 32'h0000A60 : 32'h0000800;
+  localparam signed [31:0] ALP_BAT = USE_DECOUPLING ? 32'h00067C2 : 32'h000A000;
+
   //--------------------------------------------------------------------
   // Señales del DUT
   //--------------------------------------------------------------------
@@ -169,7 +184,12 @@ module tb_control_subsystem ();
   //--------------------------------------------------------------------
   // Instanciación del DUT
   //--------------------------------------------------------------------
-  control_subsystem DUT (
+  control_subsystem #(
+      .LAMBDA_SC (LAM_SC ),
+      .ALPHA_SC  (ALP_SC ),
+      .LAMBDA_BAT(LAM_BAT),
+      .ALPHA_BAT (ALP_BAT)
+  ) DUT (
     .clk              (clk),
     .reset_n          (reset_n),
     .control_config (control_config),
@@ -313,7 +333,13 @@ module tb_control_subsystem ();
       // de potencia constante lo dispara y lo que se mediría es eso.
       // El paso 1, con corriente pura y un solo convertidor, se mide en
       // tb_stc_current.
-      control_config = 16'b0000_0011_1000_0011; // Modo STC, cruzadas, FF OFF
+      // Bit 10: desacoplamiento, según USE_DECOUPLING. En modo desacoplado se
+      // enciende también la prealimentación (bit 3): el desacoplamiento
+      // entrega una corrección alrededor del ciclo de trabajo de equilibrio, y
+      // en Simulink ese equilibrio lo pone la etapa "Control nominal", que en
+      // el RTL no existe y cuyo pariente más cercano es feedforward_voltage.
+      control_config = USE_DECOUPLING ? 16'b0000_0111_1000_0011
+                                      : 16'b0000_0011_1000_0011;
 
       // Escenario de prueba completo
       $display("  [STC: 0ms]   Carga base = 150W");
