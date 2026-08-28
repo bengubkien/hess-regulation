@@ -76,6 +76,7 @@
 //   0x13        v_bus_ref
 //   0x20-0x2F   reservado: ganancias del Super-Twisting
 //   0x30-0x3F   reservado: ganancias de los PI
+//   0x70        estado de la placa (sólo lectura)
 //   0x71        identificador de compilación (sólo lectura)
 //
 // Registro 0x00 - palabra de configuración del control. Sus bits están
@@ -89,12 +90,38 @@
 //              no se instancia)
 //   bit 6      sin uso
 //   bit 7      gain scheduling
-//   bits 8-15  libres
+//   bit 8      superficie cruzada del convertidor 1
+//   bit 9      superficie cruzada del convertidor 2
+//   bit 10     desacoplamiento difeomórfico
+//   bits 11-15 libres
 //
 // El registro guarda dieciséis bits, no ocho. El campo de valor de la trama
 // siempre fue de 32, así que ensancharlo no cambia nada en el cable; lo que
 // evita es tener que hacerlo más adelante, con bitstreams de ocho bits ya en
 // uso y una interfaz obligada a distinguirlos.
+//
+// Registro 0x70 - estado de la placa. Es de sólo lectura y refleja cosas que
+// la interfaz no puede saber de otra manera, porque no las decide ella:
+//   bit 0      llave de habilitación del PWM del convertidor 1 (SW[0])
+//   bit 1      llave de habilitación del PWM del convertidor 2 (SW[1])
+//   bits 2-31  sin uso
+//
+// Existe por el enclavamiento de la interfaz. Cambiar de superficie de
+// deslizamiento o entrar y salir del desacoplamiento con los convertidores
+// conmutando hace saltar la acción de control, así que la interfaz bloquea
+// esos cambios mientras haya una etapa habilitada. Para bloquearlos necesita
+// ver las llaves, que son físicas y están en la placa.
+//
+// El enclavamiento es de la interfaz, no de la placa: acá no se rechaza
+// ninguna escritura al 0x00 por el estado de las llaves. Es deliberado. La
+// placa tiene que seguir siendo operable desde una terminal cualquiera, y un
+// bloqueo en el firmware sería un camino más para dejarla trabada sin forma
+// de destrabarla.
+//
+// Las llaves son entradas asíncronas — un dedo las mueve cuando quiere — así
+// que se pasan por dos flip-flops antes de leerlas. No se filtra el rebote:
+// se contesta lo que la llave dice en el instante de la lectura, y un rebote
+// dura mucho menos que el tiempo entre dos lecturas de la interfaz.
 //
 // @port      clk             - Entrada,  1-bit, Reloj del lazo de control.
 // @port      clk_50          - Entrada,  1-bit, Reloj principal, dominio de la FSM.
@@ -106,6 +133,8 @@
 // @port      received_byte   - Entrada,  8-bit, Byte recibido. Válido el ciclo siguiente
 //                                              al pulso de data_valid.
 // @port      resp_ack        - Entrada,  1-bit, klv_packer tomó la respuesta (dominio clk).
+// @port      pwm_enable      - Entrada,  2-bit, Llaves de habilitación del PWM, tal como
+//                                              llegan del pin. Se sincronizan acá.
 // @port      rx_command      - Salida ,  8-bit, Modo de transmisión, registro 0x01.
 // @port      resp_packet     - Salida , 96-bit, Paquete KLV de respuesta, completo.
 // @port      resp_req        - Salida ,  1-bit, Hay una respuesta esperando (dominio clk_50).
@@ -124,6 +153,7 @@ module uart_rx_decoder (
     input  wire        data_valid            ,
     input  wire [ 7:0] received_byte         ,
     input  wire        resp_ack              ,
+    input  wire [ 1:0] pwm_enable            ,
     output reg  [ 7:0] rx_command     =  8'b0,
     output wire [95:0] resp_packet           ,
     output reg         resp_req       =  1'b0,
@@ -154,6 +184,7 @@ module uart_rx_decoder (
   localparam [7:0] REG_I_BAT_REF = 8'h11;
   localparam [7:0] REG_V_SC_REF  = 8'h12;
   localparam [7:0] REG_V_BUS_REF = 8'h13;
+  localparam [7:0] REG_STATUS    = 8'h70;
   localparam [7:0] REG_BUILD_ID  = 8'h71;
 
   // Identificador de compilación. Se actualiza a mano al generar un bitstream
@@ -227,6 +258,22 @@ module uart_rx_decoder (
   reg [31:0] I_bat_ref = 32'b0;
   reg [31:0] V_sc_ref  = 32'b0;
   reg [31:0] V_bus_ref = 32'b0;
+
+  //------------------------------------------------------------------
+  // Sincronización de las llaves del PWM (dominio clk_50)
+  //------------------------------------------------------------------
+  // Dos flip-flops contra la metaestabilidad. La palabra de estado se arma
+  // combinacionalmente desde la segunda etapa, así que la lectura del 0x70 se
+  // contesta con el valor del ciclo en que la FSM llega a S_EXEC.
+  reg [1:0] pwm_enable_meta = 2'b0;
+  reg [1:0] pwm_enable_sync = 2'b0;
+
+  always @(posedge clk_50) begin
+    pwm_enable_meta <= pwm_enable     ;
+    pwm_enable_sync <= pwm_enable_meta;
+  end
+
+  wire [31:0] status_word = {30'b0, pwm_enable_sync};
 
   //------------------------------------------------------------------
   // Cálculo del CRC de recepción
@@ -470,6 +517,10 @@ module uart_rx_decoder (
                   resp_value  <= frame_value;
                   resp_status <= ST_OK      ;
                 end
+                REG_STATUS: begin
+                  resp_value  <= status_word ;
+                  resp_status <= ST_READ_ONLY;
+                end
                 REG_BUILD_ID: begin
                   resp_value  <= BUILD_ID    ;
                   resp_status <= ST_READ_ONLY;
@@ -504,6 +555,10 @@ module uart_rx_decoder (
                 REG_V_BUS_REF: begin
                   resp_value  <= V_bus_ref;
                   resp_status <= ST_OK    ;
+                end
+                REG_STATUS: begin
+                  resp_value  <= status_word;
+                  resp_status <= ST_OK      ;
                 end
                 REG_BUILD_ID: begin
                   resp_value  <= BUILD_ID;

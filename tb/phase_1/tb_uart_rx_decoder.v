@@ -61,6 +61,7 @@ module tb_uart_rx_decoder ();
   localparam [7:0] REG_I_BAT_REF = 8'h11;
   localparam [7:0] REG_V_SC_REF  = 8'h12;
   localparam [7:0] REG_V_BUS_REF = 8'h13;
+  localparam [7:0] REG_STATUS    = 8'h70;
   localparam [7:0] REG_BUILD_ID  = 8'h71;
 
   //--------------------------------------------------------------------
@@ -72,6 +73,7 @@ module tb_uart_rx_decoder ();
   reg         data_valid   ;
   reg  [ 7:0] received_byte;
   reg         resp_ack     ;
+  reg  [ 1:0] pwm_enable   ;
 
   wire [ 7:0] rx_command    ;
   wire [95:0] resp_packet   ;
@@ -173,6 +175,7 @@ module tb_uart_rx_decoder ();
       .data_valid    (data_valid    ),
       .received_byte (received_byte ),
       .resp_ack      (resp_ack      ),
+      .pwm_enable    (pwm_enable    ),
       .rx_command    (rx_command    ),
       .resp_packet   (resp_packet   ),
       .resp_req      (resp_req      ),
@@ -201,7 +204,8 @@ module tb_uart_rx_decoder ();
   reg [95:0] captured       = 96'b0;
   reg        captured_valid = 1'b0 ;
 
-  initial resp_ack = 1'b0;
+  initial resp_ack   = 1'b0;
+  initial pwm_enable = 2'b00;
 
   always @(posedge clk_loop) begin
     if (resp_req && !resp_ack) begin
@@ -456,16 +460,48 @@ module tb_uart_rx_decoder ();
     check("un registro de solo lectura rechaza la escritura",
           resp_status == ST_READ_ONLY);
 
-    // Las direcciones de la versión de protocolo y de las capacidades ya no
-    // existen. Se comprueba que se rechacen como cualquier otra desconocida,
-    // y no que contesten algo por inercia.
-    send_frame(OP_READ, 8'h70, 32'h00000000);
-    check("la version de protocolo ya no es una direccion",
-          resp_status == ST_BAD_ADDR);
-
+    // La dirección de las capacidades ya no existe. Se comprueba que se
+    // rechace como cualquier otra desconocida, y no que conteste algo por
+    // inercia. La de la versión de protocolo se reutilizó para el estado y se
+    // prueba abajo.
     send_frame(OP_READ, 8'h72, 32'h00000000);
     check("las capacidades ya no son una direccion",
           resp_status == ST_BAD_ADDR);
+
+    //------------------------------------------------------------------
+    // 9. Registro de estado
+    //------------------------------------------------------------------
+    // Refleja las llaves del PWM. La interfaz lo usa para no dejar cambiar de
+    // superficie con los convertidores conmutando. Entre cambiar la llave y
+    // leerla hay que darle tiempo a los dos flip-flops del sincronizador; el
+    // viaje de la trama ya son miles de ciclos, así que alcanza de sobra.
+    pwm_enable = 2'b00;
+    send_frame(OP_READ, REG_STATUS, 32'h00000000);
+    check("hay registro de estado", resp_status == ST_OK);
+    check("con las dos llaves abajo el estado es cero", resp_value == 32'h00000000);
+
+    pwm_enable = 2'b01;
+    send_frame(OP_READ, REG_STATUS, 32'h00000000);
+    check("la llave del convertidor 1 aparece en el bit 0",
+          resp_value == 32'h00000001);
+
+    pwm_enable = 2'b10;
+    send_frame(OP_READ, REG_STATUS, 32'h00000000);
+    check("la llave del convertidor 2 aparece en el bit 1",
+          resp_value == 32'h00000002);
+
+    pwm_enable = 2'b11;
+    send_frame(OP_READ, REG_STATUS, 32'h00000000);
+    check("las dos llaves arriba dan los dos bits", resp_value == 32'h00000003);
+    check("y el resto de la palabra queda en cero", resp_value[31:2] == 30'b0);
+
+    // Es de sólo lectura: la placa no deja que la interfaz invente el estado
+    // de una llave física.
+    send_frame(OP_WRITE, REG_STATUS, 32'h00000000);
+    check("el estado no se puede escribir", resp_status == ST_READ_ONLY);
+    check("y la escritura no cambia lo que reporta", resp_value == 32'h00000003);
+
+    pwm_enable = 2'b00;
 
     //------------------------------------------------------------------
     // 9. Rechazos

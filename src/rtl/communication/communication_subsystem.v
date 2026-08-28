@@ -62,6 +62,9 @@
 //
 // @portgroup Datos desde el sistema (para empaquetar y enviar)
 // @port      adc_channel_1 a adc_channel_5  - Entrada, Datos crudos del ADC para enviar.
+// @port      pwm_enable        - Entrada, Llaves físicas de habilitación del PWM (SW[1:0]). Sólo se
+//                                         publican en el registro de estado 0x70, para que la interfaz
+//                                         pueda ver si hay etapas conmutando. No intervienen acá.
 //
 // @portgroup Referencias y configuración hacia el sistema
 // @port      i_sc_ref a v_bus_ref 				- Salida,  Nuevas referencias de control decodificadas desde UART.
@@ -86,6 +89,9 @@ module communication_subsystem (
     input [11:0] adc_channel_3,
     input [11:0] adc_channel_4,
     input [11:0] adc_channel_5,
+
+    // Estado de la placa (para el registro 0x70)
+    input [ 1:0] pwm_enable,
 
     // Salidas de referencias actualizadas
     output signed [31:0] i_sc_ref,
@@ -139,6 +145,7 @@ module communication_subsystem (
       .data_valid(rxDV),
       .received_byte(rd_data),
       .resp_ack(resp_ack),
+      .pwm_enable(pwm_enable),
       .rx_command(Rx_command),
       .resp_packet(resp_packet),
       .resp_req(resp_req),

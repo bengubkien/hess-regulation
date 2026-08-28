@@ -224,8 +224,13 @@ module decoupling #(
   function signed [20:0] saturate;
     input signed [31:0] x;
     begin
-      if (x > SAT_POS)      saturate = 21'sh0FFFFF;
-      else if (x < SAT_NEG) saturate = 21'sh100000;
+      // Los topes se recortan de las constantes de 32 bits en vez de
+      // escribirse otra vez en 21: 21'sh100000 es el valor correcto, pero es
+      // un literal de 24 bits truncado a 21 y el compilador avisa. Sobre una
+      // constante de saturación, un aviso de "no entra" es justo el que hace
+      // dudar de si el tope está bien.
+      if (x > SAT_POS)      saturate = SAT_POS[20:0];
+      else if (x < SAT_NEG) saturate = SAT_NEG[20:0];
       else                  saturate = x[20:0];
     end
   endfunction

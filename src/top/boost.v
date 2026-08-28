@@ -301,6 +301,9 @@ reset_controller RESET_CONTROLLER_INST (
       .adc_channel_4(adc_channel_4),
       .adc_channel_5(adc_channel_5),
 
+      // Llaves del PWM, para publicarlas en el registro de estado
+      .pwm_enable(SW[1:0]),
+
       // Salidas de referencias actualizadas
       .i_sc_ref (i_sc_ref),   // La salida actualiza el wire de la referencia
       .i_bat_ref(i_bat_ref),
