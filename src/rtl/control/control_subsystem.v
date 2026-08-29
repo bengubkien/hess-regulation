@@ -293,10 +293,6 @@ module control_subsystem (
   // Elaborada con USE_STC = 1 (ver el comentario del parámetro más arriba).
   // Queda dentro de un generate, y no descomentada, para que sacarla del
   // diseño vuelva a ser un solo cambio.
-  //
-  // Las ganancias son constantes acá. Los registros 0x20-0x2F del decodificador
-  // están reservados para hacerlas escribibles desde la interfaz, que es lo que
-  // hace falta para sintonizar sin recompilar, pero todavía no se cablearon.
 
   generate
     if (USE_STC != 0) begin : g_stc

@@ -336,7 +336,6 @@ set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/abs_sign_ex
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm_subsystem.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/pwm/pwm_generator.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/control_subsystem.v
-set_global_assignment -name VERILOG_FILE src/rtl/control/reference_generator.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/duty_cycle_calculator.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/pi/pi_gs_voltage.v
 set_global_assignment -name VERILOG_FILE src/rtl/control/pi/pi_voltage.v
@@ -354,7 +353,6 @@ set_global_assignment -name VERILOG_FILE src/rtl/processing/processing_subsystem
 set_global_assignment -name VERILOG_FILE src/rtl/processing/adc_scaler.v
 set_global_assignment -name VERILOG_FILE src/rtl/processing/iir_filter.v
 set_global_assignment -name VERILOG_FILE src/rtl/utils/reset_controller.v
-set_global_assignment -name VERILOG_FILE src/rtl/utils/heartbeat_divider.v
 set_global_assignment -name VERILOG_FILE src/rtl/utils/sqrt.v
 set_global_assignment -name VERILOG_FILE src/rtl/utils/divider.v
 set_global_assignment -name SDC_FILE constraints/boost.sdc

@@ -384,7 +384,8 @@ reset_controller RESET_CONTROLLER_INST (
   // Los únicos LEDs en uso son LEDR[7:6], que indican si cada PWM está activo
   // y los maneja pwm_subsystem. El resto se fuerza a 0 de forma explícita en
   // vez de dejarse sin asignar. El heartbeat de loop_clk que llevaba LEDR[9]
-  // se retiró; heartbeat_divider queda en el repositorio por si hace falta.
+  // se retiró; heartbeat_divider queda en el repositorio por si hace falta,
+  // pero fuera del .qsf, para que no se compile en cada build sin instanciar.
   assign LEDR[9:8] = 2'b0;
   assign LEDR[5:0] = 6'b0;
 
