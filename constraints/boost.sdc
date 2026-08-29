@@ -50,6 +50,57 @@ derive_clock_uncertainty
 # Set False Path
 #**************************************************************
 
+# Cruces de dominio protegidos por el aviso de uart_rx_decoder.
+#
+# Cada uno de estos pares es un registro sombra escrito por la maquina de
+# estados en el dominio de clk_50, y su copia en el dominio del lazo. El dato
+# no se copia cuando cambia: la maquina invierte un bit de aviso al terminar
+# de escribir, ese bit cruza por dos flip-flops, y recien el flanco resultante
+# dispara la carga. Cuando eso pasa, el dato lleva al menos dos ciclos del
+# lazo quieto.
+#
+# Sin estas lineas el analizador los trata como caminos sincronicos normales
+# entre dos relojes sin relacion, busca el peor alineamiento de flancos
+# posible y les exige el periodo de clk_50. Pasaban, pero por unos 4 ns y por
+# donde el fitter decidio ponerlos: un dia cualquiera el mismo diseno habria
+# "fallado" tiempo por un camino que es seguro por construccion, y peor,
+# estaban tapando el peor camino real del diseno en el informe.
+#
+# El bit de aviso en si NO se corta. Es el unico que de verdad cruza, y sus
+# dos flip-flops son lo que lo hace seguro.
+# Se corta hacia el dominio del lazo y no hacia un registro concreto. La
+# primera version listaba pares sombra -> salida, y se le escapaba el resto de
+# la logica que tambien lee la sombra: la rampa del bus, por ejemplo, compara
+# contra V_bus_ref y quedaba analizada igual, pasando por 5.7 ns de pura
+# suerte de emplazamiento. Cortando por reloj de destino queda cubierto todo
+# lo que cruza, y siguen analizados los caminos de clk_50 a clk_50 — la
+# respuesta que arma la maquina de estados con esos mismos registros.
+set LOOP_CLK [get_clocks {*altpll_component|auto_generated|pll1|clk[1]}]
+
+foreach shadow {I_sc_ref I_bat_ref V_sc_ref V_bus_ref cfg_flags \
+                Lambda_sc Alpha_sc Lambda_bat Alpha_bat} {
+    set_false_path -from [get_registers "*uart_rx_decoder:*|$shadow\[*\]"] \
+                   -to $LOOP_CLK
+}
+
+# Las llaves fisicas del panel. Un dedo las mueve cuando quiere, asi que no
+# hay flanco de reloj con el que relacionarlas. Las que importan ya entran por
+# dos flip-flops (pwm_enable en uart_rx_decoder).
+set_false_path -from [get_ports {SW[*]}]
+set_false_path -from [get_ports {KEY[*]}]
+
+# La UART. No hay reloj comun con la PC: el receptor sobremuestrea y recupera
+# el tiempo del propio flujo de bits, y a la salida no la muestrea ningun
+# flanco de este lado. Con estas dos lineas el diseno queda completamente
+# restringido, que es lo que hace que "cumple tiempo" signifique algo en vez
+# de significar que quedaron caminos sin mirar.
+set_false_path -from [get_ports {ARDUINO_IO[0]}]
+set_false_path -to   [get_ports {ARDUINO_IO[1]}]
+
+# Salidas que no las lee ningun reloj: LEDs y los siete segmentos.
+set_false_path -to [get_ports {LEDR[*]}]
+set_false_path -to [get_ports {HEX0[*] HEX1[*] HEX2[*] HEX3[*] HEX4[*] HEX5[*]}]
+
 
 
 #**************************************************************
@@ -61,6 +112,26 @@ derive_clock_uncertainty
 #**************************************************************
 # Set Maximum Delay
 #**************************************************************
+
+# Los cuatro pines del PWM hacia los drivers de las llaves.
+#
+# No los muestrea ningun reloj externo, asi que set_output_delay no dice nada
+# util: del otro lado hay un driver, no un registro esperando un flanco. Lo
+# que si hace falta acotar es cuanto tarda el comparador de pwm_generator en
+# resolverse, porque de eso depende que el flanco caiga donde tiene que caer.
+#
+# 12 ns es un ciclo del reloj del PWM (12.203 ns a 81.94 MHz). Si el
+# comparador no se asienta dentro de un ciclo, el contador ya avanzo y el
+# flanco sale corrido o partido.
+#
+# Antes de esta linea el analizador no miraba estos pines: informaba cero
+# caminos hacia ellos y daba el diseno por bueno igual.
+set_max_delay -to [get_ports {ARDUINO_IO[10] ARDUINO_IO[11] ARDUINO_IO[12] ARDUINO_IO[13]}] 12.0
+
+# El minimo existe para que el fitter no tenga permiso de hacerlos
+# arbitrariamente rapidos y desbalancear los dos pines de una misma rama, que
+# es de donde saldria un solapamiento entre la llave de arriba y la de abajo.
+set_min_delay -to [get_ports {ARDUINO_IO[10] ARDUINO_IO[11] ARDUINO_IO[12] ARDUINO_IO[13]}] 0.0
 
 
 

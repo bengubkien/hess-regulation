@@ -160,8 +160,9 @@ module control_subsystem (
     input signed [31:0] v_bus_ref,
 
     // --- Salidas ---
-    output [11:0] d_1,
-    output [11:0] d_2,
+    // Registradas, no combinacionales. Ver el bloque del final del archivo.
+    output reg [11:0] d_1 = 12'b0,
+    output reg [11:0] d_2 = 12'b0,
 
     // --- Salidas para visualización ---
     output signed [31:0] isc_ref_display,
@@ -445,15 +446,54 @@ module control_subsystem (
   );
 
   // Sumador para construir el ciclo de trabajo final
+  wire [11:0] w_d_1;
+  wire [11:0] w_d_2;
+
   duty_cycle_calculator D_1_INST (
       .duty_cycle_ff(w_D_feedforward1),
       .duty_cycle_fb(w_D_feedback1),
-      .duty_cycle_final(d_1)
+      .duty_cycle_final(w_d_1)
   );
   duty_cycle_calculator D_2_INST (
       .duty_cycle_ff(w_D_feedforward2),
       .duty_cycle_fb(w_D_feedback2),
-      .duty_cycle_final(d_2)
+      .duty_cycle_final(w_d_2)
   );
+
+  //----------------------------------------------------------------------
+  // Registro de salida del ciclo de trabajo
+  //----------------------------------------------------------------------
+  // Todo lo que hay entre los filtros y estas dos salidas es combinacional:
+  // las superficies, la raíz cuadrada, el Super-Twisting y el
+  // desacoplamiento. Medido con el analizador de tiempos, esa cadena tarda
+  // unos 1421 ns en asentarse, sobre un ciclo del lazo de 4000 ns.
+  //
+  // El problema no es que sea larga — entra de sobra — sino dónde terminaba.
+  // pwm_generator compara el ciclo de trabajo contra su contador de forma
+  // combinacional y saca el resultado directo a los pines, sin ningún
+  // registro en el medio. Durante esos 1421 ns los doce bits van llegando en
+  // instantes distintos, así que el número pasa por valores que no son ni el
+  // viejo ni el nuevo, y el comparador está mirando todo el tiempo: si el
+  // contador cruza el umbral justo en esa ventana, sale un flanco espurio
+  // hacia el driver de la llave.
+  //
+  // Con este registro el comparador ve un número quieto durante los 4000 ns
+  // enteros. De paso, la cadena pasa a ser un camino registro a registro que
+  // el analizador comprueba solo, en vez de terminar en un pin que nadie
+  // restringía.
+  //
+  // Cuesta un ciclo del lazo de retardo, 4 us. Contra los 112 us que sacó la
+  // raíz cuadrada combinacional, es barato.
+  //
+  // En reset salen en cero, que es el ciclo de trabajo seguro.
+  always @(posedge clk) begin
+    if (~reset_n) begin
+      d_1 <= 12'b0;
+      d_2 <= 12'b0;
+    end else begin
+      d_1 <= w_d_1;
+      d_2 <= w_d_2;
+    end
+  end
 
 endmodule

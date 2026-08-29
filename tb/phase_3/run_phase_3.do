@@ -18,9 +18,12 @@ vlog src/rtl/control/pi/pi_current.v
 vlog src/rtl/control/pi/pi_voltage.v
 vlog src/rtl/control/pi/pi_gs_voltage.v
 vlog src/rtl/utils/sqrt.v
+vlog src/rtl/utils/divider.v
 vlog src/rtl/control/stc/s_bat.v
 vlog src/rtl/control/stc/s_sc.v
+vlog src/rtl/control/stc/s_current.v
 vlog src/rtl/control/stc/stc.v
+vlog src/rtl/control/stc/decoupling.v
 vlog src/rtl/control/feedforward/feedforward_voltage.v
 vlog src/rtl/control/duty_cycle_calculator.v
 vlog src/rtl/control/control_subsystem.v
