@@ -70,7 +70,6 @@ module tb_uart_rx_decoder ();
   // Ganancias de encendido, las mismas que trae el DUT por parámetro.
   localparam [31:0] LAMBDA_RST = 32'h00000800;  //  0.5 en En12
   localparam [31:0] ALPHA_RST  = 32'h0000A000;  // 10.0 en En12
-  localparam [7:0] REG_BUILD_ID  = 8'h71;
 
   //--------------------------------------------------------------------
   // Señales del DUT
@@ -476,22 +475,21 @@ module tb_uart_rx_decoder ();
     check("v_bus_ref llego al objetivo", v_bus_ref == 32'h00080000);
 
     //------------------------------------------------------------------
-    // 8. Registro de identificación
+    // 8. Direcciones retiradas
     //------------------------------------------------------------------
-    // Es el único que queda. Que conteste ST_OK es lo que la interfaz usa
-    // para saber que del otro lado hay una placa que entiende estas tramas.
-    send_frame(OP_READ, REG_BUILD_ID, 32'h00000000);
-    check("hay identificador de compilacion", resp_status == ST_OK);
-    check("y trae el valor de la compilacion", resp_value == 32'h20260827);
+    // Tres registros de identificación existieron y ya no: la versión de
+    // protocolo (0x70), las capacidades (0x72) y el identificador de
+    // compilación (0x71). El 0x70 se reutilizó para el estado y se prueba más
+    // abajo; los otros dos tienen que rechazarse como cualquier dirección
+    // desconocida, y no contestar algo por inercia.
+    //
+    // El de compilación se sacó porque era un número puesto a mano que nadie
+    // mantenía al día, y un número viejo miente peor de lo que informa una
+    // dirección que no existe.
+    send_frame(OP_READ, 8'h71, 32'h00000000);
+    check("el identificador de compilacion ya no es una direccion",
+          resp_status == ST_BAD_ADDR);
 
-    send_frame(OP_WRITE, REG_BUILD_ID, 32'h00000001);
-    check("un registro de solo lectura rechaza la escritura",
-          resp_status == ST_READ_ONLY);
-
-    // La dirección de las capacidades ya no existe. Se comprueba que se
-    // rechace como cualquier otra desconocida, y no que conteste algo por
-    // inercia. La de la versión de protocolo se reutilizó para el estado y se
-    // prueba abajo.
     send_frame(OP_READ, 8'h72, 32'h00000000);
     check("las capacidades ya no son una direccion",
           resp_status == ST_BAD_ADDR);

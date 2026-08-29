@@ -85,7 +85,6 @@
 //   0x28-0x2F   reservado: el resto de las ganancias del Super-Twisting
 //   0x30-0x3F   reservado: ganancias de los PI
 //   0x70        estado de la placa (sólo lectura)
-//   0x71        identificador de compilación (sólo lectura)
 //
 // Registro 0x00 - palabra de configuración del control. Sus bits están
 // alineados uno a uno con el bus control_config de control_subsystem, para
@@ -135,6 +134,15 @@
 // Cruzan al dominio del lazo con su propio bit de aviso, aparte del de las
 // referencias, para que escribir una ganancia no vuelva a muestrear una
 // referencia ni al revés.
+//
+// El 0x70 es además con lo que la interfaz saluda. No hay registro de
+// identificación: había uno con un número de compilación puesto a mano, y se
+// sacó porque nadie lo mantenía al día y un número viejo miente peor de lo que
+// informa un registro que no existe. Lo que la interfaz necesita saber al
+// conectarse no es qué versión hay del otro lado sino si hay algo que entienda
+// estas tramas, y para eso alcanza con que una lectura conteste: significa que
+// la placa reconoció el sincronismo, verificó el CRC y respondió a la
+// dirección pedida, que ningún bitstream viejo hace por casualidad.
 //
 // Registros 0x24-0x27 - las ganancias que el control tiene efectivamente en
 // uso, en el mismo formato y el mismo orden que las de 0x20-0x23.
@@ -269,14 +277,6 @@ module uart_rx_decoder #(
   localparam [7:0] REG_LAM_BT_L  = 8'h26;
   localparam [7:0] REG_ALP_BT_L  = 8'h27;
   localparam [7:0] REG_STATUS    = 8'h70;
-  localparam [7:0] REG_BUILD_ID  = 8'h71;
-
-  // Identificador de compilación. Se actualiza a mano al generar un bitstream
-  // que valga la pena distinguir; sirve para que la interfaz pueda decir qué
-  // firmware está corriendo en vez de suponerlo. Es el único registro de
-  // identificación que quedó: que conteste ST_OK es lo que le dice a la
-  // interfaz que del otro lado hay una placa que entiende estas tramas.
-  localparam [31:0] BUILD_ID = 32'h20260827;
 
   //------------------------------------------------------------------
   // Estados de la FSM de recepción (dominio clk_50)
@@ -723,10 +723,6 @@ module uart_rx_decoder #(
                   resp_value  <= status_word ;
                   resp_status <= ST_READ_ONLY;
                 end
-                REG_BUILD_ID: begin
-                  resp_value  <= BUILD_ID    ;
-                  resp_status <= ST_READ_ONLY;
-                end
                 default: begin
                   resp_value  <= 32'b0      ;
                   resp_status <= ST_BAD_ADDR;
@@ -769,10 +765,6 @@ module uart_rx_decoder #(
                 REG_STATUS: begin
                   resp_value  <= status_word;
                   resp_status <= ST_OK      ;
-                end
-                REG_BUILD_ID: begin
-                  resp_value  <= BUILD_ID;
-                  resp_status <= ST_OK   ;
                 end
                 default: begin
                   resp_value  <= 32'b0      ;
