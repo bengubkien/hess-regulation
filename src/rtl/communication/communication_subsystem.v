@@ -68,6 +68,9 @@
 //
 // @portgroup Referencias y configuración hacia el sistema
 // @port      i_sc_ref a v_bus_ref 				- Salida,  Nuevas referencias de control decodificadas desde UART.
+// @port      lambda_sc a alpha_bat            - Salida,  Ganancias del Super-Twisting, registros 0x20-0x23,
+//                                                        en sfix32_En12. Antes eran parámetros de
+//                                                        control_subsystem y cambiar una costaba compilar.
 // @port      control_config                    - Salida,  Palabra de configuración del control recibida por UART (16 bits).
 //======================================================================
 
@@ -98,6 +101,12 @@ module communication_subsystem (
     output signed [31:0] i_bat_ref,
     output signed [31:0] v_sc_ref,
     output signed [31:0] v_bus_ref,
+
+    // Ganancias del Super-Twisting recibidas por UART
+    output signed [31:0] lambda_sc,
+    output signed [31:0] alpha_sc,
+    output signed [31:0] lambda_bat,
+    output signed [31:0] alpha_bat,
 
     // Configuración del control recibida por UART
     output [15:0] control_config
@@ -153,7 +162,11 @@ module communication_subsystem (
       .i_sc_ref(i_sc_ref),
       .i_bat_ref(i_bat_ref),
       .v_sc_ref(v_sc_ref),
-      .v_bus_ref(v_bus_ref)
+      .v_bus_ref(v_bus_ref),
+      .lambda_sc(lambda_sc),
+      .alpha_sc(alpha_sc),
+      .lambda_bat(lambda_bat),
+      .alpha_bat(alpha_bat)
   );
 
   // Empaquetador de datos en formato KLV para transmisión

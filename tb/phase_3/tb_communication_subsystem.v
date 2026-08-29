@@ -50,6 +50,7 @@ module tb_communication_subsystem ();
   localparam [7:0] REG_CONFIG   = 8'h00;
   localparam [7:0] REG_STREAM   = 8'h01;
   localparam [7:0] REG_I_SC_REF = 8'h10;
+  localparam [7:0] REG_LAMBDA_SC = 8'h20;
   localparam [7:0] REG_STATUS   = 8'h70;
 
   //--------------------------------------------------------------------
@@ -67,6 +68,11 @@ module tb_communication_subsystem ();
   // Llaves del PWM. En la placa son físicas; acá son un registro que el
   // testbench mueve para ver si el estado llega hasta el cable.
   reg  [1:0] pwm_enable = 2'b00;
+
+  wire signed [31:0] lambda_sc ;
+  wire signed [31:0] alpha_sc  ;
+  wire signed [31:0] lambda_bat;
+  wire signed [31:0] alpha_bat ;
   wire       pc_to_fpga_serial;
 
   // Salidas
@@ -301,7 +307,12 @@ module tb_communication_subsystem ();
     .i_sc_ref         (i_sc_ref),
     .i_bat_ref        (i_bat_ref),
     .v_sc_ref         (v_sc_ref),
-    .v_bus_ref        (v_bus_ref)
+    .v_bus_ref        (v_bus_ref),
+    // Ganancias del Super-Twisting
+    .lambda_sc        (lambda_sc),
+    .alpha_sc         (alpha_sc),
+    .lambda_bat       (lambda_bat),
+    .alpha_bat        (alpha_bat)
   );
 
   //--------------------------------------------------------------------
@@ -413,7 +424,24 @@ module tb_communication_subsystem ();
                    OP_READ, ST_OK, REG_I_SC_REF, 32'h01800000);
 
     //------------------------------------------------------------------
-    // 4. Registro de estado
+    // 4. Ganancia: escritura y llegada al lazo
+    //------------------------------------------------------------------
+    // Cruza su propio aviso de dominio, aparte del de las referencias, así que
+    // vale la pena verlo llegar por el camino entero y no sólo en el banco del
+    // decodificador.
+    check("lambda del convertidor 1 arranca en 0.5", lambda_sc == 32'h00000800);
+
+    pc_send_frame(OP_WRITE, REG_LAMBDA_SC, 32'h0001FA4);
+    pc_get_response;
+    check_response("respuesta a la escritura de lambda",
+                   OP_WRITE, ST_OK, REG_LAMBDA_SC, 32'h0001FA4);
+    repeat (8) @(posedge clk_loop);
+    check("lambda llego al lazo de control", lambda_sc == 32'h0001FA4);
+    check("y no movio las otras tres", alpha_sc == 32'h0000A000 &&
+          lambda_bat == 32'h00000800 && alpha_bat == 32'h0000A000);
+
+    //------------------------------------------------------------------
+    // 5. Registro de estado
     //------------------------------------------------------------------
     // Acá se prueba el camino entero, no el decodificador solo: la llave entra
     // por un pin del nivel superior, cruza al dominio de clk_50, y tiene que
@@ -441,7 +469,7 @@ module tb_communication_subsystem ();
     pwm_enable = 2'b00;
 
     //------------------------------------------------------------------
-    // 5. Una direccion inexistente se rechaza, no se ignora
+    // 6. Una direccion inexistente se rechaza, no se ignora
     //------------------------------------------------------------------
     pc_send_frame(OP_WRITE, 8'h55, 32'h000000FF);
     pc_get_response;
@@ -452,7 +480,7 @@ module tb_communication_subsystem ();
           control_config == 16'h008E);
 
     //------------------------------------------------------------------
-    // 6. Ruido en la línea RX
+    // 7. Ruido en la línea RX
     //------------------------------------------------------------------
     // El motivo de todo el protocolo. Cada uno de estos bytes era un comando:
     // 0x01 pedia i_sc, 0x00 detenia la transmision, 0x0B empezaba a escribir
@@ -467,7 +495,7 @@ module tb_communication_subsystem ();
     check("el ruido no arranco la telemetria", pc_rx_dv == 1'b0);
 
     //------------------------------------------------------------------
-    // 7. Telemetría: el modo se elige escribiendo el registro 0x01
+    // 8. Telemetría: el modo se elige escribiendo el registro 0x01
     //------------------------------------------------------------------
     $display("  Arrancando la telemetria de i_sc (modo 1)...");
     pc_send_frame(OP_WRITE, REG_STREAM, 32'h00000001);
@@ -496,7 +524,7 @@ module tb_communication_subsystem ();
           got[2] == 8'h0A && got[3] == 8'hAA);
 
     //------------------------------------------------------------------
-    // 8. Una respuesta en medio de la telemetría
+    // 9. Una respuesta en medio de la telemetría
     //------------------------------------------------------------------
     // Se intercala entre dos paquetes, no dentro de uno: el empaquetador sólo
     // elige qué armar cuando el transmisor está libre.
@@ -508,7 +536,7 @@ module tb_communication_subsystem ();
                    OP_READ, ST_OK, REG_CONFIG, 32'h0000008E);
 
     //------------------------------------------------------------------
-    // 9. Detener la telemetría
+    // 10. Detener la telemetría
     //------------------------------------------------------------------
     pc_send_frame(OP_WRITE, REG_STREAM, 32'h00000000);
     repeat (200) @(posedge clk_loop);

@@ -225,6 +225,12 @@ reset_controller RESET_CONTROLLER_INST (
   // Subsistema de control
   //--------------------------------------------------------------------
 
+  // Ganancias del Super-Twisting, desde los registros 0x20-0x23 hasta acá. Encendido: el juego sin desacoplamiento.
+  wire signed [31:0] lambda_sc ;
+  wire signed [31:0] alpha_sc  ;
+  wire signed [31:0] lambda_bat;
+  wire signed [31:0] alpha_bat ;
+
   // Este bloque encapsula toda la lógica de los lazos de control en cascada
   // y calcula los ciclos de trabajo finales para los PWM.
   control_subsystem CONTROL_SUBSYSTEM_INST (
@@ -232,6 +238,12 @@ reset_controller RESET_CONTROLLER_INST (
       .clk(loop_clk),
       .reset_n(reset_n),
       .control_config(control_config),
+
+      // Ganancias del Super-Twisting, registros 0x20-0x23
+      .lambda_sc (lambda_sc ),
+      .alpha_sc  (alpha_sc  ),
+      .lambda_bat(lambda_bat),
+      .alpha_bat (alpha_bat ),
 
       // Entradas de señales medidas
       .i_sc (i_sc),
@@ -309,6 +321,12 @@ reset_controller RESET_CONTROLLER_INST (
       .i_bat_ref(i_bat_ref),
       .v_sc_ref (v_sc_ref),
       .v_bus_ref(v_bus_ref),
+
+      // Ganancias del Super-Twisting decodificadas desde UART
+      .lambda_sc (lambda_sc ),
+      .alpha_sc  (alpha_sc  ),
+      .lambda_bat(lambda_bat),
+      .alpha_bat (alpha_bat ),
 
       // Configuración del control decodificada desde UART
       .control_config(control_config)

@@ -61,7 +61,15 @@ module tb_uart_rx_decoder ();
   localparam [7:0] REG_I_BAT_REF = 8'h11;
   localparam [7:0] REG_V_SC_REF  = 8'h12;
   localparam [7:0] REG_V_BUS_REF = 8'h13;
+  localparam [7:0] REG_LAMBDA_SC = 8'h20;
+  localparam [7:0] REG_ALPHA_SC  = 8'h21;
+  localparam [7:0] REG_LAMBDA_BT = 8'h22;
+  localparam [7:0] REG_ALPHA_BT  = 8'h23;
   localparam [7:0] REG_STATUS    = 8'h70;
+
+  // Ganancias de encendido, las mismas que trae el DUT por parámetro.
+  localparam [31:0] LAMBDA_RST = 32'h00000800;  //  0.5 en En12
+  localparam [31:0] ALPHA_RST  = 32'h0000A000;  // 10.0 en En12
   localparam [7:0] REG_BUILD_ID  = 8'h71;
 
   //--------------------------------------------------------------------
@@ -83,6 +91,10 @@ module tb_uart_rx_decoder ();
   wire [31:0] i_bat_ref     ;
   wire [31:0] v_sc_ref      ;
   wire [31:0] v_bus_ref     ;
+  wire [31:0] lambda_sc     ;
+  wire [31:0] alpha_sc      ;
+  wire [31:0] lambda_bat    ;
+  wire [31:0] alpha_bat     ;
 
   //--------------------------------------------------------------------
   // Infraestructura de prueba
@@ -183,7 +195,11 @@ module tb_uart_rx_decoder ();
       .i_sc_ref      (i_sc_ref      ),
       .i_bat_ref     (i_bat_ref     ),
       .v_sc_ref      (v_sc_ref      ),
-      .v_bus_ref     (v_bus_ref     )
+      .v_bus_ref     (v_bus_ref     ),
+      .lambda_sc     (lambda_sc     ),
+      .alpha_sc      (alpha_sc      ),
+      .lambda_bat    (lambda_bat    ),
+      .alpha_bat     (alpha_bat     )
   );
 
   //--------------------------------------------------------------------
@@ -469,7 +485,46 @@ module tb_uart_rx_decoder ();
           resp_status == ST_BAD_ADDR);
 
     //------------------------------------------------------------------
-    // 9. Registro de estado
+    // 9. Ganancias del Super-Twisting
+    //------------------------------------------------------------------
+    // Eran parámetros de control_subsystem, o sea que mover un número costaba
+    // una compilación. Lo que se comprueba acá es que ahora se puedan escribir,
+    // que arranquen en el juego sin desacoplamiento, y que una ganancia
+    // negativa se rechace: en el Super-Twisting las dos son positivas por
+    // construcción, y con el signo cambiado el control empuja para el lado
+    // contrario del deslizamiento.
+    check("lambda del convertidor 1 arranca en 0.5", lambda_sc == LAMBDA_RST);
+    check("alpha del convertidor 1 arranca en 10",   alpha_sc  == ALPHA_RST );
+    check("lambda del convertidor 2 arranca en 0.5", lambda_bat == LAMBDA_RST);
+    check("alpha del convertidor 2 arranca en 10",   alpha_bat  == ALPHA_RST );
+
+    // Los cuatro valores del juego con desacoplamiento, uno por registro, para
+    // comprobar de paso que no hay dos direcciones cableadas al mismo destino.
+    send_frame(OP_WRITE, REG_LAMBDA_SC, 32'h0001FA4);
+    check("se acepta lambda del convertidor 1", resp_status == ST_OK);
+    send_frame(OP_WRITE, REG_ALPHA_SC, 32'h00278D0);
+    send_frame(OP_WRITE, REG_LAMBDA_BT, 32'h0000A60);
+    send_frame(OP_WRITE, REG_ALPHA_BT, 32'h00067C2);
+    wait_apply;
+
+    check("lambda del convertidor 1 llego al control", lambda_sc  == 32'h0001FA4);
+    check("alpha del convertidor 1 llego al control",  alpha_sc   == 32'h00278D0);
+    check("lambda del convertidor 2 llego al control", lambda_bat == 32'h0000A60);
+    check("alpha del convertidor 2 llego al control",  alpha_bat  == 32'h00067C2);
+
+    send_frame(OP_READ, REG_ALPHA_SC, 32'h00000000);
+    check("una ganancia se lee de vuelta", resp_value == 32'h00278D0);
+
+    // Negativa: se rechaza y se contesta lo que quedó, no lo que se pidió.
+    send_frame(OP_WRITE, REG_LAMBDA_SC, 32'hFFFFF800);
+    check("una ganancia negativa se rechaza", resp_status == ST_RANGE);
+    check("y la respuesta trae la que sigue vigente",
+          resp_value == 32'h0001FA4);
+    wait_apply;
+    check("una ganancia negativa no llega al control", lambda_sc == 32'h0001FA4);
+
+    //------------------------------------------------------------------
+    // 10. Registro de estado
     //------------------------------------------------------------------
     // Refleja las llaves del PWM. La interfaz lo usa para no dejar cambiar de
     // superficie con los convertidores conmutando. Entre cambiar la llave y
@@ -504,7 +559,7 @@ module tb_uart_rx_decoder ();
     pwm_enable = 2'b00;
 
     //------------------------------------------------------------------
-    // 9. Rechazos
+    // 11. Rechazos
     //------------------------------------------------------------------
     send_frame(OP_WRITE, 8'h55, 32'h000000FF);
     check("una direccion desconocida se rechaza", resp_status == ST_BAD_ADDR);
@@ -519,7 +574,7 @@ module tb_uart_rx_decoder ();
     check("y tampoco toca el registro 0", control_config == 16'h0002);
 
     //------------------------------------------------------------------
-    // 10. CRC malo: no se aplica y no se contesta
+    // 12. CRC malo: no se aplica y no se contesta
     //------------------------------------------------------------------
     send_bad_frame(OP_WRITE, REG_CONFIG, 32'h000000FF);
     wait_apply;
@@ -532,7 +587,7 @@ module tb_uart_rx_decoder ();
     check("la FSM se recupera de un CRC malo", control_config == 16'h000A);
 
     //------------------------------------------------------------------
-    // 11. Ruido en la línea RX
+    // 13. Ruido en la línea RX
     //------------------------------------------------------------------
     // El motivo de todo esto. Con el protocolo viejo cada uno de estos bytes
     // era una orden: 0x00 detenia la transmision, 0x07 la arrancaba, 0x0B
@@ -564,7 +619,7 @@ module tb_uart_rx_decoder ();
           control_config == 16'h000C);
 
     //------------------------------------------------------------------
-    // 12. Trama truncada
+    // 14. Trama truncada
     //------------------------------------------------------------------
     // Se cortan seis bytes y se deja correr el timeout de 100 ms.
     captured_valid = 1'b0;
@@ -579,7 +634,7 @@ module tb_uart_rx_decoder ();
           control_config == 16'h0011);
 
     //------------------------------------------------------------------
-    // 13. Reset
+    // 15. Reset
     //------------------------------------------------------------------
     reset_n = 1'b0;
     repeat (4) @(posedge clk_loop);

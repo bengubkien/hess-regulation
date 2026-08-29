@@ -184,15 +184,18 @@ module tb_control_subsystem ();
   //--------------------------------------------------------------------
   // Instanciación del DUT
   //--------------------------------------------------------------------
-  control_subsystem #(
-      .LAMBDA_SC (LAM_SC ),
-      .ALPHA_SC  (ALP_SC ),
-      .LAMBDA_BAT(LAM_BAT),
-      .ALPHA_BAT (ALP_BAT)
-  ) DUT (
+  // Las ganancias dejaron de ser parámetros: entran por los registros
+  // 0x20-0x23 y llegan acá como puertos. El banco las ata a constantes, que es
+  // lo mismo que hacía antes, pero ahora se podrían mover a mitad de una
+  // corrida sin recompilar.
+  control_subsystem DUT (
     .clk              (clk),
     .reset_n          (reset_n),
     .control_config (control_config),
+    .lambda_sc        (LAM_SC ),
+    .alpha_sc         (ALP_SC ),
+    .lambda_bat       (LAM_BAT),
+    .alpha_bat        (ALP_BAT),
     .i_sc             (i_sc_meas),
     .i_bat            (i_bat_meas),
     .v_sc             (v_sc_meas),

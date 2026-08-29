@@ -74,7 +74,11 @@
 //   0x11        i_bat_ref
 //   0x12        v_sc_ref
 //   0x13        v_bus_ref
-//   0x20-0x2F   reservado: ganancias del Super-Twisting
+//   0x20        lambda del convertidor 1 (supercapacitor)
+//   0x21        alpha  del convertidor 1
+//   0x22        lambda del convertidor 2 (batería)
+//   0x23        alpha  del convertidor 2
+//   0x24-0x2F   reservado: el resto de las ganancias del Super-Twisting
 //   0x30-0x3F   reservado: ganancias de los PI
 //   0x70        estado de la placa (sólo lectura)
 //   0x71        identificador de compilación (sólo lectura)
@@ -99,6 +103,33 @@
 // siempre fue de 32, así que ensancharlo no cambia nada en el cable; lo que
 // evita es tener que hacerlo más adelante, con bitstreams de ocho bits ya en
 // uso y una interfaz obligada a distinguirlos.
+//
+// Registros 0x20-0x23 - ganancias del Super-Twisting, en sfix32_En12, que es
+// el formato que piden las entradas alpha y lambda de stc.v. Se numeran
+// convertidor 1 primero, igual que los bits del registro 0x00.
+//
+// Antes eran parámetros de control_subsystem, o sea que cambiar un número
+// costaba una compilación entera. Los dos modos del control necesitan juegos
+// distintos — sin desacoplar, lambda del orden de 0.5; con desacoplamiento,
+// los del trabajo publicado divididos por 2^W_SHIFT — así que con las
+// ganancias fijas en el bitstream, el bit 10 del registro 0x00 no se podía
+// usar en vivo: cualquiera de las dos posiciones corría con las ganancias de
+// la otra.
+//
+// Los valores de arranque son los del barrido sin desacoplamiento, que es el
+// modo en el que arranca la placa. Ver el bloque de comentarios de
+// control_subsystem.v, que es donde están anotados los dos juegos y de dónde
+// salió cada uno.
+//
+// Se rechaza una ganancia negativa con ST_RANGE. En el Super-Twisting las dos
+// son positivas por construcción, y un signo cambiado no da un control peor
+// sino uno que empuja para el lado contrario del deslizamiento. No hay tope
+// superior: una ganancia enorme satura el ciclo de trabajo, que se ve enseguida
+// y no rompe nada, y cualquier límite que se eligiera acá sería inventado.
+//
+// Cruzan al dominio del lazo con su propio bit de aviso, aparte del de las
+// referencias, para que escribir una ganancia no vuelva a muestrear una
+// referencia ni al revés.
 //
 // Registro 0x70 - estado de la placa. Es de sólo lectura y refleja cosas que
 // la interfaz no puede saber de otra manera, porque no las decide ella:
@@ -143,10 +174,21 @@
 // @port      i_bat_ref       - Salida , 32-bit, Referencia de corriente de la batería.
 // @port      v_sc_ref        - Salida , 32-bit, Referencia de tensión del supercapacitor.
 // @port      v_bus_ref       - Salida , 32-bit, Referencia de tensión del bus (con rampa).
+// @port      lambda_sc       - Salida , 32-bit, Registro 0x20, sfix32_En12.
+// @port      alpha_sc        - Salida , 32-bit, Registro 0x21, sfix32_En12.
+// @port      lambda_bat      - Salida , 32-bit, Registro 0x22, sfix32_En12.
+// @port      alpha_bat       - Salida , 32-bit, Registro 0x23, sfix32_En12.
 //======================================================================
 `timescale 1ns / 1ps
 
-module uart_rx_decoder (
+module uart_rx_decoder #(
+    // Ganancias con las que arranca la placa, sfix32_En12. Son las del
+    // barrido sin desacoplamiento, que es el modo de encendido. Están acá y no
+    // como localparam porque los puertos las usan como valor inicial, y un
+    // banco de pruebas puede querer arrancar con otras.
+    parameter signed [31:0] GAIN_LAMBDA_RST = 32'h00000800,  //  0.5
+    parameter signed [31:0] GAIN_ALPHA_RST  = 32'h0000A000   // 10.0
+) (
     input  wire        clk                   ,
     input  wire        clk_50                ,
     input  wire        reset_n               ,
@@ -161,7 +203,11 @@ module uart_rx_decoder (
     output reg  [31:0] i_sc_ref       = 32'b0,
     output reg  [31:0] i_bat_ref      = 32'b0,
     output reg  [31:0] v_sc_ref       = 32'b0,
-    output reg  [31:0] v_bus_ref      = 32'b0
+    output reg  [31:0] v_bus_ref      = 32'b0,
+    output reg  [31:0] lambda_sc      = GAIN_LAMBDA_RST,
+    output reg  [31:0] alpha_sc       = GAIN_ALPHA_RST ,
+    output reg  [31:0] lambda_bat     = GAIN_LAMBDA_RST,
+    output reg  [31:0] alpha_bat      = GAIN_ALPHA_RST
 );
 
   //------------------------------------------------------------------
@@ -184,6 +230,10 @@ module uart_rx_decoder (
   localparam [7:0] REG_I_BAT_REF = 8'h11;
   localparam [7:0] REG_V_SC_REF  = 8'h12;
   localparam [7:0] REG_V_BUS_REF = 8'h13;
+  localparam [7:0] REG_LAMBDA_SC = 8'h20;
+  localparam [7:0] REG_ALPHA_SC  = 8'h21;
+  localparam [7:0] REG_LAMBDA_BT = 8'h22;
+  localparam [7:0] REG_ALPHA_BT  = 8'h23;
   localparam [7:0] REG_STATUS    = 8'h70;
   localparam [7:0] REG_BUILD_ID  = 8'h71;
 
@@ -259,6 +309,13 @@ module uart_rx_decoder (
   reg [31:0] V_sc_ref  = 32'b0;
   reg [31:0] V_bus_ref = 32'b0;
 
+  // Sombras de las ganancias, en el dominio de clk_50. Cruzan al del lazo con
+  // gain_toggle, igual que las referencias con el suyo.
+  reg [31:0] Lambda_sc  = GAIN_LAMBDA_RST;
+  reg [31:0] Alpha_sc   = GAIN_ALPHA_RST ;
+  reg [31:0] Lambda_bat = GAIN_LAMBDA_RST;
+  reg [31:0] Alpha_bat  = GAIN_ALPHA_RST ;
+
   //------------------------------------------------------------------
   // Sincronización de las llaves del PWM (dominio clk_50)
   //------------------------------------------------------------------
@@ -274,6 +331,20 @@ module uart_rx_decoder (
   end
 
   wire [31:0] status_word = {30'b0, pwm_enable_sync};
+
+  // La sombra que corresponde a una dirección de ganancia. Existe para que la
+  // lectura y el rechazo por signo no repitan el mismo case dos veces.
+  function [31:0] gain_of;
+    input [7:0] addr;
+    begin
+      case (addr)
+        REG_LAMBDA_SC: gain_of = Lambda_sc ;
+        REG_ALPHA_SC : gain_of = Alpha_sc  ;
+        REG_LAMBDA_BT: gain_of = Lambda_bat;
+        default      : gain_of = Alpha_bat ;
+      endcase
+    end
+  endfunction
 
   //------------------------------------------------------------------
   // Cálculo del CRC de recepción
@@ -364,12 +435,16 @@ module uart_rx_decoder (
   // sin cambiar, así que no puede leerse mezclado.
   reg  ref_toggle   = 1'b0;
   reg  cfg_toggle   = 1'b0;
+  reg  gain_toggle  = 1'b0;
   reg  ref_tog_meta = 1'b0;
   reg  ref_tog_sync = 1'b0;
   reg  ref_tog_prev = 1'b0;
   reg  cfg_tog_meta = 1'b0;
   reg  cfg_tog_sync = 1'b0;
   reg  cfg_tog_prev = 1'b0;
+  reg  gan_tog_meta = 1'b0;
+  reg  gan_tog_sync = 1'b0;
+  reg  gan_tog_prev = 1'b0;
   wire pe                 ;  // Pulso de carga de referencias, un ciclo de clk
 
   // Lógica de rampa (dominio clk)
@@ -517,6 +592,29 @@ module uart_rx_decoder (
                   resp_value  <= frame_value;
                   resp_status <= ST_OK      ;
                 end
+                // Las cuatro ganancias comparten el mismo trato, así que se
+                // resuelven con una sola rama: cuál se escribe lo decide el
+                // bit bajo de la dirección, y el rechazo por signo es común.
+                REG_LAMBDA_SC, REG_ALPHA_SC, REG_LAMBDA_BT, REG_ALPHA_BT: begin
+                  if (frame_value[31]) begin
+                    // Negativa: en el Super-Twisting las dos ganancias son
+                    // positivas por construcción. Una con el signo cambiado no
+                    // da un control peor, da uno que empuja para el lado
+                    // contrario del deslizamiento.
+                    resp_value  <= gain_of(frame_addr);
+                    resp_status <= ST_RANGE           ;
+                  end else begin
+                    case (frame_addr)
+                      REG_LAMBDA_SC: Lambda_sc  <= frame_value;
+                      REG_ALPHA_SC : Alpha_sc   <= frame_value;
+                      REG_LAMBDA_BT: Lambda_bat <= frame_value;
+                      default      : Alpha_bat  <= frame_value;
+                    endcase
+                    gain_toggle <= ~gain_toggle;
+                    resp_value  <= frame_value ;
+                    resp_status <= ST_OK       ;
+                  end
+                end
                 REG_STATUS: begin
                   resp_value  <= status_word ;
                   resp_status <= ST_READ_ONLY;
@@ -555,6 +653,10 @@ module uart_rx_decoder (
                 REG_V_BUS_REF: begin
                   resp_value  <= V_bus_ref;
                   resp_status <= ST_OK    ;
+                end
+                REG_LAMBDA_SC, REG_ALPHA_SC, REG_LAMBDA_BT, REG_ALPHA_BT: begin
+                  resp_value  <= gain_of(frame_addr);
+                  resp_status <= ST_OK              ;
                 end
                 REG_STATUS: begin
                   resp_value  <= status_word;
@@ -626,6 +728,24 @@ module uart_rx_decoder (
     cfg_tog_meta <= cfg_toggle  ;
     cfg_tog_sync <= cfg_tog_meta;
     cfg_tog_prev <= cfg_tog_sync;
+    gan_tog_meta <= gain_toggle ;
+    gan_tog_sync <= gan_tog_meta;
+    gan_tog_prev <= gan_tog_sync;
+
+    // Las ganancias se cargan de golpe en el flanco de su propio aviso. Las
+    // cuatro juntas aunque se haya escrito una sola: las otras tres se copian
+    // sobre sí mismas, que no es un cambio.
+    if (~reset_n) begin
+      lambda_sc  <= GAIN_LAMBDA_RST;
+      alpha_sc   <= GAIN_ALPHA_RST ;
+      lambda_bat <= GAIN_LAMBDA_RST;
+      alpha_bat  <= GAIN_ALPHA_RST ;
+    end else if (gan_tog_sync ^ gan_tog_prev) begin
+      lambda_sc  <= Lambda_sc ;
+      alpha_sc   <= Alpha_sc  ;
+      lambda_bat <= Lambda_bat;
+      alpha_bat  <= Alpha_bat ;
+    end
 
     // La configuración se copia en el flanco de su propio aviso, de forma que
     // una escritura de referencia no la vuelve a muestrear ni al revés.

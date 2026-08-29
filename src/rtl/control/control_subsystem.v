@@ -81,61 +81,70 @@
 
 `timescale 1ns / 1ps
 
-module control_subsystem #(
-    //----------------------------------------------------------------------
-    // Ganancias del Super-Twisting, en sfix32_En12.
-    //
-    // Son parámetros y no literales enterrados en las instancias para que un
-    // banco de pruebas pueda barrerlas sin editar este archivo. Los registros
-    // 0x20-0x2F del decodificador están reservados para hacerlas escribibles
-    // desde la interfaz, que es lo que hace falta para sintonizar sobre la
-    // mesa sin recompilar; todavía no se cablearon.
-    //
-    // Los valores que traía el diseño (lambda 50 y 60, alpha 1000 y 1500) eran
-    // unas doscientas veces más grandes de lo que este control admite, y por
-    // eso saturaban el ciclo de trabajo de forma permanente. La cuenta es
-    // directa: el término proporcional es lambda*|s|^0.5 y la salida satura en
-    // +/-1.0, así que con errores de corriente del orden de 0.5 A hace falta
-    // lambda del orden de la unidad, no de las decenas.
-    //
-    // Los de acá salen del barrido de tb_stc_current, con la superficie de
-    // corriente pura, la raíz cuadrada ya combinacional y SIN desacoplamiento:
-    // lambda = 0.5 con alpha = 10 sigue la referencia con 0.19 A de error
-    // medio, sin tocar nunca un extremo del PWM. El barrido también encontró
-    // lambda = 0.2 / alpha = 4 con 0.03 A, seis veces mejor; se eligió el punto
-    // de más ganancia por margen frente a perturbaciones, que es de lo que se
-    // trata el modo deslizante.
-    //
-    // CON desacoplamiento (control_config[10]) hacen falta OTROS valores: los
-    // del trabajo publicado divididos por 2^W_SHIFT de decoupling.v.
-    //
-    //   canal 1, batería  = convertidor 2 : lambda 32'h0000A60  alpha 32'h00067C2
-    //   canal 2, bus/SC   = convertidor 1 : lambda 32'h0001FA4  alpha 32'h00278D0
-    //
-    // Con esos, tb_control_subsystem regula el bus a 47.94 V de media contra
-    // una referencia de 48, con excursión de 0.86 V y sin saturar nunca el
-    // ciclo de trabajo. Los de acá, en cambio, dejan el lazo desacoplado mal
-    // sintonizado. Los dos juegos no son intercambiables, y hasta que las
-    // ganancias se puedan escribir por los registros 0x20-0x2F hay que elegir
-    // acá el que corresponda al modo.
-    //
-    // Dos advertencias antes de creerles demasiado:
-    //   - Salen de simulación. Los sin desacoplar, además, de un solo punto de
-    //     operación (24 V a 48 V, 200 uH, referencia de 2 A) y del modelo del
-    //     convertidor de la batería; los mismos números para el convertidor del
-    //     supercapacitor son una extrapolación, no una medición.
-    //   - Los sin desacoplar valen para la superficie de corriente pura. Las
-    //     cruzadas cambian la escala de s y por lo tanto la ganancia efectiva.
-    //----------------------------------------------------------------------
-    parameter signed [31:0] LAMBDA_SC  = 32'h0000800,  // 0.5
-    parameter signed [31:0] ALPHA_SC   = 32'h000A000,  // 10.0
-    parameter signed [31:0] LAMBDA_BAT = 32'h0000800,  // 0.5
-    parameter signed [31:0] ALPHA_BAT  = 32'h000A000   // 10.0
-) (
+//----------------------------------------------------------------------
+// Ganancias del Super-Twisting, en sfix32_En12.
+//
+// Entran por los puertos lambda_* y alpha_*, que vienen de los registros
+// 0x20-0x23 del decodificador. Antes eran parámetros de este módulo, o sea
+// que cambiar un número costaba una compilación entera; ahora se escriben
+// desde la interfaz y se pueden sintonizar sobre la mesa.
+//
+// Lo que sigue es de dónde salió cada juego, que es lo único que el registro
+// no puede contar por sí solo.
+//
+// Los valores que traía el diseño (lambda 50 y 60, alpha 1000 y 1500) eran
+// unas doscientas veces más grandes de lo que este control admite, y por
+// eso saturaban el ciclo de trabajo de forma permanente. La cuenta es
+// directa: el término proporcional es lambda*|s|^0.5 y la salida satura en
+// +/-1.0, así que con errores de corriente del orden de 0.5 A hace falta
+// lambda del orden de la unidad, no de las decenas.
+//
+// Los de acá salen del barrido de tb_stc_current, con la superficie de
+// corriente pura, la raíz cuadrada ya combinacional y SIN desacoplamiento:
+// lambda = 0.5 con alpha = 10 sigue la referencia con 0.19 A de error
+// medio, sin tocar nunca un extremo del PWM. El barrido también encontró
+// lambda = 0.2 / alpha = 4 con 0.03 A, seis veces mejor; se eligió el punto
+// de más ganancia por margen frente a perturbaciones, que es de lo que se
+// trata el modo deslizante.
+//
+// CON desacoplamiento (control_config[10]) hacen falta OTROS valores: los
+// del trabajo publicado divididos por 2^W_SHIFT de decoupling.v.
+//
+//   canal 1, batería  = convertidor 2 : lambda 32'h0000A60  alpha 32'h00067C2
+//   canal 2, bus/SC   = convertidor 1 : lambda 32'h0001FA4  alpha 32'h00278D0
+//
+// Con esos, tb_control_subsystem regula el bus a 47.94 V de media contra
+// una referencia de 48, con excursión de 0.86 V y sin saturar nunca el
+// ciclo de trabajo. Los de encendido, en cambio, dejan el lazo desacoplado
+// mal sintonizado.
+//
+// Los dos juegos no son intercambiables y no se llega de uno al otro con un
+// solo factor: la relación dio 0.71 en un canal y 1.35 en el otro. Por eso
+// el bit 10 no puede traer sus ganancias solo, y hay que escribirlas.
+//
+// Dos advertencias antes de creerles demasiado:
+//   - Salen de simulación. Los sin desacoplar, además, de un solo punto de
+//     operación (24 V a 48 V, 200 uH, referencia de 2 A) y del modelo del
+//     convertidor de la batería; los mismos números para el convertidor del
+//     supercapacitor son una extrapolación, no una medición.
+//   - Los sin desacoplar valen para la superficie de corriente pura. Las
+//     cruzadas cambian la escala de s y por lo tanto la ganancia efectiva.
+//----------------------------------------------------------------------
+// Ya no son parámetros: entran por los registros 0x20-0x23. Lo que queda
+// acá es el comentario de arriba, que es donde están anotados los dos
+// juegos de ganancias y de dónde salió cada uno. El valor de encendido lo
+// pone uart_rx_decoder, y es el juego sin desacoplamiento.
+module control_subsystem (
     // --- Entradas de Control y Reloj ---
     input        clk,
     input        reset_n,
     input [15:0] control_config,
+
+    // --- Ganancias del Super-Twisting (registros 0x20-0x23, sfix32_En12) ---
+    input signed [31:0] lambda_sc,
+    input signed [31:0] alpha_sc,
+    input signed [31:0] lambda_bat,
+    input signed [31:0] alpha_bat,
 
     // --- Entradas de Señales Medidas ---
     input signed [31:0] i_sc,
@@ -346,8 +355,8 @@ module control_subsystem #(
           .reset(stc_reset),
           .clk_enable(1'b1),
           .s(w_s2),
-          .alpha(ALPHA_SC),
-          .lambda(LAMBDA_SC),
+          .alpha(alpha_sc),
+          .lambda(lambda_sc),
           .ce_out(),
           .u(w_D_feedback1_stc)
       );
@@ -357,8 +366,8 @@ module control_subsystem #(
           .reset(stc_reset),
           .clk_enable(1'b1),
           .s(w_s1),
-          .alpha(ALPHA_BAT),
-          .lambda(LAMBDA_BAT),
+          .alpha(alpha_bat),
+          .lambda(lambda_bat),
           .ce_out(),
           .u(w_D_feedback2_stc)
       );
