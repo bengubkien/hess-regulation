@@ -102,6 +102,14 @@ module communication_subsystem (
     output signed [31:0] v_sc_ref,
     output signed [31:0] v_bus_ref,
 
+    // Ganancias que el control tiene efectivamente en uso (registros
+    // 0x24-0x27). Entran desde el lazo y cruzan al dominio de clk_50
+    // dentro del decodificador.
+    input signed [31:0] lambda_sc_live,
+    input signed [31:0] alpha_sc_live,
+    input signed [31:0] lambda_bat_live,
+    input signed [31:0] alpha_bat_live,
+
     // Ganancias del Super-Twisting recibidas por UART
     output signed [31:0] lambda_sc,
     output signed [31:0] alpha_sc,
@@ -166,7 +174,11 @@ module communication_subsystem (
       .lambda_sc(lambda_sc),
       .alpha_sc(alpha_sc),
       .lambda_bat(lambda_bat),
-      .alpha_bat(alpha_bat)
+      .alpha_bat(alpha_bat),
+      .lambda_sc_live(lambda_sc_live),
+      .alpha_sc_live(alpha_sc_live),
+      .lambda_bat_live(lambda_bat_live),
+      .alpha_bat_live(alpha_bat_live)
   );
 
   // Empaquetador de datos en formato KLV para transmisión

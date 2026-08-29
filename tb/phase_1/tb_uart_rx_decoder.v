@@ -82,6 +82,10 @@ module tb_uart_rx_decoder ();
   reg  [ 7:0] received_byte;
   reg         resp_ack     ;
   reg  [ 1:0] pwm_enable   ;
+  reg  [31:0] lam_sc_live  ;
+  reg  [31:0] alp_sc_live  ;
+  reg  [31:0] lam_bt_live  ;
+  reg  [31:0] alp_bt_live  ;
 
   wire [ 7:0] rx_command    ;
   wire [95:0] resp_packet   ;
@@ -188,6 +192,10 @@ module tb_uart_rx_decoder ();
       .received_byte (received_byte ),
       .resp_ack      (resp_ack      ),
       .pwm_enable    (pwm_enable    ),
+      .lambda_sc_live (lam_sc_live  ),
+      .alpha_sc_live  (alp_sc_live  ),
+      .lambda_bat_live(lam_bt_live  ),
+      .alpha_bat_live (alp_bt_live  ),
       .rx_command    (rx_command    ),
       .resp_packet   (resp_packet   ),
       .resp_req      (resp_req      ),
@@ -221,7 +229,11 @@ module tb_uart_rx_decoder ();
   reg        captured_valid = 1'b0 ;
 
   initial resp_ack   = 1'b0;
-  initial pwm_enable = 2'b00;
+  initial pwm_enable  = 2'b00;
+  initial lam_sc_live = 32'h00000800;
+  initial alp_sc_live = 32'h0000A000;
+  initial lam_bt_live = 32'h00000800;
+  initial alp_bt_live = 32'h0000A000;
 
   always @(posedge clk_loop) begin
     if (resp_req && !resp_ack) begin
@@ -524,7 +536,58 @@ module tb_uart_rx_decoder ();
     check("una ganancia negativa no llega al control", lambda_sc == 32'h0001FA4);
 
     //------------------------------------------------------------------
-    // 10. Registro de estado
+    // 10. Ganancias en uso
+    //------------------------------------------------------------------
+    // El 0x20 es lo que se pidio; el 0x24 es lo que esta pasando. Con la ley
+    // adaptiva apagada dan lo mismo, y con la ley encendida el 0x20 queda
+    // guardado sin efecto mientras el 0x24 sigue a la ley. Aca se comprueba
+    // que sean dos cosas separadas de verdad: se mueve el valor del lazo sin
+    // tocar ningun registro, y solo el 0x24 lo refleja.
+    // Valores deliberadamente distintos de los que quedaron en el 0x20-0x23:
+    // si las dos direcciones estuvieran cableadas al mismo registro, con
+    // valores iguales la prueba pasaria igual y no diria nada.
+    lam_sc_live = 32'h00111111;
+    alp_sc_live = 32'h00222222;
+    lam_bt_live = 32'h00333333;
+    alp_bt_live = 32'h00444444;
+    // El aviso del monitor cruza cada 256 ciclos del lazo, mas los dos
+    // flip-flops del otro lado.
+    repeat (300) @(posedge clk_loop);
+
+    send_frame(OP_READ, 8'h24, 32'h00000000);
+    check("hay registro de lambda en uso del convertidor 1",
+          resp_status == ST_OK);
+    check("y trae lo que el lazo esta usando", resp_value == 32'h00111111);
+
+    send_frame(OP_READ, 8'h25, 32'h00000000);
+    check("alpha en uso del convertidor 1", resp_value == 32'h00222222);
+    send_frame(OP_READ, 8'h26, 32'h00000000);
+    check("lambda en uso del convertidor 2", resp_value == 32'h00333333);
+    send_frame(OP_READ, 8'h27, 32'h00000000);
+    check("alpha en uso del convertidor 2", resp_value == 32'h00444444);
+
+    // La consigna no se movio: son dos cosas distintas, no dos nombres de la
+    // misma. El 0x20 quedo en 0x0001FA4 de la seccion anterior.
+    send_frame(OP_READ, REG_LAMBDA_SC, 32'h00000000);
+    check("la consigna del 0x20 siguio donde estaba",
+          resp_value == 32'h0001FA4);
+
+    // Y no se puede escribir lo que el control esta usando.
+    send_frame(OP_WRITE, 8'h24, 32'h00000001);
+    check("las ganancias en uso son de solo lectura",
+          resp_status == ST_READ_ONLY);
+    check("y la escritura no cambia lo que reportan",
+          resp_value == 32'h00111111);
+
+    // Y siguen al lazo cuando el lazo se mueve, que es para lo que existen.
+    lam_sc_live = 32'h00555555;
+    repeat (300) @(posedge clk_loop);
+    send_frame(OP_READ, 8'h24, 32'h00000000);
+    check("siguen al lazo cuando la ganancia cambia sola",
+          resp_value == 32'h00555555);
+
+    //------------------------------------------------------------------
+    // 11. Registro de estado
     //------------------------------------------------------------------
     // Refleja las llaves del PWM. La interfaz lo usa para no dejar cambiar de
     // superficie con los convertidores conmutando. Entre cambiar la llave y
@@ -559,7 +622,7 @@ module tb_uart_rx_decoder ();
     pwm_enable = 2'b00;
 
     //------------------------------------------------------------------
-    // 11. Rechazos
+    // 12. Rechazos
     //------------------------------------------------------------------
     send_frame(OP_WRITE, 8'h55, 32'h000000FF);
     check("una direccion desconocida se rechaza", resp_status == ST_BAD_ADDR);
@@ -574,7 +637,7 @@ module tb_uart_rx_decoder ();
     check("y tampoco toca el registro 0", control_config == 16'h0002);
 
     //------------------------------------------------------------------
-    // 12. CRC malo: no se aplica y no se contesta
+    // 13. CRC malo: no se aplica y no se contesta
     //------------------------------------------------------------------
     send_bad_frame(OP_WRITE, REG_CONFIG, 32'h000000FF);
     wait_apply;
@@ -587,7 +650,7 @@ module tb_uart_rx_decoder ();
     check("la FSM se recupera de un CRC malo", control_config == 16'h000A);
 
     //------------------------------------------------------------------
-    // 13. Ruido en la línea RX
+    // 14. Ruido en la línea RX
     //------------------------------------------------------------------
     // El motivo de todo esto. Con el protocolo viejo cada uno de estos bytes
     // era una orden: 0x00 detenia la transmision, 0x07 la arrancaba, 0x0B
@@ -619,7 +682,7 @@ module tb_uart_rx_decoder ();
           control_config == 16'h000C);
 
     //------------------------------------------------------------------
-    // 14. Trama truncada
+    // 15. Trama truncada
     //------------------------------------------------------------------
     // Se cortan seis bytes y se deja correr el timeout de 100 ms.
     captured_valid = 1'b0;
@@ -634,7 +697,7 @@ module tb_uart_rx_decoder ();
           control_config == 16'h0011);
 
     //------------------------------------------------------------------
-    // 15. Reset
+    // 16. Reset
     //------------------------------------------------------------------
     reset_n = 1'b0;
     repeat (4) @(posedge clk_loop);

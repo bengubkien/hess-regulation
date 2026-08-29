@@ -231,6 +231,13 @@ reset_controller RESET_CONTROLLER_INST (
   wire signed [31:0] lambda_bat;
   wire signed [31:0] alpha_bat ;
 
+  // Y de vuelta: las que el control tiene efectivamente en uso, para que la
+  // interfaz pueda mirar la ley adaptiva mientras trabaja.
+  wire signed [31:0] lambda_sc_live ;
+  wire signed [31:0] alpha_sc_live  ;
+  wire signed [31:0] lambda_bat_live;
+  wire signed [31:0] alpha_bat_live ;
+
   // Este bloque encapsula toda la lógica de los lazos de control en cascada
   // y calcula los ciclos de trabajo finales para los PWM.
   control_subsystem CONTROL_SUBSYSTEM_INST (
@@ -244,6 +251,12 @@ reset_controller RESET_CONTROLLER_INST (
       .alpha_sc  (alpha_sc  ),
       .lambda_bat(lambda_bat),
       .alpha_bat (alpha_bat ),
+
+      // Las que quedan en uso, hacia los registros 0x24-0x27
+      .lambda_sc_live (lambda_sc_live ),
+      .alpha_sc_live  (alpha_sc_live  ),
+      .lambda_bat_live(lambda_bat_live),
+      .alpha_bat_live (alpha_bat_live ),
 
       // Entradas de señales medidas
       .i_sc (i_sc),
@@ -327,6 +340,12 @@ reset_controller RESET_CONTROLLER_INST (
       .alpha_sc  (alpha_sc  ),
       .lambda_bat(lambda_bat),
       .alpha_bat (alpha_bat ),
+
+      // Y las que el control tiene en uso, para publicarlas en 0x24-0x27
+      .lambda_sc_live (lambda_sc_live ),
+      .alpha_sc_live  (alpha_sc_live  ),
+      .lambda_bat_live(lambda_bat_live),
+      .alpha_bat_live (alpha_bat_live ),
 
       // Configuración del control decodificada desde UART
       .control_config(control_config)

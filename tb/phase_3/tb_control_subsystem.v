@@ -51,6 +51,13 @@ module tb_control_subsystem ();
   // intercambiables: cada uno vale para su modo.
   localparam USE_DECOUPLING = 1;
 
+  // Ley adaptiva de ganancias, bits 4 y 5. Sólo tiene sentido con el
+  // desacoplamiento: sus constantes son las del trabajo, y sin desacoplar
+  // lambda_0 arrancaría unas 8000 veces por encima de lo que el lazo admite.
+  // Con 1 las ganancias fijas de abajo dejan de tener efecto — la ley arranca
+  // justo en ellas y se mueve desde ahí.
+  localparam USE_ADAPTIVE = 1;
+
   // Canal 1 del trabajo = batería = convertidor 2; canal 2 = bus = convertidor 1.
   //   lambda_1 = 1.7e5 / 2^18 = 0.6485   alpha_1 = 10 * lambda_1
   //   lambda_2 = 1.62e4 / 2^13 = 1.9775  alpha_2 = 20 * lambda_2
@@ -341,8 +348,11 @@ module tb_control_subsystem ();
       // entrega una corrección alrededor del ciclo de trabajo de equilibrio, y
       // en Simulink ese equilibrio lo pone la etapa "Control nominal", que en
       // el RTL no existe y cuyo pariente más cercano es feedforward_voltage.
-      control_config = USE_DECOUPLING ? 16'b0000_0111_1000_0011
-                                      : 16'b0000_0011_1000_0011;
+      // Bits 4 y 5: ley adaptiva por convertidor, según USE_ADAPTIVE.
+      control_config = (USE_DECOUPLING ? 16'b0000_0111_1000_0011
+                                       : 16'b0000_0011_1000_0011)
+                     | (USE_ADAPTIVE   ? 16'b0000_0000_0011_0000
+                                       : 16'b0000_0000_0000_0000);
 
       // Escenario de prueba completo
       $display("  [STC: 0ms]   Carga base = 150W");

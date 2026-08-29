@@ -50,9 +50,11 @@
 //                                 control_config[2]: Cascada del convertidor 2 (PI de tensión de los SC).
 //                                                    En 0 el lazo de corriente toma la referencia externa.
 //                                 control_config[3]: Habilitación de feedforward.
-//                                 control_config[5:4]: Ley adaptiva por convertidor. Reservados: adaptive_law
-//                                                    está en el proyecto pero todavía no se instancia, así
-//                                                    que hoy no los lee nadie.
+//                                 control_config[4]: Ley adaptiva del convertidor 1 (supercapacitor).
+//                                 control_config[5]: Ley adaptiva del convertidor 2 (batería).
+//                                                    En 0 la ley queda en reset y las ganancias salen de
+//                                                    los registros 0x20-0x23; en 1 la ley las maneja y
+//                                                    arranca siempre desde lambda_0.
 //                                 control_config[6]: Sin uso.
 //                                 control_config[7]: Habilitación de gain-scheduling.
 //                                 control_config[8]: Superficie cruzada del convertidor 1 (s_sc).
@@ -166,7 +168,17 @@ module control_subsystem (
 
     // --- Salidas para visualización ---
     output signed [31:0] isc_ref_display,
-    output signed [31:0] ibat_ref_display
+    output signed [31:0] ibat_ref_display,
+
+    // --- Ganancias efectivamente en uso (registros 0x24-0x27) ---
+    // Las que ve el controlador ahora mismo: las de la ley adaptiva si está
+    // encendida, las de los registros 0x20-0x23 si no. La interfaz las lee
+    // para poder mostrar cómo evoluciona la ganancia, que es la figura del
+    // trabajo que no se puede reconstruir desde afuera.
+    output signed [31:0] lambda_sc_live,
+    output signed [31:0] alpha_sc_live,
+    output signed [31:0] lambda_bat_live,
+    output signed [31:0] alpha_bat_live
 );
 
   //----------- Wires Internos para interconectar los módulos -----------
@@ -350,14 +362,84 @@ module control_subsystem (
       assign w_s1 = (control_config[9]) ? w_s1_cross : w_s1_curr;
       assign w_s2 = (control_config[8]) ? w_s2_cross : w_s2_curr;
 
+      //----------------------------------------------------------------
+      // Ley adaptiva de ganancias
+      //----------------------------------------------------------------
+      // control_config[4] para el convertidor 1 y [5] para el 2, en el mismo
+      // orden que las cascadas y las superficies. Con el bit en cero la ley se
+      // mantiene en reset y las ganancias salen de los registros 0x20-0x23;
+      // con el bit en uno la ley toma el control y arranca siempre desde
+      // lambda_0, no desde donde haya quedado la vez anterior.
+      //
+      // Las constantes son las del modelo de simulación divididas por el
+      // 2^W_SHIFT de cada canal, igual que las ganancias fijas. Comprobación
+      // cruzada: lambda_0 así escalado da exactamente las fijas del modo
+      // desacoplado, 8100 y 2656 en En12, que son las que están anotadas
+      // arriba. Si alguien toca una de las dos cosas sin la otra, dejan de
+      // coincidir y tb_adaptive_law lo dice.
+      //
+      // Acá no se exige el desacoplamiento. Con las ganancias del trabajo, la
+      // ley sólo tiene sentido desacoplada — sin desacoplar arrancaría unas
+      // 8000 veces por encima de lo que el lazo admite — pero el enclavamiento
+      // vive en la interfaz, como el de las superficies, para que la placa
+      // siga siendo operable desde una terminal.
+      wire signed [31:0] lambda_ad_sc , alpha_ad_sc ;
+      wire signed [31:0] lambda_ad_bat, alpha_ad_bat;
+
+      wire adaptive_sc_on  = control_config[4];
+      wire adaptive_bat_on = control_config[5];
+
+      adaptive_law #(
+          .LAMBDA_0  (48'sd2123366400  ),  // 16200 / 2^13
+          .LAMBDA_MIN(48'sd849346560   ),  //  6480 / 2^13
+          .LAMBDA_MAX(48'sd67947724800 ),  // 32 * lambda_0
+          .STEP_OMEGA(48'sd52429       ),  //   1e5 / 2^13 * Ts
+          .STEP_GAMMA(48'sd524         ),  //   1e3 / 2^13 * Ts
+          .EPSILON   (32'sd2621        ),  // 0.0025 en En20
+          .ZETA      (32'sd20          )
+      ) ADAPTIVE_SC_INST (
+          .clk       (clk                       ),
+          .reset     (stc_reset | ~adaptive_sc_on),
+          .clk_enable(1'b1                      ),
+          .s         (w_s2                      ),
+          .ce_out    (                          ),
+          .lambda    (lambda_ad_sc              ),
+          .alpha     (alpha_ad_sc               )
+      );
+
+      adaptive_law #(
+          .LAMBDA_0  (48'sd696320000   ),  // 170000 / 2^18
+          .LAMBDA_MIN(48'sd69632000    ),  //  17000 / 2^18
+          .LAMBDA_MAX(48'sd22282240000 ),  // 32 * lambda_0
+          .STEP_OMEGA(48'sd49152       ),  //    3e6 / 2^18 * Ts
+          .STEP_GAMMA(48'sd16          ),  //    1e3 / 2^18 * Ts
+          .EPSILON   (32'sd104858      ),  // 0.1 en En20
+          .ZETA      (32'sd10          )
+      ) ADAPTIVE_BAT_INST (
+          .clk       (clk                         ),
+          .reset     (stc_reset | ~adaptive_bat_on),
+          .clk_enable(1'b1                        ),
+          .s         (w_s1                        ),
+          .ce_out    (                            ),
+          .lambda    (lambda_ad_bat               ),
+          .alpha     (alpha_ad_bat                )
+      );
+
+      // Las ganancias que ve cada controlador: las de la ley si está
+      // encendida, las de los registros si no.
+      wire signed [31:0] lambda_sc_eff  = adaptive_sc_on  ? lambda_ad_sc  : lambda_sc ;
+      wire signed [31:0] alpha_sc_eff   = adaptive_sc_on  ? alpha_ad_sc   : alpha_sc  ;
+      wire signed [31:0] lambda_bat_eff = adaptive_bat_on ? lambda_ad_bat : lambda_bat;
+      wire signed [31:0] alpha_bat_eff  = adaptive_bat_on ? alpha_ad_bat  : alpha_bat ;
+
       // Controladores Super-Twisting para ambos convertidores
       stc STC_SC_INST (
           .clk(clk),
           .reset(stc_reset),
           .clk_enable(1'b1),
           .s(w_s2),
-          .alpha(alpha_sc),
-          .lambda(lambda_sc),
+          .alpha(alpha_sc_eff),
+          .lambda(lambda_sc_eff),
           .ce_out(),
           .u(w_D_feedback1_stc)
       );
@@ -367,8 +449,8 @@ module control_subsystem (
           .reset(stc_reset),
           .clk_enable(1'b1),
           .s(w_s1),
-          .alpha(alpha_bat),
-          .lambda(lambda_bat),
+          .alpha(alpha_bat_eff),
+          .lambda(lambda_bat_eff),
           .ce_out(),
           .u(w_D_feedback2_stc)
       );
@@ -418,11 +500,23 @@ module control_subsystem (
       assign w_D_feedback1 = (stc_en) ? w_D_stc1 : w_D_feedback1_pi;
       assign w_D_feedback2 = (stc_en) ? w_D_stc2 : w_D_feedback2_pi;
 
+      assign lambda_sc_live  = lambda_sc_eff ;
+      assign alpha_sc_live   = alpha_sc_eff  ;
+      assign lambda_bat_live = lambda_bat_eff;
+      assign alpha_bat_live  = alpha_bat_eff ;
+
     end else begin : g_pi_only
 
       // Sin rama STC: el ciclo de trabajo viene siempre de los PI de corriente.
       assign w_D_feedback1 = w_D_feedback1_pi;
       assign w_D_feedback2 = w_D_feedback2_pi;
+
+      // Sin rama super-twisting no hay ley adaptiva que pueda moverlas, así
+      // que lo que está en uso es lo que dicen los registros.
+      assign lambda_sc_live  = lambda_sc ;
+      assign alpha_sc_live   = alpha_sc  ;
+      assign lambda_bat_live = lambda_bat;
+      assign alpha_bat_live  = alpha_bat ;
 
     end
   endgenerate
