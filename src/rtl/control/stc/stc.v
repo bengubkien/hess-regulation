@@ -7,10 +7,19 @@
 // @author     bengubkien
 // @date       2026-03-28
 //
-// @note       Este módulo fue generado automáticamente por HDL Coder.
-//             Implementa el algoritmo de Super-Twisting pipelined
-//             con una latencia total de 28 ciclos.
-//             Incluye lógica de saturación interna en el integrador.
+// @note       Este módulo fue generado automáticamente por HDL Coder y
+//             después se le sacó la segmentación. Incluye lógica de
+//             saturación interna en el integrador.
+//
+//             Tenía 28 ciclos de latencia, que a 250 kHz son 112 us de
+//             retardo muerto dentro del lazo: la corriente del inductor se
+//             mueve más de 13 A antes de que el control vea su propia acción,
+//             y tb_stc_current no encontró ninguna ganancia utilizable en tres
+//             órdenes de magnitud. La raíz cuadrada pasó a ser combinacional
+//             (ver sqrt.v) y con eso desaparecieron las tres cadenas de 28
+//             registros de 32 bits que alineaban lambda, el signo y la salida
+//             del integrador con ella. Hoy la única memoria del módulo es el
+//             integrador, que es la que el algoritmo pide.
 //
 //======================================================================
 
@@ -58,9 +67,6 @@ module stc
 
 
   wire enb;
-  reg signed [31:0] delayMatch_reg [0:27];  // sfix32 [28]
-  reg signed [31:0] delayMatch_reg_next [0:27];  // sfix32_En12 [28]
-  reg signed [31:0] lambda_1;  // sfix32_En12
   wire signed [32:0] Abs_y;  // sfix33_En20
   wire signed [32:0] Abs_cast;  // sfix33_En20
   wire signed [31:0] Abs_out1;  // sfix32_En20
@@ -68,9 +74,6 @@ module stc
   wire signed [63:0] Product_mul_temp;  // sfix64_En32
   wire signed [31:0] Product_out1;  // sfix32_En20
   wire signed [31:0] Sign_out1;  // int32
-  reg signed [31:0] delayMatch1_reg [0:27];  // sfix32 [28]
-  reg signed [31:0] delayMatch1_reg_next [0:27];  // sfix32 [28]
-  reg signed [31:0] Sign_out1_1;  // int32
   wire signed [63:0] Product2_mul_temp;  // sfix64_En20
   wire signed [31:0] Product2_out1;  // sfix32_En20
   wire signed [63:0] Product1_out1;  // sfix64_En12
@@ -82,55 +85,13 @@ module stc
   reg signed [31:0] Discrete_Time_Integrator_x_reg;  // sfix32_En20
   wire signed [31:0] Discrete_Time_Integrator_u_add;  // sfix32_En20
   wire signed [31:0] Discrete_Time_Integrator_u_sat;  // sfix32_En20
-  reg signed [31:0] delayMatch2_reg [0:27];  // sfix32 [28]
-  reg signed [31:0] delayMatch2_reg_next [0:27];  // sfix32_En20 [28]
-  reg signed [31:0] Discrete_Time_Integrator_x_reg_1;  // sfix32_En20
   wire signed [32:0] Sum_add_cast;  // sfix33_En20
   wire signed [32:0] Sum_add_cast_1;  // sfix33_En20
   wire signed [32:0] Sum_add_temp;  // sfix33_En20
   wire signed [20:0] Sum_out1;  // sfix21_En20
-  reg signed [31:0] delayMatch_t_0_0;  // int32
-  reg signed [31:0] delayMatch_t_0_1;  // int32
-  reg signed [31:0] delayMatch_t_1;  // int32
-  reg signed [31:0] delayMatch1_t_0_0;  // int32
-  reg signed [31:0] delayMatch1_t_0_1;  // int32
-  reg signed [31:0] delayMatch1_t_1;  // int32
-  reg signed [31:0] delayMatch2_t_0_0;  // int32
-  reg signed [31:0] delayMatch2_t_0_1;  // int32
-  reg signed [31:0] delayMatch2_t_1;  // int32
 
 
   assign enb = clk_enable;
-
-  //--------------------------------------------------------------------
-  // Pipeline/Delay matching (iguala latencia para lambda y signo)
-  //--------------------------------------------------------------------
-
-  always @(posedge clk or posedge reset)
-    begin : delayMatch_process
-      if (reset == 1'b1) begin
-        for(delayMatch_t_1 = 32'sd0; delayMatch_t_1 <= 32'sd27; delayMatch_t_1 = delayMatch_t_1 + 32'sd1) begin
-          delayMatch_reg[delayMatch_t_1] <= 32'sb00000000000000000000000000000000;
-        end
-      end
-      else begin
-        if (enb) begin
-          for(delayMatch_t_0_1 = 32'sd0; delayMatch_t_0_1 <= 32'sd27; delayMatch_t_0_1 = delayMatch_t_0_1 + 32'sd1) begin
-            delayMatch_reg[delayMatch_t_0_1] <= delayMatch_reg_next[delayMatch_t_0_1];
-          end
-        end
-      end
-    end
-
-  always @* begin
-    lambda_1 = delayMatch_reg[27];
-    delayMatch_reg_next[0] = lambda;
-
-    for(delayMatch_t_0_0 = 32'sd0; delayMatch_t_0_0 <= 32'sd26; delayMatch_t_0_0 = delayMatch_t_0_0 + 32'sd1) begin
-      delayMatch_reg_next[delayMatch_t_0_0 + 32'sd1] = delayMatch_reg[delayMatch_t_0_0];
-    end
-
-  end
 
   //--------------------------------------------------------------------
   // 1. Cálculo del término proporcional no-lineal: -λ * |s|^0.5 * sign(s)
@@ -141,47 +102,18 @@ module stc
               {s[31], s});
   assign Abs_out1 = Abs_y[31:0];
 
-  Sqrt u_Sqrt (.clk(clk),
-               .reset(reset),
-               .enb(clk_enable),
-               .din(Abs_out1),  // sfix32_En20
+  Sqrt u_Sqrt (.din(Abs_out1),   // sfix32_En20
                .dout(Sqrt_out1)  // sfix32_En20
                );
 
-  assign Product_mul_temp = lambda_1 * Sqrt_out1;
+  assign Product_mul_temp = lambda * Sqrt_out1;
   assign Product_out1 = Product_mul_temp[43:12];
 
   assign Sign_out1 = (s > 32'sb00000000000000000000000000000000 ? 32'sb00000000000000000000000000000001 :
               (s < 32'sb00000000000000000000000000000000 ? 32'sb11111111111111111111111111111111 :
               32'sb00000000000000000000000000000000));
 
-  always @(posedge clk or posedge reset)
-    begin : delayMatch1_process
-      if (reset == 1'b1) begin
-        for(delayMatch1_t_1 = 32'sd0; delayMatch1_t_1 <= 32'sd27; delayMatch1_t_1 = delayMatch1_t_1 + 32'sd1) begin
-          delayMatch1_reg[delayMatch1_t_1] <= 32'sb00000000000000000000000000000000;
-        end
-      end
-      else begin
-        if (enb) begin
-          for(delayMatch1_t_0_1 = 32'sd0; delayMatch1_t_0_1 <= 32'sd27; delayMatch1_t_0_1 = delayMatch1_t_0_1 + 32'sd1) begin
-            delayMatch1_reg[delayMatch1_t_0_1] <= delayMatch1_reg_next[delayMatch1_t_0_1];
-          end
-        end
-      end
-    end
-
-  always @* begin
-    Sign_out1_1 = delayMatch1_reg[27];
-    delayMatch1_reg_next[0] = Sign_out1;
-
-    for(delayMatch1_t_0_0 = 32'sd0; delayMatch1_t_0_0 <= 32'sd26; delayMatch1_t_0_0 = delayMatch1_t_0_0 + 32'sd1) begin
-      delayMatch1_reg_next[delayMatch1_t_0_0 + 32'sd1] = delayMatch1_reg[delayMatch1_t_0_0];
-    end
-
-  end
-
-  assign Product2_mul_temp = Product_out1 * Sign_out1_1;
+  assign Product2_mul_temp = Product_out1 * Sign_out1;
   assign Product2_out1 = Product2_mul_temp[31:0];
 
   //--------------------------------------------------------------------
@@ -216,38 +148,12 @@ module stc
       end
     end
 
-  always @(posedge clk or posedge reset)
-    begin : delayMatch2_process
-      if (reset == 1'b1) begin
-        for(delayMatch2_t_1 = 32'sd0; delayMatch2_t_1 <= 32'sd27; delayMatch2_t_1 = delayMatch2_t_1 + 32'sd1) begin
-          delayMatch2_reg[delayMatch2_t_1] <= 32'sb00000000000000000000000000000000;
-        end
-      end
-      else begin
-        if (enb) begin
-          for(delayMatch2_t_0_1 = 32'sd0; delayMatch2_t_0_1 <= 32'sd27; delayMatch2_t_0_1 = delayMatch2_t_0_1 + 32'sd1) begin
-            delayMatch2_reg[delayMatch2_t_0_1] <= delayMatch2_reg_next[delayMatch2_t_0_1];
-          end
-        end
-      end
-    end
-
-  always @* begin
-    Discrete_Time_Integrator_x_reg_1 = delayMatch2_reg[27];
-    delayMatch2_reg_next[0] = Discrete_Time_Integrator_x_reg;
-
-    for(delayMatch2_t_0_0 = 32'sd0; delayMatch2_t_0_0 <= 32'sd26; delayMatch2_t_0_0 = delayMatch2_t_0_0 + 32'sd1) begin
-      delayMatch2_reg_next[delayMatch2_t_0_0 + 32'sd1] = delayMatch2_reg[delayMatch2_t_0_0];
-    end
-
-  end
-
   //--------------------------------------------------------------------
   // 3. Suma final y saturación de salida
   //--------------------------------------------------------------------
 
   assign Sum_add_cast = {Product2_out1[31], Product2_out1};
-  assign Sum_add_cast_1 = {Discrete_Time_Integrator_x_reg_1[31], Discrete_Time_Integrator_x_reg_1};
+  assign Sum_add_cast_1 = {Discrete_Time_Integrator_x_reg[31], Discrete_Time_Integrator_x_reg};
   assign Sum_add_temp = - ($signed(Sum_add_cast) + $signed(Sum_add_cast_1));
   
   // Saturación a +/- 1.0 (sfix21_En20)

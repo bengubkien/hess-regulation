@@ -19,7 +19,10 @@ vlog src/rtl/communication/klv/klv_tx.v
 vlog src/rtl/communication/klv/klv_packer.v
 vlog src/rtl/control/stc/s_bat.v
 vlog src/rtl/control/stc/s_sc.v
+vlog src/rtl/control/stc/s_current.v
 vlog src/rtl/utils/sqrt.v
+vlog src/rtl/utils/divider.v
+vlog src/rtl/control/stc/adaptive_law.v
 
 # Compile testbenches
 vlog tb/phase_1/tb_scalers.v
@@ -34,9 +37,12 @@ vlog tb/phase_1/tb_uart_rx_framing.v
 vlog tb/phase_1/tb_klv_transmitter.v
 vlog tb/phase_1/tb_s_bat.v
 vlog tb/phase_1/tb_s_sc.v
+vlog tb/phase_1/tb_s_current.v
+vlog tb/phase_1/tb_divider.v
+vlog tb/phase_1/tb_adaptive_law.v
 
 # Run each testbench sequentially
-foreach tb {tb_scalers tb_iir_filter tb_pwm_generator tb_feedforward tb_gain_scheduling tb_uart_transceiver tb_crc16 tb_uart_rx_decoder tb_uart_rx_framing tb_klv_transmitter tb_s_bat tb_s_sc} {
+foreach tb {tb_scalers tb_iir_filter tb_pwm_generator tb_feedforward tb_gain_scheduling tb_uart_transceiver tb_crc16 tb_uart_rx_decoder tb_uart_rx_framing tb_klv_transmitter tb_s_bat tb_s_sc tb_s_current tb_divider tb_adaptive_law} {
     echo "============================================="
     echo "  Running TB: $tb"
     echo "============================================="

@@ -62,10 +62,16 @@
 //
 // @portgroup Datos desde el sistema (para empaquetar y enviar)
 // @port      adc_channel_1 a adc_channel_5  - Entrada, Datos crudos del ADC para enviar.
+// @port      pwm_enable        - Entrada, Llaves físicas de habilitación del PWM (SW[1:0]). Sólo se
+//                                         publican en el registro de estado 0x70, para que la interfaz
+//                                         pueda ver si hay etapas conmutando. No intervienen acá.
 //
 // @portgroup Referencias y configuración hacia el sistema
 // @port      i_sc_ref a v_bus_ref 				- Salida,  Nuevas referencias de control decodificadas desde UART.
-// @port      control_config                    - Salida,  Palabra de configuración del control recibida por UART.
+// @port      lambda_sc a alpha_bat            - Salida,  Ganancias del Super-Twisting, registros 0x20-0x23,
+//                                                        en sfix32_En12. Antes eran parámetros de
+//                                                        control_subsystem y cambiar una costaba compilar.
+// @port      control_config                    - Salida,  Palabra de configuración del control recibida por UART (16 bits).
 //======================================================================
 
 `timescale 1ns / 1ps
@@ -87,14 +93,31 @@ module communication_subsystem (
     input [11:0] adc_channel_4,
     input [11:0] adc_channel_5,
 
+    // Estado de la placa (para el registro 0x70)
+    input [ 1:0] pwm_enable,
+
     // Salidas de referencias actualizadas
     output signed [31:0] i_sc_ref,
     output signed [31:0] i_bat_ref,
     output signed [31:0] v_sc_ref,
     output signed [31:0] v_bus_ref,
 
+    // Ganancias que el control tiene efectivamente en uso (registros
+    // 0x24-0x27). Entran desde el lazo y cruzan al dominio de clk_50
+    // dentro del decodificador.
+    input signed [31:0] lambda_sc_live,
+    input signed [31:0] alpha_sc_live,
+    input signed [31:0] lambda_bat_live,
+    input signed [31:0] alpha_bat_live,
+
+    // Ganancias del Super-Twisting recibidas por UART
+    output signed [31:0] lambda_sc,
+    output signed [31:0] alpha_sc,
+    output signed [31:0] lambda_bat,
+    output signed [31:0] alpha_bat,
+
     // Configuración del control recibida por UART
-    output [7:0] control_config
+    output [15:0] control_config
 );
 
   // Wires internos para interconectar los módulos
@@ -139,6 +162,7 @@ module communication_subsystem (
       .data_valid(rxDV),
       .received_byte(rd_data),
       .resp_ack(resp_ack),
+      .pwm_enable(pwm_enable),
       .rx_command(Rx_command),
       .resp_packet(resp_packet),
       .resp_req(resp_req),
@@ -146,7 +170,15 @@ module communication_subsystem (
       .i_sc_ref(i_sc_ref),
       .i_bat_ref(i_bat_ref),
       .v_sc_ref(v_sc_ref),
-      .v_bus_ref(v_bus_ref)
+      .v_bus_ref(v_bus_ref),
+      .lambda_sc(lambda_sc),
+      .alpha_sc(alpha_sc),
+      .lambda_bat(lambda_bat),
+      .alpha_bat(alpha_bat),
+      .lambda_sc_live(lambda_sc_live),
+      .alpha_sc_live(alpha_sc_live),
+      .lambda_bat_live(lambda_bat_live),
+      .alpha_bat_live(alpha_bat_live)
   );
 
   // Empaquetador de datos en formato KLV para transmisión

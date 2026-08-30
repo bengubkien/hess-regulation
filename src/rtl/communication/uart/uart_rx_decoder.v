@@ -74,22 +74,115 @@
 //   0x11        i_bat_ref
 //   0x12        v_sc_ref
 //   0x13        v_bus_ref
-//   0x20-0x2F   reservado: ganancias del Super-Twisting
+//   0x20        lambda del convertidor 1 (supercapacitor)
+//   0x21        alpha  del convertidor 1
+//   0x22        lambda del convertidor 2 (batería)
+//   0x23        alpha  del convertidor 2
+//   0x24        lambda en uso del convertidor 1 (sólo lectura)
+//   0x25        alpha  en uso del convertidor 1 (sólo lectura)
+//   0x26        lambda en uso del convertidor 2 (sólo lectura)
+//   0x27        alpha  en uso del convertidor 2 (sólo lectura)
+//   0x28-0x2F   reservado: el resto de las ganancias del Super-Twisting
 //   0x30-0x3F   reservado: ganancias de los PI
-//   0x70        versión de protocolo         (sólo lectura)
-//   0x71        identificador de compilación (sólo lectura)
-//   0x72        bits de capacidad            (sólo lectura)
+//   0x70        estado de la placa (sólo lectura)
 //
 // Registro 0x00 - palabra de configuración del control. Sus bits están
 // alineados uno a uno con el bus control_config de control_subsystem, para
 // que no haya que reordenarlos en ningún lado:
-//   bit 0     selector PI/STC (sin efecto mientras USE_STC = 0)
-//   bit 1     cascada del convertidor 1 (PI de tensión del bus)
-//   bit 2     cascada del convertidor 2 (PI de tensión de los SC)
-//   bit 3     prealimentación (feedforward)
-//   bits 4-5  ley adaptiva por convertidor (sin efecto mientras USE_STC = 0)
-//   bit 6     sin uso
-//   bit 7     gain scheduling
+//   bit 0      selector PI/STC
+//   bit 1      cascada del convertidor 1 (PI de tensión del bus)
+//   bit 2      cascada del convertidor 2 (PI de tensión de los SC)
+//   bit 3      prealimentación (feedforward)
+//   bits 4-5   ley adaptiva por convertidor. Con el bit en uno la ley maneja
+//              lambda y alpha de ese convertidor y los registros 0x20-0x23
+//              dejan de tener efecto sobre él
+//   bit 6      sin uso
+//   bit 7      gain scheduling
+//   bit 8      superficie cruzada del convertidor 1
+//   bit 9      superficie cruzada del convertidor 2
+//   bit 10     desacoplamiento difeomórfico
+//   bits 11-15 libres
+//
+// El registro guarda dieciséis bits, no ocho. El campo de valor de la trama
+// siempre fue de 32, así que ensancharlo no cambia nada en el cable; lo que
+// evita es tener que hacerlo más adelante, con bitstreams de ocho bits ya en
+// uso y una interfaz obligada a distinguirlos.
+//
+// Registros 0x20-0x23 - ganancias del Super-Twisting, en sfix32_En12, que es
+// el formato que piden las entradas alpha y lambda de stc.v. Se numeran
+// convertidor 1 primero, igual que los bits del registro 0x00.
+//
+// Antes eran parámetros de control_subsystem, o sea que cambiar un número
+// costaba una compilación entera. Los dos modos del control necesitan juegos
+// distintos — sin desacoplar, lambda del orden de 0.5; con desacoplamiento,
+// los del trabajo publicado divididos por 2^W_SHIFT — así que con las
+// ganancias fijas en el bitstream, el bit 10 del registro 0x00 no se podía
+// usar en vivo: cualquiera de las dos posiciones corría con las ganancias de
+// la otra.
+//
+// Los valores de arranque son los del barrido sin desacoplamiento, que es el
+// modo en el que arranca la placa. Ver el bloque de comentarios de
+// control_subsystem.v, que es donde están anotados los dos juegos y de dónde
+// salió cada uno.
+//
+// Se rechaza una ganancia negativa con ST_RANGE. En el Super-Twisting las dos
+// son positivas por construcción, y un signo cambiado no da un control peor
+// sino uno que empuja para el lado contrario del deslizamiento. No hay tope
+// superior: una ganancia enorme satura el ciclo de trabajo, que se ve enseguida
+// y no rompe nada, y cualquier límite que se eligiera acá sería inventado.
+//
+// Cruzan al dominio del lazo con su propio bit de aviso, aparte del de las
+// referencias, para que escribir una ganancia no vuelva a muestrear una
+// referencia ni al revés.
+//
+// El 0x70 es además con lo que la interfaz saluda. No hay registro de
+// identificación: había uno con un número de compilación puesto a mano, y se
+// sacó porque nadie lo mantenía al día y un número viejo miente peor de lo que
+// informa un registro que no existe. Lo que la interfaz necesita saber al
+// conectarse no es qué versión hay del otro lado sino si hay algo que entienda
+// estas tramas, y para eso alcanza con que una lectura conteste: significa que
+// la placa reconoció el sincronismo, verificó el CRC y respondió a la
+// dirección pedida, que ningún bitstream viejo hace por casualidad.
+//
+// Registros 0x24-0x27 - las ganancias que el control tiene efectivamente en
+// uso, en el mismo formato y el mismo orden que las de 0x20-0x23.
+//
+// Son dos cosas distintas y por eso son dos bloques de direcciones. El 0x20 es
+// lo que se pidió; el 0x24 es lo que está pasando. Con la ley adaptiva apagada
+// coinciden. Con la ley encendida, ella maneja lambda y alpha y el 0x20 queda
+// guardado sin efecto: la interfaz necesita el 0x24 para poder mostrar cómo
+// evoluciona la ganancia, que es lo único de la ley que se puede observar
+// desde afuera.
+//
+// Cruzan del dominio del lazo al de clk_50 con el mismo esquema de aviso que
+// las referencias, pero al revés. El lazo copia las cuatro a un juego de
+// registros de sombra cada 256 ciclos — un milisegundo, mucho más lento que
+// cualquier lectura — e invierte un bit; ese bit pasa por dos flip-flops y su
+// flanco dispara la copia del otro lado. La alternativa, sincronizar 128 bits
+// a mano, deja leer una palabra partida entre dos valores.
+//
+// Registro 0x70 - estado de la placa. Es de sólo lectura y refleja cosas que
+// la interfaz no puede saber de otra manera, porque no las decide ella:
+//   bit 0      llave de habilitación del PWM del convertidor 1 (SW[0])
+//   bit 1      llave de habilitación del PWM del convertidor 2 (SW[1])
+//   bits 2-31  sin uso
+//
+// Existe por el enclavamiento de la interfaz. Cambiar de superficie de
+// deslizamiento o entrar y salir del desacoplamiento con los convertidores
+// conmutando hace saltar la acción de control, así que la interfaz bloquea
+// esos cambios mientras haya una etapa habilitada. Para bloquearlos necesita
+// ver las llaves, que son físicas y están en la placa.
+//
+// El enclavamiento es de la interfaz, no de la placa: acá no se rechaza
+// ninguna escritura al 0x00 por el estado de las llaves. Es deliberado. La
+// placa tiene que seguir siendo operable desde una terminal cualquiera, y un
+// bloqueo en el firmware sería un camino más para dejarla trabada sin forma
+// de destrabarla.
+//
+// Las llaves son entradas asíncronas — un dedo las mueve cuando quiere — así
+// que se pasan por dos flip-flops antes de leerlas. No se filtra el rebote:
+// se contesta lo que la llave dice en el instante de la lectura, y un rebote
+// dura mucho menos que el tiempo entre dos lecturas de la interfaz.
 //
 // @port      clk             - Entrada,  1-bit, Reloj del lazo de control.
 // @port      clk_50          - Entrada,  1-bit, Reloj principal, dominio de la FSM.
@@ -101,32 +194,58 @@
 // @port      received_byte   - Entrada,  8-bit, Byte recibido. Válido el ciclo siguiente
 //                                              al pulso de data_valid.
 // @port      resp_ack        - Entrada,  1-bit, klv_packer tomó la respuesta (dominio clk).
+// @port      pwm_enable      - Entrada,  2-bit, Llaves de habilitación del PWM, tal como
+//                                              llegan del pin. Se sincronizan acá.
 // @port      rx_command      - Salida ,  8-bit, Modo de transmisión, registro 0x01.
 // @port      resp_packet     - Salida , 96-bit, Paquete KLV de respuesta, completo.
 // @port      resp_req        - Salida ,  1-bit, Hay una respuesta esperando (dominio clk_50).
-// @port      control_config  - Salida ,  8-bit, Registro 0x00, sincronizado al dominio de clk.
+// @port      control_config  - Salida , 16-bit, Registro 0x00, sincronizado al dominio de clk.
 // @port      i_sc_ref        - Salida , 32-bit, Referencia de corriente del supercapacitor.
 // @port      i_bat_ref       - Salida , 32-bit, Referencia de corriente de la batería.
 // @port      v_sc_ref        - Salida , 32-bit, Referencia de tensión del supercapacitor.
 // @port      v_bus_ref       - Salida , 32-bit, Referencia de tensión del bus (con rampa).
+// @port      lambda_sc       - Salida , 32-bit, Registro 0x20, sfix32_En12.
+// @port      alpha_sc        - Salida , 32-bit, Registro 0x21, sfix32_En12.
+// @port      lambda_bat      - Salida , 32-bit, Registro 0x22, sfix32_En12.
+// @port      alpha_bat       - Salida , 32-bit, Registro 0x23, sfix32_En12.
+// @port      lambda_sc_live  - Entrada, 32-bit, Ganancia en uso, dominio del lazo.
+// @port      alpha_sc_live   - Entrada, 32-bit, Idem.
+// @port      lambda_bat_live - Entrada, 32-bit, Idem.
+// @port      alpha_bat_live  - Entrada, 32-bit, Idem.
 //======================================================================
 `timescale 1ns / 1ps
 
-module uart_rx_decoder (
+module uart_rx_decoder #(
+    // Ganancias con las que arranca la placa, sfix32_En12. Son las del
+    // barrido sin desacoplamiento, que es el modo de encendido. Están acá y no
+    // como localparam porque los puertos las usan como valor inicial, y un
+    // banco de pruebas puede querer arrancar con otras.
+    parameter signed [31:0] GAIN_LAMBDA_RST = 32'h00000800,  //  0.5
+    parameter signed [31:0] GAIN_ALPHA_RST  = 32'h0000A000   // 10.0
+) (
     input  wire        clk                   ,
     input  wire        clk_50                ,
     input  wire        reset_n               ,
     input  wire        data_valid            ,
     input  wire [ 7:0] received_byte         ,
     input  wire        resp_ack              ,
+    input  wire [ 1:0] pwm_enable            ,
+    input  wire [31:0] lambda_sc_live        ,
+    input  wire [31:0] alpha_sc_live         ,
+    input  wire [31:0] lambda_bat_live       ,
+    input  wire [31:0] alpha_bat_live        ,
     output reg  [ 7:0] rx_command     =  8'b0,
     output wire [95:0] resp_packet           ,
     output reg         resp_req       =  1'b0,
-    output reg  [ 7:0] control_config =  8'b0,
+    output reg  [15:0] control_config = 16'b0,
     output reg  [31:0] i_sc_ref       = 32'b0,
     output reg  [31:0] i_bat_ref      = 32'b0,
     output reg  [31:0] v_sc_ref       = 32'b0,
-    output reg  [31:0] v_bus_ref      = 32'b0
+    output reg  [31:0] v_bus_ref      = 32'b0,
+    output reg  [31:0] lambda_sc      = GAIN_LAMBDA_RST,
+    output reg  [31:0] alpha_sc       = GAIN_ALPHA_RST ,
+    output reg  [31:0] lambda_bat     = GAIN_LAMBDA_RST,
+    output reg  [31:0] alpha_bat      = GAIN_ALPHA_RST
 );
 
   //------------------------------------------------------------------
@@ -149,27 +268,15 @@ module uart_rx_decoder (
   localparam [7:0] REG_I_BAT_REF = 8'h11;
   localparam [7:0] REG_V_SC_REF  = 8'h12;
   localparam [7:0] REG_V_BUS_REF = 8'h13;
-  localparam [7:0] REG_PROTO_VER = 8'h70;
-  localparam [7:0] REG_BUILD_ID  = 8'h71;
-  localparam [7:0] REG_CAPS      = 8'h72;
-
-  // Versión del protocolo de tramas. Se incrementa cuando cambia el formato
-  // del cable, no cuando se agrega un registro: agregar registros es
-  // justamente lo que este protocolo permite hacer sin cambiar nada.
-  localparam [31:0] PROTO_VERSION = 32'd1;
-
-  // Identificador de compilación. Se actualiza a mano al generar un bitstream
-  // que valga la pena distinguir; sirve para que la interfaz pueda decir qué
-  // firmware está corriendo en vez de suponerlo.
-  localparam [31:0] BUILD_ID = 32'h20260826;
-
-  // Bits de capacidad. Le dicen a la interfaz qué partes del control existen
-  // realmente en este bitstream, en vez de que las ofrezca a ciegas:
-  //   bit 0  la arquitectura Super-Twisting está elaborada (USE_STC != 0)
-  //   bit 1  la ley adaptiva está instanciada
-  // Ambos en cero hoy: la rama STC está dentro de un generate que no elabora
-  // y adaptive_law ni siquiera se instancia.
-  localparam [31:0] CAPS = 32'h00000000;
+  localparam [7:0] REG_LAMBDA_SC = 8'h20;
+  localparam [7:0] REG_ALPHA_SC  = 8'h21;
+  localparam [7:0] REG_LAMBDA_BT = 8'h22;
+  localparam [7:0] REG_ALPHA_BT  = 8'h23;
+  localparam [7:0] REG_LAM_SC_L  = 8'h24;
+  localparam [7:0] REG_ALP_SC_L  = 8'h25;
+  localparam [7:0] REG_LAM_BT_L  = 8'h26;
+  localparam [7:0] REG_ALP_BT_L  = 8'h27;
+  localparam [7:0] REG_STATUS    = 8'h70;
 
   //------------------------------------------------------------------
   // Estados de la FSM de recepción (dominio clk_50)
@@ -235,6 +342,107 @@ module uart_rx_decoder (
   reg [31:0] I_bat_ref = 32'b0;
   reg [31:0] V_sc_ref  = 32'b0;
   reg [31:0] V_bus_ref = 32'b0;
+
+  // Sombras de las ganancias, en el dominio de clk_50. Cruzan al del lazo con
+  // gain_toggle, igual que las referencias con el suyo.
+  reg [31:0] Lambda_sc  = GAIN_LAMBDA_RST;
+  reg [31:0] Alpha_sc   = GAIN_ALPHA_RST ;
+  reg [31:0] Lambda_bat = GAIN_LAMBDA_RST;
+  reg [31:0] Alpha_bat  = GAIN_ALPHA_RST ;
+
+  //------------------------------------------------------------------
+  // Ganancias en uso, del dominio del lazo al de clk_50
+  //------------------------------------------------------------------
+  // Mismo esquema de aviso que las referencias, en el sentido contrario. El
+  // lazo copia las cuatro a la vez y recién entonces invierte el aviso, de
+  // modo que cuando el otro lado detecta el flanco las cuatro palabras llevan
+  // rato quietas. Un sincronizador de dos flip-flops por bit, sobre 128 bits
+  // sin aviso, dejaría leer una palabra partida entre dos valores.
+  //
+  // Una copia por milisegundo alcanza de sobra: la lectura más rápida que
+  // puede pedir la interfaz tarda unos cien microsegundos de ida y vuelta, y
+  // lo que se está mirando es una ganancia que evoluciona en la escala de las
+  // transiciones de carga.
+  reg [ 7:0] mon_div    = 8'b0;
+  reg        mon_toggle = 1'b0;
+  reg [31:0] mon_lam_sc = 32'b0;
+  reg [31:0] mon_alp_sc = 32'b0;
+  reg [31:0] mon_lam_bt = 32'b0;
+  reg [31:0] mon_alp_bt = 32'b0;
+
+  always @(posedge clk) begin
+    mon_div <= mon_div + 8'd1;
+    if (mon_div == 8'd0) begin
+      mon_lam_sc <= lambda_sc_live ;
+      mon_alp_sc <= alpha_sc_live  ;
+      mon_lam_bt <= lambda_bat_live;
+      mon_alp_bt <= alpha_bat_live ;
+      mon_toggle <= ~mon_toggle    ;
+    end
+  end
+
+  reg        mon_tog_meta = 1'b0;
+  reg        mon_tog_sync = 1'b0;
+  reg        mon_tog_prev = 1'b0;
+  reg [31:0] live_lam_sc  = 32'b0;
+  reg [31:0] live_alp_sc  = 32'b0;
+  reg [31:0] live_lam_bt  = 32'b0;
+  reg [31:0] live_alp_bt  = 32'b0;
+
+  always @(posedge clk_50) begin
+    mon_tog_meta <= mon_toggle  ;
+    mon_tog_sync <= mon_tog_meta;
+    mon_tog_prev <= mon_tog_sync;
+    if (mon_tog_sync ^ mon_tog_prev) begin
+      live_lam_sc <= mon_lam_sc;
+      live_alp_sc <= mon_alp_sc;
+      live_lam_bt <= mon_lam_bt;
+      live_alp_bt <= mon_alp_bt;
+    end
+  end
+
+  // La que corresponde a una dirección de ganancia en uso.
+  function [31:0] live_of;
+    input [7:0] addr;
+    begin
+      case (addr)
+        REG_LAM_SC_L: live_of = live_lam_sc;
+        REG_ALP_SC_L: live_of = live_alp_sc;
+        REG_LAM_BT_L: live_of = live_lam_bt;
+        default     : live_of = live_alp_bt;
+      endcase
+    end
+  endfunction
+
+  //------------------------------------------------------------------
+  // Sincronización de las llaves del PWM (dominio clk_50)
+  //------------------------------------------------------------------
+  // Dos flip-flops contra la metaestabilidad. La palabra de estado se arma
+  // combinacionalmente desde la segunda etapa, así que la lectura del 0x70 se
+  // contesta con el valor del ciclo en que la FSM llega a S_EXEC.
+  reg [1:0] pwm_enable_meta = 2'b0;
+  reg [1:0] pwm_enable_sync = 2'b0;
+
+  always @(posedge clk_50) begin
+    pwm_enable_meta <= pwm_enable     ;
+    pwm_enable_sync <= pwm_enable_meta;
+  end
+
+  wire [31:0] status_word = {30'b0, pwm_enable_sync};
+
+  // La sombra que corresponde a una dirección de ganancia. Existe para que la
+  // lectura y el rechazo por signo no repitan el mismo case dos veces.
+  function [31:0] gain_of;
+    input [7:0] addr;
+    begin
+      case (addr)
+        REG_LAMBDA_SC: gain_of = Lambda_sc ;
+        REG_ALPHA_SC : gain_of = Alpha_sc  ;
+        REG_LAMBDA_BT: gain_of = Lambda_bat;
+        default      : gain_of = Alpha_bat ;
+      endcase
+    end
+  endfunction
 
   //------------------------------------------------------------------
   // Cálculo del CRC de recepción
@@ -325,12 +533,16 @@ module uart_rx_decoder (
   // sin cambiar, así que no puede leerse mezclado.
   reg  ref_toggle   = 1'b0;
   reg  cfg_toggle   = 1'b0;
+  reg  gain_toggle  = 1'b0;
   reg  ref_tog_meta = 1'b0;
   reg  ref_tog_sync = 1'b0;
   reg  ref_tog_prev = 1'b0;
   reg  cfg_tog_meta = 1'b0;
   reg  cfg_tog_sync = 1'b0;
   reg  cfg_tog_prev = 1'b0;
+  reg  gan_tog_meta = 1'b0;
+  reg  gan_tog_sync = 1'b0;
+  reg  gan_tog_prev = 1'b0;
   wire pe                 ;  // Pulso de carga de referencias, un ciclo de clk
 
   // Lógica de rampa (dominio clk)
@@ -432,12 +644,12 @@ module uart_rx_decoder (
             if (frame_op == OP_WRITE) begin
               case (frame_addr)
                 REG_CONFIG: begin
-                  // Sólo ocho bits son reales. Se guarda lo enmascarado y se
-                  // contesta eso mismo, así el anfitrión ve qué quedó.
-                  cfg_flags   <= {24'b0, frame_value[7:0]};
-                  cfg_toggle  <= ~cfg_toggle              ;
-                  resp_value  <= {24'b0, frame_value[7:0]};
-                  resp_status <= ST_OK                    ;
+                  // Sólo dieciséis bits son reales. Se guarda lo enmascarado y
+                  // se contesta eso mismo, así el anfitrión ve qué quedó.
+                  cfg_flags   <= {16'b0, frame_value[15:0]};
+                  cfg_toggle  <= ~cfg_toggle               ;
+                  resp_value  <= {16'b0, frame_value[15:0]};
+                  resp_status <= ST_OK                     ;
                 end
                 REG_STREAM: begin
                   // Los modos válidos son 0 a 7. Un valor mayor no se aplica:
@@ -478,16 +690,37 @@ module uart_rx_decoder (
                   resp_value  <= frame_value;
                   resp_status <= ST_OK      ;
                 end
-                REG_PROTO_VER: begin
-                  resp_value  <= PROTO_VERSION;
-                  resp_status <= ST_READ_ONLY ;
+                // Las cuatro ganancias comparten el mismo trato, así que se
+                // resuelven con una sola rama: cuál se escribe lo decide el
+                // bit bajo de la dirección, y el rechazo por signo es común.
+                REG_LAMBDA_SC, REG_ALPHA_SC, REG_LAMBDA_BT, REG_ALPHA_BT: begin
+                  if (frame_value[31]) begin
+                    // Negativa: en el Super-Twisting las dos ganancias son
+                    // positivas por construcción. Una con el signo cambiado no
+                    // da un control peor, da uno que empuja para el lado
+                    // contrario del deslizamiento.
+                    resp_value  <= gain_of(frame_addr);
+                    resp_status <= ST_RANGE           ;
+                  end else begin
+                    case (frame_addr)
+                      REG_LAMBDA_SC: Lambda_sc  <= frame_value;
+                      REG_ALPHA_SC : Alpha_sc   <= frame_value;
+                      REG_LAMBDA_BT: Lambda_bat <= frame_value;
+                      default      : Alpha_bat  <= frame_value;
+                    endcase
+                    gain_toggle <= ~gain_toggle;
+                    resp_value  <= frame_value ;
+                    resp_status <= ST_OK       ;
+                  end
                 end
-                REG_BUILD_ID: begin
-                  resp_value  <= BUILD_ID    ;
-                  resp_status <= ST_READ_ONLY;
+                REG_LAM_SC_L, REG_ALP_SC_L, REG_LAM_BT_L, REG_ALP_BT_L: begin
+                  // Lo que el control está usando no se escribe: se escribe el
+                  // 0x20, o se enciende la ley adaptiva.
+                  resp_value  <= live_of(frame_addr);
+                  resp_status <= ST_READ_ONLY       ;
                 end
-                REG_CAPS: begin
-                  resp_value  <= CAPS        ;
+                REG_STATUS: begin
+                  resp_value  <= status_word ;
                   resp_status <= ST_READ_ONLY;
                 end
                 default: begin
@@ -521,17 +754,17 @@ module uart_rx_decoder (
                   resp_value  <= V_bus_ref;
                   resp_status <= ST_OK    ;
                 end
-                REG_PROTO_VER: begin
-                  resp_value  <= PROTO_VERSION;
-                  resp_status <= ST_OK        ;
+                REG_LAMBDA_SC, REG_ALPHA_SC, REG_LAMBDA_BT, REG_ALPHA_BT: begin
+                  resp_value  <= gain_of(frame_addr);
+                  resp_status <= ST_OK              ;
                 end
-                REG_BUILD_ID: begin
-                  resp_value  <= BUILD_ID;
-                  resp_status <= ST_OK   ;
+                REG_LAM_SC_L, REG_ALP_SC_L, REG_LAM_BT_L, REG_ALP_BT_L: begin
+                  resp_value  <= live_of(frame_addr);
+                  resp_status <= ST_OK              ;
                 end
-                REG_CAPS: begin
-                  resp_value  <= CAPS ;
-                  resp_status <= ST_OK;
+                REG_STATUS: begin
+                  resp_value  <= status_word;
+                  resp_status <= ST_OK      ;
                 end
                 default: begin
                   resp_value  <= 32'b0      ;
@@ -595,6 +828,24 @@ module uart_rx_decoder (
     cfg_tog_meta <= cfg_toggle  ;
     cfg_tog_sync <= cfg_tog_meta;
     cfg_tog_prev <= cfg_tog_sync;
+    gan_tog_meta <= gain_toggle ;
+    gan_tog_sync <= gan_tog_meta;
+    gan_tog_prev <= gan_tog_sync;
+
+    // Las ganancias se cargan de golpe en el flanco de su propio aviso. Las
+    // cuatro juntas aunque se haya escrito una sola: las otras tres se copian
+    // sobre sí mismas, que no es un cambio.
+    if (~reset_n) begin
+      lambda_sc  <= GAIN_LAMBDA_RST;
+      alpha_sc   <= GAIN_ALPHA_RST ;
+      lambda_bat <= GAIN_LAMBDA_RST;
+      alpha_bat  <= GAIN_ALPHA_RST ;
+    end else if (gan_tog_sync ^ gan_tog_prev) begin
+      lambda_sc  <= Lambda_sc ;
+      alpha_sc   <= Alpha_sc  ;
+      lambda_bat <= Lambda_bat;
+      alpha_bat  <= Alpha_bat ;
+    end
 
     // La configuración se copia en el flanco de su propio aviso, de forma que
     // una escritura de referencia no la vuelve a muestrear ni al revés.
@@ -602,8 +853,8 @@ module uart_rx_decoder (
     // El reset se atiende acá y no en el dominio de clk_50 porque este es el
     // registro que ve el control: si sólo se limpiara cfg_flags, la salida
     // seguiría entregando el valor viejo hasta la escritura siguiente.
-    if (~reset_n) control_config <= 8'b0;
-    else if (cfg_tog_sync ^ cfg_tog_prev) control_config <= cfg_flags[7:0];
+    if (~reset_n) control_config <= 16'b0;
+    else if (cfg_tog_sync ^ cfg_tog_prev) control_config <= cfg_flags[15:0];
   end
 
   // Un flanco en cualquier sentido del bit de aviso es una referencia nueva.

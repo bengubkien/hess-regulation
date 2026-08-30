@@ -61,9 +61,15 @@ module tb_uart_rx_decoder ();
   localparam [7:0] REG_I_BAT_REF = 8'h11;
   localparam [7:0] REG_V_SC_REF  = 8'h12;
   localparam [7:0] REG_V_BUS_REF = 8'h13;
-  localparam [7:0] REG_PROTO_VER = 8'h70;
-  localparam [7:0] REG_BUILD_ID  = 8'h71;
-  localparam [7:0] REG_CAPS      = 8'h72;
+  localparam [7:0] REG_LAMBDA_SC = 8'h20;
+  localparam [7:0] REG_ALPHA_SC  = 8'h21;
+  localparam [7:0] REG_LAMBDA_BT = 8'h22;
+  localparam [7:0] REG_ALPHA_BT  = 8'h23;
+  localparam [7:0] REG_STATUS    = 8'h70;
+
+  // Ganancias de encendido, las mismas que trae el DUT por parámetro.
+  localparam [31:0] LAMBDA_RST = 32'h00000800;  //  0.5 en En12
+  localparam [31:0] ALPHA_RST  = 32'h0000A000;  // 10.0 en En12
 
   //--------------------------------------------------------------------
   // Señales del DUT
@@ -74,15 +80,24 @@ module tb_uart_rx_decoder ();
   reg         data_valid   ;
   reg  [ 7:0] received_byte;
   reg         resp_ack     ;
+  reg  [ 1:0] pwm_enable   ;
+  reg  [31:0] lam_sc_live  ;
+  reg  [31:0] alp_sc_live  ;
+  reg  [31:0] lam_bt_live  ;
+  reg  [31:0] alp_bt_live  ;
 
   wire [ 7:0] rx_command    ;
   wire [95:0] resp_packet   ;
   wire        resp_req      ;
-  wire [ 7:0] control_config;
+  wire [15:0] control_config;
   wire [31:0] i_sc_ref      ;
   wire [31:0] i_bat_ref     ;
   wire [31:0] v_sc_ref      ;
   wire [31:0] v_bus_ref     ;
+  wire [31:0] lambda_sc     ;
+  wire [31:0] alpha_sc      ;
+  wire [31:0] lambda_bat    ;
+  wire [31:0] alpha_bat     ;
 
   //--------------------------------------------------------------------
   // Infraestructura de prueba
@@ -175,6 +190,11 @@ module tb_uart_rx_decoder ();
       .data_valid    (data_valid    ),
       .received_byte (received_byte ),
       .resp_ack      (resp_ack      ),
+      .pwm_enable    (pwm_enable    ),
+      .lambda_sc_live (lam_sc_live  ),
+      .alpha_sc_live  (alp_sc_live  ),
+      .lambda_bat_live(lam_bt_live  ),
+      .alpha_bat_live (alp_bt_live  ),
       .rx_command    (rx_command    ),
       .resp_packet   (resp_packet   ),
       .resp_req      (resp_req      ),
@@ -182,7 +202,11 @@ module tb_uart_rx_decoder ();
       .i_sc_ref      (i_sc_ref      ),
       .i_bat_ref     (i_bat_ref     ),
       .v_sc_ref      (v_sc_ref      ),
-      .v_bus_ref     (v_bus_ref     )
+      .v_bus_ref     (v_bus_ref     ),
+      .lambda_sc     (lambda_sc     ),
+      .alpha_sc      (alpha_sc      ),
+      .lambda_bat    (lambda_bat    ),
+      .alpha_bat     (alpha_bat     )
   );
 
   //--------------------------------------------------------------------
@@ -203,7 +227,12 @@ module tb_uart_rx_decoder ();
   reg [95:0] captured       = 96'b0;
   reg        captured_valid = 1'b0 ;
 
-  initial resp_ack = 1'b0;
+  initial resp_ack   = 1'b0;
+  initial pwm_enable  = 2'b00;
+  initial lam_sc_live = 32'h00000800;
+  initial alp_sc_live = 32'h0000A000;
+  initial lam_bt_live = 32'h00000800;
+  initial alp_bt_live = 32'h0000A000;
 
   always @(posedge clk_loop) begin
     if (resp_req && !resp_ack) begin
@@ -340,7 +369,7 @@ module tb_uart_rx_decoder ();
     //------------------------------------------------------------------
     // 1. Estado inicial
     //------------------------------------------------------------------
-    check("control_config arranca en cero", control_config == 8'h00);
+    check("control_config arranca en cero", control_config == 16'h0000);
     check("rx_command arranca en cero", rx_command == 8'h00);
 
     //------------------------------------------------------------------
@@ -349,7 +378,7 @@ module tb_uart_rx_decoder ();
     send_frame(OP_WRITE, REG_CONFIG, 32'h0000008E);
     wait_apply;
     check("hay respuesta a una escritura", captured_valid == 1'b1);
-    check("control_config toma el valor escrito", control_config == 8'h8E);
+    check("control_config toma el valor escrito", control_config == 16'h008E);
     check("la respuesta lleva la cabecera KLV", resp_hdr == 8'hFF);
     check("la respuesta es clave 8, longitud 10", resp_keylen == 8'h8A);
     check("la respuesta repite la operacion", resp_op == OP_WRITE);
@@ -369,18 +398,27 @@ module tb_uart_rx_decoder ();
     check("la lectura repite su operacion", resp_op == OP_READ);
 
     //------------------------------------------------------------------
-    // 4. La configuración se enmascara a ocho bits, y se dice
+    // 4. La configuración se enmascara a dieciséis bits, y se dice
     //------------------------------------------------------------------
     send_frame(OP_WRITE, REG_CONFIG, 32'hDEADBEEF);
     wait_apply;
-    check("solo los ocho bits bajos llegan al control", control_config == 8'hEF);
+    check("solo los dieciseis bits bajos llegan al control",
+          control_config == 16'hBEEF);
     check("la respuesta informa el valor enmascarado",
-          resp_value == 32'h000000EF);
+          resp_value == 32'h0000BEEF);
+
+    // El byte alto es tan real como el bajo. Los bits 8-15 no los lee todavía
+    // ningún controlador, pero el registro los guarda y los devuelve: es la
+    // diferencia entre un bit libre y un bit que no existe.
+    send_frame(OP_WRITE, REG_CONFIG, 32'h00000100);
+    wait_apply;
+    check("un bit del byte alto se guarda", control_config == 16'h0100);
+    check("y vuelve en la respuesta", resp_value == 32'h00000100);
 
     // Se deja en algo conocido para el resto de la prueba.
     send_frame(OP_WRITE, REG_CONFIG, 32'h00000002);
     wait_apply;
-    check("control_config se puede volver a escribir", control_config == 8'h02);
+    check("control_config se puede volver a escribir", control_config == 16'h0002);
 
     //------------------------------------------------------------------
     // 5. Modo de transmisión
@@ -437,27 +475,156 @@ module tb_uart_rx_decoder ();
     check("v_bus_ref llego al objetivo", v_bus_ref == 32'h00080000);
 
     //------------------------------------------------------------------
-    // 8. Registros de identificación
+    // 8. Direcciones retiradas
     //------------------------------------------------------------------
-    send_frame(OP_READ, REG_PROTO_VER, 32'h00000000);
-    check("la version de protocolo es 1", resp_value == 32'd1);
+    // Tres registros de identificación existieron y ya no: la versión de
+    // protocolo (0x70), las capacidades (0x72) y el identificador de
+    // compilación (0x71). El 0x70 se reutilizó para el estado y se prueba más
+    // abajo; los otros dos tienen que rechazarse como cualquier dirección
+    // desconocida, y no contestar algo por inercia.
+    //
+    // El de compilación se sacó porque era un número puesto a mano que nadie
+    // mantenía al día, y un número viejo miente peor de lo que informa una
+    // dirección que no existe.
+    send_frame(OP_READ, 8'h71, 32'h00000000);
+    check("el identificador de compilacion ya no es una direccion",
+          resp_status == ST_BAD_ADDR);
 
-    send_frame(OP_READ, REG_BUILD_ID, 32'h00000000);
-    check("hay identificador de compilacion", resp_status == ST_OK);
+    send_frame(OP_READ, 8'h72, 32'h00000000);
+    check("las capacidades ya no son una direccion",
+          resp_status == ST_BAD_ADDR);
 
-    send_frame(OP_READ, REG_CAPS, 32'h00000000);
-    check("las capacidades son cero con USE_STC = 0", resp_value == 32'h0);
+    //------------------------------------------------------------------
+    // 9. Ganancias del Super-Twisting
+    //------------------------------------------------------------------
+    // Eran parámetros de control_subsystem, o sea que mover un número costaba
+    // una compilación. Lo que se comprueba acá es que ahora se puedan escribir,
+    // que arranquen en el juego sin desacoplamiento, y que una ganancia
+    // negativa se rechace: en el Super-Twisting las dos son positivas por
+    // construcción, y con el signo cambiado el control empuja para el lado
+    // contrario del deslizamiento.
+    check("lambda del convertidor 1 arranca en 0.5", lambda_sc == LAMBDA_RST);
+    check("alpha del convertidor 1 arranca en 10",   alpha_sc  == ALPHA_RST );
+    check("lambda del convertidor 2 arranca en 0.5", lambda_bat == LAMBDA_RST);
+    check("alpha del convertidor 2 arranca en 10",   alpha_bat  == ALPHA_RST );
 
-    send_frame(OP_WRITE, REG_CAPS, 32'h00000001);
-    check("un registro de solo lectura rechaza la escritura",
+    // Los cuatro valores del juego con desacoplamiento, uno por registro, para
+    // comprobar de paso que no hay dos direcciones cableadas al mismo destino.
+    send_frame(OP_WRITE, REG_LAMBDA_SC, 32'h0001FA4);
+    check("se acepta lambda del convertidor 1", resp_status == ST_OK);
+    send_frame(OP_WRITE, REG_ALPHA_SC, 32'h00278D0);
+    send_frame(OP_WRITE, REG_LAMBDA_BT, 32'h0000A60);
+    send_frame(OP_WRITE, REG_ALPHA_BT, 32'h00067C2);
+    wait_apply;
+
+    check("lambda del convertidor 1 llego al control", lambda_sc  == 32'h0001FA4);
+    check("alpha del convertidor 1 llego al control",  alpha_sc   == 32'h00278D0);
+    check("lambda del convertidor 2 llego al control", lambda_bat == 32'h0000A60);
+    check("alpha del convertidor 2 llego al control",  alpha_bat  == 32'h00067C2);
+
+    send_frame(OP_READ, REG_ALPHA_SC, 32'h00000000);
+    check("una ganancia se lee de vuelta", resp_value == 32'h00278D0);
+
+    // Negativa: se rechaza y se contesta lo que quedó, no lo que se pidió.
+    send_frame(OP_WRITE, REG_LAMBDA_SC, 32'hFFFFF800);
+    check("una ganancia negativa se rechaza", resp_status == ST_RANGE);
+    check("y la respuesta trae la que sigue vigente",
+          resp_value == 32'h0001FA4);
+    wait_apply;
+    check("una ganancia negativa no llega al control", lambda_sc == 32'h0001FA4);
+
+    //------------------------------------------------------------------
+    // 10. Ganancias en uso
+    //------------------------------------------------------------------
+    // El 0x20 es lo que se pidio; el 0x24 es lo que esta pasando. Con la ley
+    // adaptiva apagada dan lo mismo, y con la ley encendida el 0x20 queda
+    // guardado sin efecto mientras el 0x24 sigue a la ley. Aca se comprueba
+    // que sean dos cosas separadas de verdad: se mueve el valor del lazo sin
+    // tocar ningun registro, y solo el 0x24 lo refleja.
+    // Valores deliberadamente distintos de los que quedaron en el 0x20-0x23:
+    // si las dos direcciones estuvieran cableadas al mismo registro, con
+    // valores iguales la prueba pasaria igual y no diria nada.
+    lam_sc_live = 32'h00111111;
+    alp_sc_live = 32'h00222222;
+    lam_bt_live = 32'h00333333;
+    alp_bt_live = 32'h00444444;
+    // El aviso del monitor cruza cada 256 ciclos del lazo, mas los dos
+    // flip-flops del otro lado.
+    repeat (300) @(posedge clk_loop);
+
+    send_frame(OP_READ, 8'h24, 32'h00000000);
+    check("hay registro de lambda en uso del convertidor 1",
+          resp_status == ST_OK);
+    check("y trae lo que el lazo esta usando", resp_value == 32'h00111111);
+
+    send_frame(OP_READ, 8'h25, 32'h00000000);
+    check("alpha en uso del convertidor 1", resp_value == 32'h00222222);
+    send_frame(OP_READ, 8'h26, 32'h00000000);
+    check("lambda en uso del convertidor 2", resp_value == 32'h00333333);
+    send_frame(OP_READ, 8'h27, 32'h00000000);
+    check("alpha en uso del convertidor 2", resp_value == 32'h00444444);
+
+    // La consigna no se movio: son dos cosas distintas, no dos nombres de la
+    // misma. El 0x20 quedo en 0x0001FA4 de la seccion anterior.
+    send_frame(OP_READ, REG_LAMBDA_SC, 32'h00000000);
+    check("la consigna del 0x20 siguio donde estaba",
+          resp_value == 32'h0001FA4);
+
+    // Y no se puede escribir lo que el control esta usando.
+    send_frame(OP_WRITE, 8'h24, 32'h00000001);
+    check("las ganancias en uso son de solo lectura",
           resp_status == ST_READ_ONLY);
+    check("y la escritura no cambia lo que reportan",
+          resp_value == 32'h00111111);
+
+    // Y siguen al lazo cuando el lazo se mueve, que es para lo que existen.
+    lam_sc_live = 32'h00555555;
+    repeat (300) @(posedge clk_loop);
+    send_frame(OP_READ, 8'h24, 32'h00000000);
+    check("siguen al lazo cuando la ganancia cambia sola",
+          resp_value == 32'h00555555);
 
     //------------------------------------------------------------------
-    // 9. Rechazos
+    // 11. Registro de estado
+    //------------------------------------------------------------------
+    // Refleja las llaves del PWM. La interfaz lo usa para no dejar cambiar de
+    // superficie con los convertidores conmutando. Entre cambiar la llave y
+    // leerla hay que darle tiempo a los dos flip-flops del sincronizador; el
+    // viaje de la trama ya son miles de ciclos, así que alcanza de sobra.
+    pwm_enable = 2'b00;
+    send_frame(OP_READ, REG_STATUS, 32'h00000000);
+    check("hay registro de estado", resp_status == ST_OK);
+    check("con las dos llaves abajo el estado es cero", resp_value == 32'h00000000);
+
+    pwm_enable = 2'b01;
+    send_frame(OP_READ, REG_STATUS, 32'h00000000);
+    check("la llave del convertidor 1 aparece en el bit 0",
+          resp_value == 32'h00000001);
+
+    pwm_enable = 2'b10;
+    send_frame(OP_READ, REG_STATUS, 32'h00000000);
+    check("la llave del convertidor 2 aparece en el bit 1",
+          resp_value == 32'h00000002);
+
+    pwm_enable = 2'b11;
+    send_frame(OP_READ, REG_STATUS, 32'h00000000);
+    check("las dos llaves arriba dan los dos bits", resp_value == 32'h00000003);
+    check("y el resto de la palabra queda en cero", resp_value[31:2] == 30'b0);
+
+    // Es de sólo lectura: la placa no deja que la interfaz invente el estado
+    // de una llave física.
+    send_frame(OP_WRITE, REG_STATUS, 32'h00000000);
+    check("el estado no se puede escribir", resp_status == ST_READ_ONLY);
+    check("y la escritura no cambia lo que reporta", resp_value == 32'h00000003);
+
+    pwm_enable = 2'b00;
+
+    //------------------------------------------------------------------
+    // 12. Rechazos
     //------------------------------------------------------------------
     send_frame(OP_WRITE, 8'h55, 32'h000000FF);
     check("una direccion desconocida se rechaza", resp_status == ST_BAD_ADDR);
-    check("y no toca el registro 0", control_config == 8'h02);
+    check("y no toca el registro 0", control_config == 16'h0002);
 
     send_frame(OP_READ, 8'h55, 32'h00000000);
     check("leer una direccion desconocida tambien se rechaza",
@@ -465,23 +632,23 @@ module tb_uart_rx_decoder ();
 
     send_frame(8'h7F, REG_CONFIG, 32'h00000000);
     check("una operacion desconocida se rechaza", resp_status == ST_BAD_OP);
-    check("y tampoco toca el registro 0", control_config == 8'h02);
+    check("y tampoco toca el registro 0", control_config == 16'h0002);
 
     //------------------------------------------------------------------
-    // 10. CRC malo: no se aplica y no se contesta
+    // 13. CRC malo: no se aplica y no se contesta
     //------------------------------------------------------------------
     send_bad_frame(OP_WRITE, REG_CONFIG, 32'h000000FF);
     wait_apply;
-    check("una trama con CRC malo no se aplica", control_config == 8'h02);
+    check("una trama con CRC malo no se aplica", control_config == 16'h0002);
     check("una trama con CRC malo no se contesta", captured_valid == 1'b0);
 
     // Y la siguiente trama buena sí, es decir la FSM no quedó trabada.
     send_frame(OP_WRITE, REG_CONFIG, 32'h0000000A);
     wait_apply;
-    check("la FSM se recupera de un CRC malo", control_config == 8'h0A);
+    check("la FSM se recupera de un CRC malo", control_config == 16'h000A);
 
     //------------------------------------------------------------------
-    // 11. Ruido en la línea RX
+    // 14. Ruido en la línea RX
     //------------------------------------------------------------------
     // El motivo de todo esto. Con el protocolo viejo cada uno de estos bytes
     // era una orden: 0x00 detenia la transmision, 0x07 la arrancaba, 0x0B
@@ -491,7 +658,7 @@ module tb_uart_rx_decoder ();
     send_byte(8'h04); send_byte(8'h0F); send_byte(8'h03); send_byte(8'hFF);
     wait_apply;
     check("el ruido no cambia el modo de transmision", rx_command == 8'h07);
-    check("el ruido no cambia la configuracion", control_config == 8'h0A);
+    check("el ruido no cambia la configuracion", control_config == 16'h000A);
     check("el ruido no cambia las referencias", i_sc_ref == 32'h12345678);
     check("el ruido no genera respuestas", captured_valid == 1'b0);
 
@@ -502,7 +669,7 @@ module tb_uart_rx_decoder ();
     send_byte(8'hFF); send_byte(8'h00); send_byte(8'h00);
     wait_apply;
     check("un sincronismo con CRC inventado no se aplica",
-          control_config == 8'h0A);
+          control_config == 16'h000A);
     check("un sincronismo con CRC inventado no se contesta",
           captured_valid == 1'b0);
 
@@ -510,31 +677,31 @@ module tb_uart_rx_decoder ();
     send_frame(OP_WRITE, REG_CONFIG, 32'h0000000C);
     wait_apply;
     check("una trama valida despues del ruido se aplica",
-          control_config == 8'h0C);
+          control_config == 16'h000C);
 
     //------------------------------------------------------------------
-    // 12. Trama truncada
+    // 15. Trama truncada
     //------------------------------------------------------------------
     // Se cortan seis bytes y se deja correr el timeout de 100 ms.
     captured_valid = 1'b0;
     send_byte(SYNC); send_byte(OP_WRITE); send_byte(REG_CONFIG);
     send_byte(8'h00); send_byte(8'h00); send_byte(8'h00);
     repeat (6000) @(posedge clk_50);   // 120 us: no alcanza el timeout
-    check("una trama a medias no se aplica todavia", control_config == 8'h0C);
+    check("una trama a medias no se aplica todavia", control_config == 16'h000C);
     #101_000_000;                      // 101 ms: ahora si
     send_frame(OP_WRITE, REG_CONFIG, 32'h00000011);
     wait_apply;
     check("la FSM se recupera de una trama truncada",
-          control_config == 8'h11);
+          control_config == 16'h0011);
 
     //------------------------------------------------------------------
-    // 13. Reset
+    // 16. Reset
     //------------------------------------------------------------------
     reset_n = 1'b0;
     repeat (4) @(posedge clk_loop);
     reset_n = 1'b1;
     repeat (4) @(posedge clk_loop);
-    check("control_config se limpia con el reset", control_config == 8'h00);
+    check("control_config se limpia con el reset", control_config == 16'h0000);
     check("rx_command se limpia con el reset", rx_command == 8'h00);
 
     send_frame(OP_WRITE, REG_STREAM, 32'h00000005);

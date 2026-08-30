@@ -153,7 +153,7 @@ module boost (
   wire signed [31:0] ibat_ref_display;
 
   // Configuración del control, escrita por la interfaz gráfica vía UART.
-  wire        [ 7:0] control_config;
+  wire        [15:0] control_config;
 
   // Señales de adquisición de datos
   wire        [11:0] adc_channel_1;
@@ -225,6 +225,19 @@ reset_controller RESET_CONTROLLER_INST (
   // Subsistema de control
   //--------------------------------------------------------------------
 
+  // Ganancias del Super-Twisting, desde los registros 0x20-0x23 hasta acá. Encendido: el juego sin desacoplamiento.
+  wire signed [31:0] lambda_sc ;
+  wire signed [31:0] alpha_sc  ;
+  wire signed [31:0] lambda_bat;
+  wire signed [31:0] alpha_bat ;
+
+  // Y de vuelta: las que el control tiene efectivamente en uso, para que la
+  // interfaz pueda mirar la ley adaptiva mientras trabaja.
+  wire signed [31:0] lambda_sc_live ;
+  wire signed [31:0] alpha_sc_live  ;
+  wire signed [31:0] lambda_bat_live;
+  wire signed [31:0] alpha_bat_live ;
+
   // Este bloque encapsula toda la lógica de los lazos de control en cascada
   // y calcula los ciclos de trabajo finales para los PWM.
   control_subsystem CONTROL_SUBSYSTEM_INST (
@@ -232,6 +245,18 @@ reset_controller RESET_CONTROLLER_INST (
       .clk(loop_clk),
       .reset_n(reset_n),
       .control_config(control_config),
+
+      // Ganancias del Super-Twisting, registros 0x20-0x23
+      .lambda_sc (lambda_sc ),
+      .alpha_sc  (alpha_sc  ),
+      .lambda_bat(lambda_bat),
+      .alpha_bat (alpha_bat ),
+
+      // Las que quedan en uso, hacia los registros 0x24-0x27
+      .lambda_sc_live (lambda_sc_live ),
+      .alpha_sc_live  (alpha_sc_live  ),
+      .lambda_bat_live(lambda_bat_live),
+      .alpha_bat_live (alpha_bat_live ),
 
       // Entradas de señales medidas
       .i_sc (i_sc),
@@ -301,11 +326,26 @@ reset_controller RESET_CONTROLLER_INST (
       .adc_channel_4(adc_channel_4),
       .adc_channel_5(adc_channel_5),
 
+      // Llaves del PWM, para publicarlas en el registro de estado
+      .pwm_enable(SW[1:0]),
+
       // Salidas de referencias actualizadas
       .i_sc_ref (i_sc_ref),   // La salida actualiza el wire de la referencia
       .i_bat_ref(i_bat_ref),
       .v_sc_ref (v_sc_ref),
       .v_bus_ref(v_bus_ref),
+
+      // Ganancias del Super-Twisting decodificadas desde UART
+      .lambda_sc (lambda_sc ),
+      .alpha_sc  (alpha_sc  ),
+      .lambda_bat(lambda_bat),
+      .alpha_bat (alpha_bat ),
+
+      // Y las que el control tiene en uso, para publicarlas en 0x24-0x27
+      .lambda_sc_live (lambda_sc_live ),
+      .alpha_sc_live  (alpha_sc_live  ),
+      .lambda_bat_live(lambda_bat_live),
+      .alpha_bat_live (alpha_bat_live ),
 
       // Configuración del control decodificada desde UART
       .control_config(control_config)
@@ -344,7 +384,8 @@ reset_controller RESET_CONTROLLER_INST (
   // Los únicos LEDs en uso son LEDR[7:6], que indican si cada PWM está activo
   // y los maneja pwm_subsystem. El resto se fuerza a 0 de forma explícita en
   // vez de dejarse sin asignar. El heartbeat de loop_clk que llevaba LEDR[9]
-  // se retiró; heartbeat_divider queda en el repositorio por si hace falta.
+  // se retiró; heartbeat_divider queda en el repositorio por si hace falta,
+  // pero fuera del .qsf, para que no se compile en cada build sin instanciar.
   assign LEDR[9:8] = 2'b0;
   assign LEDR[5:0] = 6'b0;
 
