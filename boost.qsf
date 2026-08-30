@@ -329,6 +329,8 @@ set_global_assignment -name VERILOG_FILE src/rtl/communication/uart/uart_rx_deco
 set_global_assignment -name VERILOG_FILE src/rtl/communication/crc16.v
 set_global_assignment -name VERILOG_FILE src/rtl/communication/klv/klv_tx.v
 set_global_assignment -name VERILOG_FILE src/rtl/communication/klv/klv_packer.v
+set_global_assignment -name VERILOG_FILE src/rtl/communication/klv/telemetry_planner.v
+set_global_assignment -name VERILOG_FILE src/rtl/communication/klv/telemetry_sequencer.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/display_subsystem.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/seg7_decoder.v
 set_global_assignment -name VERILOG_FILE src/rtl/peripherals/display/mux_display.v

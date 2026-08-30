@@ -138,11 +138,11 @@ module tb_crc16 ();
     check("AA 01 13 01 80 00 00 -> 0x0C95", crc == 16'h0C95);
 
     // La respuesta al primer vector, con la cabecera KLV incluida.
-    feed(1'b1, 8'hFF); feed(1'b0, 8'h8A); feed(1'b0, 8'h01);
+    feed(1'b1, 8'hFF); feed(1'b0, 8'h4A); feed(1'b0, 8'h01);
     feed(1'b0, 8'h00); feed(1'b0, 8'h00); feed(1'b0, 8'h00);
     feed(1'b0, 8'h00); feed(1'b0, 8'h00); feed(1'b0, 8'h00);
     feed(1'b0, 8'h04);
-    check("FF 8A 01 00 00 00 00 00 00 04 -> 0x9D9A", crc == 16'h9D9A);
+    check("FF 4A 01 00 00 00 00 00 00 04 -> 0x98CA", crc == 16'h98CA);
 
     //------------------------------------------------------------------
     // init sin dato deja el acumulador en 0xFFFF

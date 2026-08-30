@@ -23,6 +23,7 @@ vlog src/rtl/control/stc/s_bat.v
 vlog src/rtl/control/stc/s_sc.v
 vlog src/rtl/control/stc/s_current.v
 vlog src/rtl/control/stc/stc.v
+vlog src/rtl/control/stc/adaptive_law.v
 vlog src/rtl/control/stc/decoupling.v
 vlog src/rtl/control/feedforward/feedforward_voltage.v
 vlog src/rtl/control/duty_cycle_calculator.v
@@ -34,6 +35,8 @@ vlog src/rtl/communication/uart/uart_tx.v
 vlog src/rtl/communication/uart/uart_rx.v
 vlog src/rtl/communication/uart/uart_rx_decoder.v
 vlog src/rtl/communication/klv/klv_tx.v
+vlog src/rtl/communication/klv/telemetry_planner.v
+vlog src/rtl/communication/klv/telemetry_sequencer.v
 vlog src/rtl/communication/klv/klv_packer.v
 vlog src/rtl/communication/communication_subsystem.v
 

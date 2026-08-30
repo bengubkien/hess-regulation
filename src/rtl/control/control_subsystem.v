@@ -178,7 +178,22 @@ module control_subsystem (
     output signed [31:0] lambda_sc_live,
     output signed [31:0] alpha_sc_live,
     output signed [31:0] lambda_bat_live,
-    output signed [31:0] alpha_bat_live
+    output signed [31:0] alpha_bat_live,
+
+    // Las superficies de deslizamiento que cada Super-Twisting está mirando,
+    // sfix32_En20, para la telemetría. Es la única variable interna del
+    // control que no se puede reconstruir desde afuera: depende de qué
+    // superficie eligió control_config[8]/[9], y con la ley adaptiva encendida
+    // es además lo que decide hacia dónde van las ganancias.
+    //
+    // La numeración es la de la placa, no la del trabajo: s_1 es la del
+    // convertidor 1 (supercapacitor, el que manda a d_1), que dentro del
+    // generate se llama w_s2. Ver el comentario del desacoplamiento sobre por
+    // qué los dos números se cruzan.
+    //
+    // Sin rama STC salen en cero: no hay superficie que mirar.
+    output signed [31:0] s_1_live,
+    output signed [31:0] s_2_live
 );
 
   //----------- Wires Internos para interconectar los módulos -----------
@@ -501,6 +516,9 @@ module control_subsystem (
       assign lambda_bat_live = lambda_bat_eff;
       assign alpha_bat_live  = alpha_bat_eff ;
 
+      assign s_1_live = w_s2;  // convertidor 1, supercapacitor -> d_1
+      assign s_2_live = w_s1;  // convertidor 2, batería        -> d_2
+
     end else begin : g_pi_only
 
       // Sin rama STC: el ciclo de trabajo viene siempre de los PI de corriente.
@@ -513,6 +531,9 @@ module control_subsystem (
       assign alpha_sc_live   = alpha_sc  ;
       assign lambda_bat_live = lambda_bat;
       assign alpha_bat_live  = alpha_bat ;
+
+      assign s_1_live = 32'sd0;
+      assign s_2_live = 32'sd0;
 
     end
   endgenerate

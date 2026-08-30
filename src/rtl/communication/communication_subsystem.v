@@ -62,6 +62,8 @@
 //
 // @portgroup Datos desde el sistema (para empaquetar y enviar)
 // @port      adc_channel_1 a adc_channel_5  - Entrada, Datos crudos del ADC para enviar.
+// @port      s_1_live, s_2_live             - Entrada, Superficies de deslizamiento, sfix32_En20.
+// @port      d_1, d_2                       - Entrada, Ciclos de trabajo, ufix12.
 // @port      pwm_enable        - Entrada, Llaves físicas de habilitación del PWM (SW[1:0]). Sólo se
 //                                         publican en el registro de estado 0x70, para que la interfaz
 //                                         pueda ver si hay etapas conmutando. No intervienen acá.
@@ -92,6 +94,14 @@ module communication_subsystem (
     input [11:0] adc_channel_3,
     input [11:0] adc_channel_4,
     input [11:0] adc_channel_5,
+
+    // Variables internas del control, para la telemetría seleccionable.
+    // Vienen del dominio del lazo, que es donde corre el secuenciador, así que
+    // no cruzan nada.
+    input signed [31:0] s_1_live,
+    input signed [31:0] s_2_live,
+    input        [11:0] d_1,
+    input        [11:0] d_2,
 
     // Estado de la placa (para el registro 0x70)
     input [ 1:0] pwm_enable,
@@ -127,8 +137,16 @@ module communication_subsystem (
   wire rxDV;
   wire init_tx;
   wire bytes_sent;
-  wire [7:0] Rx_command;
+  wire        telem_run;
+  wire [12:0] telem_sel;
   wire [95:0] wr_stream_klv;
+
+  // Del secuenciador al empaquetador: un pedazo de fila por vez.
+  wire [95:0] chunk_packet;
+  wire [ 7:0] chunk_len;
+  wire        chunk_valid;
+  wire        chunk_take;
+  wire [15:0] telem_drops;
   wire [7:0] klv_len;
   wire uart_tx_active;
   wire uart_tx_done;
@@ -163,7 +181,9 @@ module communication_subsystem (
       .received_byte(rd_data),
       .resp_ack(resp_ack),
       .pwm_enable(pwm_enable),
-      .rx_command(Rx_command),
+      .telem_drops(telem_drops),
+      .telem_run(telem_run),
+      .telem_sel(telem_sel),
       .resp_packet(resp_packet),
       .resp_req(resp_req),
       .control_config(control_config),
@@ -181,29 +201,58 @@ module communication_subsystem (
       .alpha_bat_live(alpha_bat_live)
   );
 
+  // Secuenciador de telemetría: congela las señales seleccionadas en un
+  // instante del lazo y las entrega de a un paquete.
+  //
+  // El orden de los canales del ADC lo fija acquisition_subsystem:
+  // 1=i_sc, 2=v_bus, 3=i_bat, 4=v_sc, 5=v_bat (igual que en
+  // processing_subsystem).
+  //
+  // Los canales del ADC son de 12 bits y los puertos del secuenciador de 16:
+  // la extensión con ceros se hace explícita. Sin ella los cuatro bits altos
+  // de cada muestra quedan sin conectar (z en simulación, atados a masa por el
+  // sintetizador). Lo mismo con los ciclos de trabajo.
+  telemetry_sequencer TELEMETRY_SEQ_INST (
+      .clk(loop_clk),
+      .reset_n(enable),
+      .enable(telem_run),
+      .sel(telem_sel),
+      .take(chunk_take),
+
+      .s_1({s_1_live}),
+      .s_2({s_2_live}),
+      .i_sc({4'b0, adc_channel_1}),
+      .alpha_1(alpha_sc_live),
+      .lambda_1(lambda_sc_live),
+      .i_bat({4'b0, adc_channel_3}),
+      .alpha_2(alpha_bat_live),
+      .lambda_2(lambda_bat_live),
+      .v_bus({4'b0, adc_channel_2}),
+      .v_sc({4'b0, adc_channel_4}),
+      .v_bat({4'b0, adc_channel_5}),
+      .d_1({4'b0, d_1}),
+      .d_2({4'b0, d_2}),
+
+      .chunk_packet(chunk_packet),
+      .chunk_len(chunk_len),
+      .chunk_valid(chunk_valid),
+      .div(),
+      .drops(telem_drops)
+  );
+
   // Empaquetador de datos en formato KLV para transmisión
   klv_packer KLV_PACKER_INST (
       .clk(loop_clk),
       .reset_n(enable),
-      .data_command(Rx_command),
+      .telem_run(telem_run),
       .pack_trigger(bytes_sent),
       .resp_req(resp_req),
       .resp_packet(resp_packet),
       .resp_ack(resp_ack),
-      // El orden de los canales del ADC lo fija acquisition_subsystem:
-      // 1=i_sc, 2=v_bus, 3=i_bat, 4=v_sc, 5=v_bat (igual que en
-      // processing_subsystem).
-      // Los canales del ADC son de 12 bits y los puertos de datos del
-      // empaquetador de 16: la extension con ceros se hace explicita. Sin
-      // ella los cuatro bits altos de cada muestra quedan sin conectar
-      // (z en simulacion, atados a masa por el sintetizador).
-      .i_sc({4'b0, adc_channel_1}),
-      .v_bus({4'b0, adc_channel_2}),
-      .i_bat({4'b0, adc_channel_3}),
-      .v_sc({4'b0, adc_channel_4}),
-      .v_bat({4'b0, adc_channel_5}),
-      // Las referencias ya no entran acá: leerlas es una lectura de registro
-      // (0x10 a 0x13) que contesta el decodificador desde su propio banco.
+      .chunk_packet(chunk_packet),
+      .chunk_len(chunk_len),
+      .chunk_valid(chunk_valid),
+      .chunk_take(chunk_take),
       .klv_packet(wr_stream_klv),
       .klv_packet_len(klv_len),
       .send_trigger(init_tx)

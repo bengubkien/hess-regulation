@@ -1,8 +1,8 @@
 //======================================================================
 //
 // @file       klv_packer.v
-// @brief      Empaqueta las mediciones del sistema y las respuestas del banco
-//             de registros en formato KLV (Key-Length-Value).
+// @brief      Elige qué paquete KLV sale por la UART: la respuesta del banco
+//             de registros o el próximo pedazo de una fila de telemetría.
 //
 // @author
 // @date       2024-05-21
@@ -12,7 +12,7 @@
 
 //======================================================================
 // @module    klv_packer
-// @brief     Empaquetador de datos en formato KLV (Key-Length-Value).
+// @brief     Árbitro de paquetes KLV.
 //
 // @details
 // Este módulo arma el paquete que sale por la UART. Se dispara con
@@ -23,14 +23,39 @@
 // La estructura del paquete KLV es la siguiente:
 // - Byte 0: Cabecera Fija (`0xFF`).
 // - Byte 1: Clave (Key) y Longitud (Length).
-//   - `[7:4]`: La clave, que corresponde al comando que generó el paquete.
+//   - `[7:4]`: La clave.
 //   - `[3:0]`: La longitud en bytes del campo de datos (Value).
-//  - Bytes 2 a N: Valor. Los datos de las variables solicitadas.
+// - Bytes 2 a N: Valor.
 //
-// El campo de longitud es de 4 bits, de modo que el valor no puede superar los
-// 15 bytes. Los dos paquetes más largos ocupan los 12 bytes completos del
-// registro: el del comando 7 (todas las mediciones, cinco muestras de 16 bits)
-// y el de la clave 8 (la respuesta del banco de registros).
+// El campo de longitud es de 4 bits y el camino interno es de 96 bits, de modo
+// que un paquete no puede pasar de doce bytes: dos de cabecera y diez de
+// datos.
+//
+//----------------------------------------------------------------------
+// Las claves
+//----------------------------------------------------------------------
+//   0-3    los pedazos de una fila de telemetría, en orden: el paquete k va
+//          con la clave k. La clave *es* el número de pedazo, así que el
+//          primer paquete de cada fila va con la clave 0 y el anfitrión
+//          resincroniza sobre ella. Qué señales y qué anchos lleva adentro lo
+//          sabe por la máscara que él mismo mandó, y por eso el valor no
+//          lleva identificadores, ni número de muestra, ni sello de tiempo, ni
+//          CRC: son datos crudos y nada más.
+//
+//          Cuatro alcanzan. Con el orden canónico de `telemetry_planner`,
+//          ninguna de las 8191 selecciones posibles necesita un quinto
+//          paquete.
+//
+//   4      la respuesta del banco de registros. Lleva CRC propio porque
+//          también es información de control.
+//
+//   5-15   libres. Acá vivían ocho paquetes fijos, uno por combinación de
+//          señales — i_sc sola, i_bat sola, el par i_sc+v_bus, "todas" — que
+//          es lo que había antes de que se pudiera pedir un conjunto
+//          cualquiera. Con la máscara del registro 0x02 todas esas
+//          combinaciones son selecciones, así que las claves fijas eran una
+//          segunda forma de decir lo mismo, con un caso de este `case` cada
+//          una.
 //
 // Hay dos fuentes de paquetes y la respuesta tiene prioridad:
 //
@@ -40,8 +65,9 @@
 //    `resp_ack`. Es un handshake de cuatro fases, así que una respuesta se
 //    manda exactamente una vez aunque el disparo se repita.
 //
-// 2. `data_command` — el modo de transmisión, registro 0x01 del banco. En 0 no
-//    se manda telemetría.
+// 2. `chunk_valid` — el secuenciador tiene un pedazo de fila esperando. Se
+//    toma con `chunk_take`, un pulso de un ciclo que le dice que avance al
+//    siguiente.
 //
 // La prioridad es la que corresponde: la telemetría se repite miles de veces
 // por segundo y perder un paquete no cuesta nada, mientras que una respuesta
@@ -50,32 +76,25 @@
 // Prioridad no quiere decir que salga primero. `command_case` se lee un ciclo
 // más tarde de lo que se escribe — así estaba escrito el módulo y la
 // telemetría depende de ello — de modo que entre que el pedido cruza de
-// dominio y que la respuesta sale caben uno o dos paquetes de telemetría. La
-// lectura de referencias que esto reemplazó tenía el mismo retardo. A 7.700
-// paquetes por segundo son unos 130 us, y ninguna de las dos direcciones del
-// enlace depende de que sea menos.
+// dominio y que la respuesta sale caben uno o dos paquetes de telemetría.
 //
 // Lo que sí está garantizado es que una respuesta nunca parte un paquete de
 // telemetría por la mitad: acá sólo se elige qué armar, y sólo cuando el
-// transmisor ya está libre.
-//
-// Las lecturas de referencia que antes viajaban en las claves 12 a 15
-// desaparecieron: ahora son lecturas de registro (0x10 a 0x13) y se contestan
-// por la clave 8, como cualquier otra. Una sola convención de direccionamiento
-// en vez de dos.
+// transmisor ya está libre. `klv_tx` además copia el paquete y su largo a
+// registros propios al arrancar, así que ni siquiera un cambio de `chunk_packet`
+// a mitad de camino puede corromper lo que ya está saliendo.
 //
 // @port      clk            - Entrada,  1-bit, Reloj del sistema (lazo de control).
 // @port      reset_n        - Entrada,  1-bit, Reset síncrono activo en bajo.
-// @port      data_command   - Entrada,  8-bit, Modo de transmisión desde el decodificador.
+// @port      telem_run      - Entrada,  1-bit, Telemetría habilitada (registro 0x01).
 // @port      pack_trigger   - Entrada,  1-bit, Transmisor libre: habilita armar un paquete.
 // @port      resp_req       - Entrada,  1-bit, Hay una respuesta lista (dominio clk_50).
 // @port      resp_packet    - Entrada, 96-bit, La respuesta completa, CRC incluido.
 // @port      resp_ack       - Salida ,  1-bit, La respuesta fue tomada (dominio clk).
-// @port      i_sc           - Entrada, 16-bit, Dato de la corriente de los SC a empaquetar.
-// @port      v_bus          - Entrada, 16-bit, Dato de la tensión del bus a empaquetar.
-// @port      i_bat          - Entrada, 16-bit, Dato de la corriente de LFP a empaquetar.
-// @port      v_sc           - Entrada, 16-bit, Dato de la tensión de los SC a empaquetar.
-// @port      v_bat          - Entrada, 16-bit, Dato de la tensión de la LFP a empaquetar.
+// @port      chunk_packet   - Entrada, 96-bit, El pedazo de fila ofrecido por el secuenciador.
+// @port      chunk_len      - Entrada,  8-bit, Su largo total en bytes.
+// @port      chunk_valid    - Entrada,  1-bit, Hay un pedazo esperando.
+// @port      chunk_take     - Salida ,  1-bit, Pulso: el pedazo fue tomado.
 // @port      klv_packet     - Salida,  96-bit, Salida paralela del paquete KLV completo.
 // @port      klv_packet_len - Salida,   8-bit, Longitud total en bytes del paquete KLV generado.
 // @port      send_trigger   - Salida,   1-bit, Pulso para iniciar la transmisión en `klv_tx`.
@@ -85,63 +104,35 @@
 module klv_packer (
     input                 clk           ,
     input                 reset_n       ,
-    input      [7     :0] data_command  ,
+    input                 telem_run     ,
     input                 pack_trigger  ,
     input                 resp_req      ,
     input      [12*8-1:0] resp_packet   ,
     output reg            resp_ack      ,
-    input      [2*8-1 :0] i_sc          ,
-    input      [2*8-1 :0] v_bus         ,
-    input      [2*8-1 :0] i_bat         ,
-    input      [2*8-1 :0] v_sc          ,
-    input      [2*8-1 :0] v_bat         ,
+    input      [12*8-1:0] chunk_packet  ,
+    input      [7     :0] chunk_len     ,
+    input                 chunk_valid   ,
+    output reg            chunk_take    ,
 
     output     [12*8-1:0] klv_packet    ,
     output     [7     :0] klv_packet_len,
     output reg            send_trigger
 );
   //------------------------------------------------------------------
-  // Definición de los comandos (claves KLV)
+  // Selector interno
   //------------------------------------------------------------------
-  localparam IDLE           = 8'h00;  // 0: Sin operación
-  localparam KLV_i_sc       = 8'h01;  // 1: Enviar i_sc
-  localparam KLV_i_bat      = 8'h02;  // 2: Enviar i_bat
-  localparam KLV_v_bus      = 8'h03;  // 3: Enviar v_bus
-  localparam KLV_v_sc       = 8'h04;  // 4: Enviar v_sc
-  localparam KLV_i_sc_v_bus = 8'h05;  // 5: Enviar i_sc y v_bus
-  localparam KLV_i_bat_v_sc = 8'h06;  // 6: Enviar i_bat y v_sc
-  localparam KLV_all        = 8'h07;  // 7: Enviar todas las mediciones
-
-  // Selector interno de la respuesta del banco de registros. No es un modo de
-  // transmisión: `data_command` nunca puede valer 8, porque el registro 0x01
-  // rechaza cualquier valor mayor que 7.
-  localparam KLV_response   = 8'h08;
+  // No son claves KLV ni valores de ningún registro: sólo nombran qué se está
+  // por armar.
+  localparam [1:0] SRC_IDLE      = 2'd0;
+  localparam [1:0] SRC_TELEMETRY = 2'd1;
+  localparam [1:0] SRC_RESPONSE  = 2'd2;
 
   //------------------------------------------------------------------
   // Registros y señales internas
   //------------------------------------------------------------------
-  reg  [ 7:0] command_case = IDLE;  // Almacena el comando a procesar
-  reg  [ 7:0] klv_packet_len_r  ;  // Registro interno para la longitud del paquete
-  // El paquete más largo es el de KLV_all y el de la respuesta: cabecera +
-  // clave/longitud + diez bytes de datos = 12 bytes. Los paquetes más cortos
-  // se rellenan con ceros hasta completar este ancho; el relleno se escribe
-  // como un literal dimensionado (p. ej. 64'd0) en vez de una lista de bytes
-  // sueltos, para que el ancho de cada concatenación sea evidente y no dependa
-  // de contar líneas.
-  reg  [95:0] klv_packet_r      ;  // Registro interno para el paquete de datos
-
-  // Wires intermedios para pasar las entradas a la lógica de empaquetado.
-  wire [15:0] i_sc_wr ;
-  wire [15:0] v_bus_wr;
-  wire [15:0] i_bat_wr;
-  wire [15:0] v_sc_wr ;
-  wire [15:0] v_bat_wr;
-
-  assign i_sc_wr  = i_sc ;
-  assign v_bus_wr = v_bus;
-  assign i_bat_wr = i_bat;
-  assign v_sc_wr  = v_sc ;
-  assign v_bat_wr = v_bat;
+  reg  [ 1:0] command_case = SRC_IDLE;  // Qué fuente se eligió
+  reg  [ 7:0] klv_packet_len_r       ;  // Registro interno para la longitud
+  reg  [95:0] klv_packet_r           ;  // Registro interno para el paquete
 
   //------------------------------------------------------------------
   // Pedido de respuesta, cruzado desde el dominio de clk_50
@@ -173,71 +164,45 @@ module klv_packer (
   //------------------------------------------------------------------
   // Lógica principal de empaquetado KLV
   //------------------------------------------------------------------
-  // Este bloque síncrono se activa con `pack_trigger` y construye el paquete
-  // KLV en un solo ciclo de reloj basado en el comando de entrada.
-
   always @(posedge clk) begin
     if (!reset_n) begin
-      command_case <= IDLE;
-      send_trigger <= 1'b0;
-      resp_ack     <= 1'b0;
+      command_case <= SRC_IDLE;
+      send_trigger <= 1'b0    ;
+      resp_ack     <= 1'b0    ;
+      chunk_take   <= 1'b0    ;
     end else begin
       send_trigger <= 1'b0;
+      chunk_take   <= 1'b0;
 
       // Cierre del handshake: el acuse se retira cuando el decodificador ya
       // retiró su pedido.
       if (!req_sync) resp_ack <= 1'b0;
 
       if (pack_trigger == 1) begin
-        if (resp_pending) begin
-          command_case <= KLV_response;
-        end else begin
-          command_case <= data_command;
-        end
+        if (resp_pending)   command_case <= SRC_RESPONSE ;
+        else if (telem_run) command_case <= SRC_TELEMETRY;
+        else                command_case <= SRC_IDLE     ;
+
         case (command_case)
-          IDLE: begin
+          SRC_IDLE: begin
             klv_packet_len_r <= 8'b0;
             send_trigger     <= 1'b0;
           end
-          KLV_i_sc: begin
-            klv_packet_len_r <= 8'd4;
-            klv_packet_r     <= {8'b1111_1111, 8'b0001_0010, i_sc_wr, 64'd0};
-            send_trigger     <= 1'b1;
+
+          // El secuenciador puede no tener nada listo: entre una fila y la
+          // siguiente pasan decenas de ciclos del lazo. Entonces no se arma
+          // nada y se vuelve a mirar en el ciclo que viene, que es gratis
+          // porque `pack_trigger` sigue en alto mientras el transmisor esté
+          // libre.
+          SRC_TELEMETRY: begin
+            if (chunk_valid) begin
+              klv_packet_len_r <= chunk_len   ;
+              klv_packet_r     <= chunk_packet;
+              send_trigger     <= 1'b1        ;
+              chunk_take       <= 1'b1        ;
+            end
           end
-          KLV_i_bat: begin
-            klv_packet_len_r <= 8'd4;
-            klv_packet_r     <= {8'b1111_1111, 8'b0010_0010, i_bat_wr, 64'd0};
-            send_trigger     <= 1'b1;
-          end
-          KLV_v_bus: begin
-            klv_packet_len_r <= 8'd4;
-            klv_packet_r     <= {8'b1111_1111, 8'b0011_0010, v_bus_wr, 64'd0};
-            send_trigger     <= 1'b1;
-          end
-          KLV_v_sc: begin
-            klv_packet_len_r <= 8'd4;
-            klv_packet_r     <= {8'b1111_1111, 8'b0100_0010, v_sc_wr, 64'd0};
-            send_trigger     <= 1'b1;
-          end
-          KLV_i_sc_v_bus: begin
-            klv_packet_len_r <= 8'd6;
-            klv_packet_r     <= {8'b1111_1111, 8'b0101_0100, i_sc_wr, v_bus_wr, 48'd0};
-            send_trigger     <= 1'b1;
-          end
-          KLV_i_bat_v_sc: begin
-            klv_packet_len_r <= 8'd6;
-            klv_packet_r     <= {8'b1111_1111, 8'b0110_0100, i_bat_wr, v_sc_wr, 48'd0};
-            send_trigger     <= 1'b1;
-          end
-          // Cinco muestras de 16 bits, sin relleno. v_bat va al final, de modo
-          // que los ocho primeros bytes de datos son idénticos a los que
-          // enviaba la versión de cuatro señales.
-          KLV_all: begin
-            klv_packet_len_r <= 8'd12;
-            klv_packet_r     <= {8'b1111_1111, 8'b0111_1010,
-                                 i_sc_wr, i_bat_wr, v_bus_wr, v_sc_wr, v_bat_wr};
-            send_trigger     <= 1'b1;
-          end
+
           // La respuesta del banco de registros viene armada de punta a punta,
           // cabecera y CRC incluidos. Acá sólo se copia y se acusa.
           //
@@ -249,23 +214,24 @@ module klv_packer (
           //
           //   - `resp_ack` como guarda cubre la vuelta inmediata, la del ciclo
           //     siguiente.
-          //   - Devolver `command_case` a `data_command` cubre la vuelta
+          //   - Devolver `command_case` a la telemetría cubre la vuelta
           //     lejana, que es la que importa: `pack_trigger` se queda en bajo
-          //     los ~130 us que tarda el paquete en salir, así que
-          //     `command_case` no se actualiza en todo ese rato. El acuse, en
-          //     cambio, se retira en unos 12 us, cuando el decodificador ve el
-          //     handshake cerrado. Al liberarse el transmisor la guarda ya no
-          //     está y esta rama volvería a dispararse con la respuesta vieja.
-          KLV_response: begin
+          //     mientras el paquete sale, así que `command_case` no se
+          //     actualiza en todo ese rato. El acuse, en cambio, se retira en
+          //     unos 12 us, cuando el decodificador ve el handshake cerrado.
+          //     Al liberarse el transmisor la guarda ya no está y esta rama
+          //     volvería a dispararse con la respuesta vieja.
+          SRC_RESPONSE: begin
             if (!resp_ack) begin
               klv_packet_len_r <= 8'd12      ;
               klv_packet_r     <= resp_packet;
               send_trigger     <= 1'b1       ;
               resp_ack         <= 1'b1       ;
             end
-            command_case <= data_command;
+            command_case <= telem_run ? SRC_TELEMETRY : SRC_IDLE;
           end
-          default: command_case <= IDLE;
+
+          default: command_case <= SRC_IDLE;
         endcase
       end
     end
