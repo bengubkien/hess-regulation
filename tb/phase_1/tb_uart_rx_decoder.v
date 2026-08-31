@@ -26,7 +26,7 @@
 //
 // El CRC lo calcula el propio testbench con una función escrita acá, no con
 // el módulo que está probando. Los vectores fijos de más abajo son los mismos
-// que están en `hess-gui/interfaz/serial_protocol/framing.py`, de modo que
+// que están en `hess-gui/gui/serial_protocol/framing.py`, de modo que
 // hay tres implementaciones que tienen que coincidir: la de Python, la de
 // este archivo y la del RTL.
 //

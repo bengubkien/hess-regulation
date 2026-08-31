@@ -185,7 +185,7 @@ module tb_telemetry_planner;
     //------------------------------------------------------------------
     // Casos con nombre, los que la interfaz muestra
     //------------------------------------------------------------------
-    // Los mismos números aparecen en interfaz/serial_protocol/telemetry.py y
+    // Los mismos números aparecen en gui/serial_protocol/telemetry.py y
     // en sus tests. Si una de las dos partes cambia, esta lista deja de
     // coincidir y algo falla ruidosamente en vez de correr el eje temporal.
     sel = 13'b0; #1;

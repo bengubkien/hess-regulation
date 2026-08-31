@@ -14,7 +14,7 @@
 //
 // @details
 // Los vectores son los mismos que están en
-// `hess-gui/interfaz/serial_protocol/framing.py`, en CRC_VECTORS. Esa
+// `hess-gui/gui/serial_protocol/framing.py`, en CRC_VECTORS. Esa
 // duplicación es a propósito: es lo único que mantiene atadas las dos
 // implementaciones mientras no haya un documento de protocolo compartido. Si
 // una de las dos cambia, una de las dos suites falla.

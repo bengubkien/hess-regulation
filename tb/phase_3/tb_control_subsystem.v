@@ -26,7 +26,7 @@
 //    El bit [6] manejaba la acción integral del PI de corriente de batería;
 //    esa habilitación se eliminó y el bit quedó sin uso.
 //
-// La corrida en modo STC vuelve a ejecutarse: ver RUN_STC_SIM más abajo.
+// La corrida en modo STC se ejecuta siempre: la rama está siempre elaborada.
 //
 //======================================================================
 `timescale 1 ns / 1 ns
@@ -38,11 +38,6 @@ module tb_control_subsystem ();
   //--------------------------------------------------------------------
   parameter CLK_PERIOD = 4000; // 4 us
   parameter Q20 = 1 << 20;
-
-  // Debe seguir a control_subsystem.USE_STC. Con la rama STC fuera del diseño
-  // la segunda corrida mediría los PI y etiquetaría el resultado como STC, así
-  // que se saltea entera y no se regenera su archivo de datos.
-  localparam RUN_STC_SIM = 1;
 
   // Con 1, la corrida STC usa el desacoplamiento difeomórfico
   // (control_config[10]) y las ganancias del trabajo publicado divididas por
@@ -234,8 +229,8 @@ module tb_control_subsystem ();
   always @(posedge clk) begin
     if (reset_n) begin
       // Exportar todas las señales de control relevantes directamente de los nodos internos
-      // Las superficies de deslizamiento siguen sin registrarse. Con USE_STC = 1
-      // la ruta DUT.g_stc.w_s1/w_s2 vuelve a existir, así que ya se podrían
+      // Las superficies de deslizamiento siguen sin registrarse. La ruta
+      // DUT.w_s1/w_s2 existe, así que ya se podrían
       // sacar; agregarlas cambia las columnas del CSV y obliga a tocar
       // plot_controller_results.m, y eso es trabajo aparte.
       $fdisplay(log_file, "%t,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
@@ -314,91 +309,84 @@ module tb_control_subsystem ();
     $display(">>> FINALIZADA SIMULACIÓN PI");
 
     //------------------------------------------------------------------
-    // SIMULACIÓN 2: MODO STC (ver RUN_STC_SIM)
+    // SIMULACIÓN 2: MODO STC
     //------------------------------------------------------------------
-    if (RUN_STC_SIM) begin
-      //------------------------------------------------------------------
-      // RESET COMPLETO PARA SIGUIENTE SIMULACIÓN
-      //------------------------------------------------------------------
-      reset_n = 1'b0;
-      repeat (500) @(posedge clk);
+    //------------------------------------------------------------------
+    // RESET COMPLETO PARA SIGUIENTE SIMULACIÓN
+    //------------------------------------------------------------------
+    reset_n = 1'b0;
+    repeat (500) @(posedge clk);
 
-      //------------------------------------------------------------------
-      // SIMULACIÓN 2: MODO STC
-      //------------------------------------------------------------------
-      log_file = $fopen("scripts/matlab/data/tb_control_subsystem_data_stc.txt", "w");
-      $fdisplay(log_file, "time,v_bus_ref,v_bus,i_sc_ref,i_sc,d1,v_sc_ref,v_sc,i_bat_ref,i_bat,d2");
+    //------------------------------------------------------------------
+    // SIMULACIÓN 2: MODO STC
+    //------------------------------------------------------------------
+    log_file = $fopen("scripts/matlab/data/tb_control_subsystem_data_stc.txt", "w");
+    $fdisplay(log_file, "time,v_bus_ref,v_bus,i_sc_ref,i_sc,d1,v_sc_ref,v_sc,i_bat_ref,i_bat,d2");
 
-      $display(">>> INICIANDO SIMULACIÓN EN MODO STC");
-      v_bus_ref = 48 * Q20; 
-      v_sc_ref  = 32'h1800000;
-      i_sc_ref  = 32'd0;
-      i_bat_ref_target = 32'd0;
-      repeat (100) @(posedge clk);
+    $display(">>> INICIANDO SIMULACIÓN EN MODO STC");
+    v_bus_ref = 48 * Q20; 
+    v_sc_ref  = 32'h1800000;
+    i_sc_ref  = 32'd0;
+    i_bat_ref_target = 32'd0;
+    repeat (100) @(posedge clk);
 
-      reset_n = 1'b1;
-      // Bits 8 y 9 encendidos: superficies cruzadas. Es lo que corresponde
-      // acá, porque este banco cierra el bus con los dos convertidores y las
-      // superficies de corriente pura no regulan el bus: con ellas la carga
-      // de potencia constante lo dispara y lo que se mediría es eso.
-      // El paso 1, con corriente pura y un solo convertidor, se mide en
-      // tb_stc_current.
-      // Bit 10: desacoplamiento, según USE_DECOUPLING. En modo desacoplado se
-      // enciende también la prealimentación (bit 3): el desacoplamiento
-      // entrega una corrección alrededor del ciclo de trabajo de equilibrio, y
-      // en Simulink ese equilibrio lo pone la etapa "Control nominal", que en
-      // el RTL no existe y cuyo pariente más cercano es feedforward_voltage.
-      // Bits 4 y 5: ley adaptiva por convertidor, según USE_ADAPTIVE.
-      control_config = (USE_DECOUPLING ? 16'b0000_0111_1000_0011
-                                       : 16'b0000_0011_1000_0011)
-                     | (USE_ADAPTIVE   ? 16'b0000_0000_0011_0000
-                                       : 16'b0000_0000_0000_0000);
+    reset_n = 1'b1;
+    // Bits 8 y 9 encendidos: superficies cruzadas. Es lo que corresponde
+    // acá, porque este banco cierra el bus con los dos convertidores y las
+    // superficies de corriente pura no regulan el bus: con ellas la carga
+    // de potencia constante lo dispara y lo que se mediría es eso.
+    // El paso 1, con corriente pura y un solo convertidor, se mide en
+    // tb_stc_current.
+    // Bit 10: desacoplamiento, según USE_DECOUPLING. En modo desacoplado se
+    // enciende también la prealimentación (bit 3): el desacoplamiento
+    // entrega una corrección alrededor del ciclo de trabajo de equilibrio, y
+    // en Simulink ese equilibrio lo pone la etapa "Control nominal", que en
+    // el RTL no existe y cuyo pariente más cercano es feedforward_voltage.
+    // Bits 4 y 5: ley adaptiva por convertidor, según USE_ADAPTIVE.
+    control_config = (USE_DECOUPLING ? 16'b0000_0111_1000_0011
+                                     : 16'b0000_0011_1000_0011)
+                   | (USE_ADAPTIVE   ? 16'b0000_0000_0011_0000
+                                     : 16'b0000_0000_0000_0000);
 
-      // Escenario de prueba completo
-      $display("  [STC: 0ms]   Carga base = 150W");
-      i_bat_ref_target = 32'h640000; load_power_W = 150;    
-      repeat (65000) @(posedge clk); // 325ms
+    // Escenario de prueba completo
+    $display("  [STC: 0ms]   Carga base = 150W");
+    i_bat_ref_target = 32'h640000; load_power_W = 150;    
+    repeat (65000) @(posedge clk); // 325ms
 
-      $display("  [STC: 325ms] Pulso 1: +250W (total 400W)");
-      i_bat_ref_target = 32'h10AAB2A; load_power_W = 400;   
-      repeat (1000) @(posedge clk);  // 5ms pulse
-    
-      $display("  [STC: 330ms] Retorno a base: 150W");
-      i_bat_ref_target = 32'h640000; load_power_W = 150;
-      repeat (19000) @(posedge clk); // 425ms total
+    $display("  [STC: 325ms] Pulso 1: +250W (total 400W)");
+    i_bat_ref_target = 32'h10AAB2A; load_power_W = 400;   
+    repeat (1000) @(posedge clk);  // 5ms pulse
+  
+    $display("  [STC: 330ms] Retorno a base: 150W");
+    i_bat_ref_target = 32'h640000; load_power_W = 150;
+    repeat (19000) @(posedge clk); // 425ms total
 
-      $display("  [STC: 425ms] Pulso 2: -50W (total 100W)");
-      i_bat_ref_target = 32'h42AAA8; load_power_W = 100;
-      repeat (1000) @(posedge clk); 
+    $display("  [STC: 425ms] Pulso 2: -50W (total 100W)");
+    i_bat_ref_target = 32'h42AAA8; load_power_W = 100;
+    repeat (1000) @(posedge clk); 
 
-      $display("  [STC: 430ms] Retorno a base: 150W");
-      i_bat_ref_target = 32'h640000; load_power_W = 150;
-      repeat (9000) @(posedge clk); 
+    $display("  [STC: 430ms] Retorno a base: 150W");
+    i_bat_ref_target = 32'h640000; load_power_W = 150;
+    repeat (9000) @(posedge clk); 
 
-      $display("  [STC: 475ms] Pulso 3: +350W (total 500W)");
-      i_bat_ref_target = 32'h14D5500; load_power_W = 500;
-      repeat (1000) @(posedge clk); 
+    $display("  [STC: 475ms] Pulso 3: +350W (total 500W)");
+    i_bat_ref_target = 32'h14D5500; load_power_W = 500;
+    repeat (1000) @(posedge clk); 
 
-      $display("  [STC: 480ms] Retorno a base: 150W");
-      i_bat_ref_target = 32'h640000; load_power_W = 150;
-      repeat (9000) @(posedge clk); 
+    $display("  [STC: 480ms] Retorno a base: 150W");
+    i_bat_ref_target = 32'h640000; load_power_W = 150;
+    repeat (9000) @(posedge clk); 
 
-      $display("  [STC: 525ms] Pulso 4: -200W (total -50W)");
-      i_bat_ref_target = -32'h215540; load_power_W = -50;
-      repeat (1000) @(posedge clk); 
+    $display("  [STC: 525ms] Pulso 4: -200W (total -50W)");
+    i_bat_ref_target = -32'h215540; load_power_W = -50;
+    repeat (1000) @(posedge clk); 
 
-      $display("  [STC: 530ms] Recuperación final: 150W");
-      i_bat_ref_target = 32'h640000; load_power_W = 150;
-      repeat (44000) @(posedge clk); // Hasta 750ms total
+    $display("  [STC: 530ms] Recuperación final: 150W");
+    i_bat_ref_target = 32'h640000; load_power_W = 150;
+    repeat (44000) @(posedge clk); // Hasta 750ms total
 
-      $fclose(log_file);
-      $display(">>> FINALIZADA SIMULACIÓN STC");
-    end else begin
-      $display(">>> SIMULACIÓN STC OMITIDA (RUN_STC_SIM = 0)");
-      $display("    La rama super-twisting está fuera del diseño (USE_STC = 0).");
-      $display("    tb_control_subsystem_data_stc.txt NO se regeneró: si quedó");
-      $display("    uno de una corrida anterior, está desactualizado.");
-    end
+    $fclose(log_file);
+    $display(">>> FINALIZADA SIMULACIÓN STC");
 
     $display("========================================");
     $display(" Fin de la simulación");
