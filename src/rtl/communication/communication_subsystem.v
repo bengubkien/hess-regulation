@@ -46,7 +46,7 @@
 //   placa -> PC    paquetes KLV como siempre. La telemetría son miles de
 //                  muestras por segundo y una corrupta es un pico en un
 //                  gráfico; el chequeo de rango y el de continuidad del
-//                  anfitrión alcanzan. La excepción es la clave 8, la
+//                  anfitrión alcanzan. La excepción es la clave 4, la
 //                  respuesta del banco de registros, que sí lleva CRC propio
 //                  porque también es información de control.
 //

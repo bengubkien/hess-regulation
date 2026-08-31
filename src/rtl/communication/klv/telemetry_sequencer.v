@@ -173,6 +173,11 @@ module telemetry_sequencer (
 
   always @(*) begin
     row_c = {(MAX_WORDS*16){1'b0}};
+    // Con valor de arranque: sin él `p` conserva el de la vuelta anterior en
+    // las señales no seleccionadas y Quartus infiere un latch. El resultado no
+    // cambia -- se escribe antes de cada lectura -- pero un latch en un bloque
+    // combinacional es una advertencia que hay que poder mirar y descartar.
+    p = 5'd0;
     for (i = 0; i < N_SIGNALS; i = i + 1) begin
       if (sel[i]) begin
         p = word_pos[5*i+:5];
@@ -200,6 +205,15 @@ module telemetry_sequencer (
   reg       busy = 1'b0;
   reg [2:0] k    = 3'd0;
 
+  // Flanco de arranque. El contador de filas perdidas se limpia acá y no
+  // cuando `enable` cae, porque el anfitrión lo lee justo después de parar:
+  // limpiarlo al parar hacía que leyera cero siempre, que es exactamente el
+  // caso que el contador existe para delatar.
+  reg  enable_q = 1'b0;
+  wire enable_rise;
+
+  assign enable_rise = enable & ~enable_q;
+
   // El paquete en curso es el último de la fila y el empaquetador acaba de
   // tomarlo: en este mismo ciclo el secuenciador queda libre, así que un tic
   // que caiga acá arranca una fila nueva en vez de contarse como perdida.
@@ -210,15 +224,24 @@ module telemetry_sequencer (
   assign free_now   = ~busy | last_taken                  ;
 
   always @(posedge clk) begin
-    if (!reset_n || !enable) begin
-      // Con la telemetría detenida todo vuelve a cero, contador de perdidas
-      // incluido: cada exportación empieza su cuenta de nuevo, si no el
-      // anfitrión leería al final la suma de todas las corridas anteriores.
+    enable_q <= enable;
+
+    if (!reset_n) begin
       busy    <=  1'b0;
       k       <=  3'd0;
       div_cnt <=  8'b0;
       drops   <= 16'b0;
+    end else if (!enable) begin
+      // Parada: se suelta la fila a medias y el divisor, pero el contador de
+      // filas perdidas se conserva. Es lo que el anfitrión viene a leer.
+      busy    <= 1'b0;
+      k       <= 3'd0;
+      div_cnt <= 8'b0;
     end else begin
+      // Cada corrida empieza su cuenta de cero. En este ciclo `busy` acaba de
+      // volver a cero, así que no hay ninguna pérdida que contar y la limpieza
+      // no puede pisar un incremento.
+      if (enable_rise) drops <= 16'b0;
       div_cnt <= tick ? 8'b0 : div_cnt + 8'd1;
 
       // Avance del paquete. Va antes que el tic a propósito: si los dos caen

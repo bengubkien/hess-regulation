@@ -51,7 +51,7 @@
 //
 // Toda trama válida produce una respuesta, que este módulo arma completa —
 // CRC propio incluido — y le entrega a klv_packer por resp_packet. Es un
-// paquete KLV de clave 8, que estaba libre:
+// paquete KLV de clave 4, justo encima de las de telemetría:
 //
 //     FF | 4A | OP | STATUS | ADDR_H | ADDR_L | V3 V2 V1 V0 | CRC_LO CRC_HI
 //
@@ -464,7 +464,22 @@ module uart_rx_decoder #(
   //
   // El sintetizador se queda sólo con la lógica de `div`; el resto del plan no
   // tiene carga en esta instancia.
-  wire [ 7:0] telem_div;
+  // Combinacional desde la máscara, y registrado antes de que lo vea el banco
+  // de registros.
+  //
+  // Sin ese registro la cadena entera del planificador -- trece etapas -- caía
+  // entre `Telem_sel` y `resp_value` dentro de un solo ciclo de clk_50, con el
+  // multiplexor de lectura del banco encima, y era el camino crítico de todo
+  // el diseño: terminó en -0.179 ns.
+  //
+  // Registrarlo no cuesta latencia útil. `Telem_sel` sólo cambia cuando el
+  // anfitrión escribe el 0x02, y la lectura del 0x03 llega en una trama
+  // aparte, unos 98 us más tarde: casi cinco mil ciclos de clk_50 para un
+  // valor que ya está listo en el siguiente.
+  wire [ 7:0] telem_div_c;
+  reg  [ 7:0] telem_div = 8'd0;
+
+  always @(posedge clk_50) telem_div <= telem_div_c;
 
   telemetry_planner PLANNER_RO_INST (
       .sel        (Telem_sel),
@@ -475,7 +490,7 @@ module uart_rx_decoder #(
       .chunk_words(         ),
       .word_pos   (         ),
       .wide       (         ),
-      .div        (telem_div)
+      .div        (telem_div_c)
   );
 
   // La sombra que corresponde a una dirección de ganancia. Existe para que la

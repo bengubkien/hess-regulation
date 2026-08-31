@@ -174,6 +174,9 @@ module telemetry_planner (
     chunk_first = 20'b0;
     chunk_words = 12'b0;
     word_pos    = 65'b0;
+    // Ver la nota de `p` en telemetry_sequencer: sin valor de arranque queda
+    // un latch inferido sobre una variable temporal.
+    size        =  3'd0;
     w           =  5'd0;
     fill        =  3'd0;
     k           =  3'd0;
@@ -202,7 +205,9 @@ module telemetry_planner (
 
     n_words  = w;
     n_chunks = k;
-    n_bytes  = {3'b0, w, 1'b0} + {4'b0, k, 1'b0};  // 2*palabras + 2*paquetes
+    // Ocho bits justos de cada lado: 2*19 + 2*4 = 46 entra de sobra, pero
+    // el término izquierdo se escribía con nueve y Quartus lo truncaba.
+    n_bytes  = {2'b0, w, 1'b0} + {4'b0, k, 1'b0};  // 2*palabras + 2*paquetes
   end
 
   //------------------------------------------------------------------

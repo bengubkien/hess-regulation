@@ -290,15 +290,24 @@ module tb_telemetry_sequencer;
     grab_chunk(); grab_chunk(); grab_chunk(); grab_chunk();
 
     //------------------------------------------------------------------
-    // Test 5: parar limpia el contador
+    // Test 5: el contador sobrevive a la parada y se limpia al arrancar
     //------------------------------------------------------------------
-    // Cada exportación empieza su cuenta de cero; si no, el anfitrión leería
-    // al final la suma de todas las corridas anteriores y creería que perdió
-    // filas que perdió otro día.
+    // El anfitrión lee el contador DESPUÉS de escribir STREAM=0, así que
+    // limpiarlo al parar hacía que leyera cero siempre -- justo el caso que el
+    // contador existe para delatar. Se limpia al arrancar la corrida
+    // siguiente, que es lo que evita sumar dos experimentos distintos.
     enable = 1'b0;
     repeat (4) @(posedge clk);
-    check("parar deja el contador en cero", drops == 16'd0);
-    check("parado, no ofrece nada",         chunk_valid == 1'b0);
+    check("parar conserva el contador para que el anfitrion lo lea",
+          drops >= 16'd3);
+    check("parado, no ofrece nada", chunk_valid == 1'b0);
+
+    // Y la corrida siguiente empieza de cero.
+    enable = 1'b1;
+    repeat (4) @(posedge clk);
+    check("arrancar de nuevo limpia el contador", drops == 16'd0);
+    enable = 1'b0;
+    repeat (4) @(posedge clk);
 
     //------------------------------------------------------------------
     // Test 6: una sola senal

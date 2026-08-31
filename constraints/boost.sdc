@@ -107,6 +107,36 @@ set_false_path -to [get_ports {HEX0[*] HEX1[*] HEX2[*] HEX3[*] HEX4[*] HEX5[*]}]
 # Set Multicycle Path
 #**************************************************************
 
+# El divisor de muestreo: del registro 0x02 al 0x03.
+#
+# `Telem_sel` es la mascara de senales y `telem_div` es el divisor que sale de
+# recorrerla entera. Ese recorrido son trece etapas combinacionales encadenadas
+# -- acumular el ancho, decidir si el paquete se corta, anotar donde cae cada
+# senal -- y vive comodo en el dominio del lazo, que tiene 4000 ns de ciclo y
+# es donde lo usa el secuenciador. La copia que contesta la lectura del 0x03
+# esta en clk_50, con 20 ns, y no entra: medida, la cadena sola da -0.295 ns.
+#
+# No tiene por que entrar en un ciclo. `Telem_sel` solo cambia cuando el
+# anfitrion escribe el registro 0x02, y el divisor se lee en una trama aparte:
+# nueve bytes a 921600 baudios son unos 98 us, casi cinco mil ciclos de clk_50.
+# Pedirle un ciclo es una restriccion falsa, y lo que el analizador informaba
+# era el incumplimiento de un requisito que el hardware nunca plantea.
+#
+# Cuatro ciclos son 80 ns sobre un camino de unos 20. Sobra por cuatro veces y
+# sigue siendo mil veces mas estricto que lo que el protocolo permite, asi que
+# no esconde nada: si la cadena creciera hasta pasarse de 80 ns, esto volveria
+# a fallar.
+#
+# Depende del nombre de los dos registros. Si alguno se renombra, la excepcion
+# deja de aplicar en silencio y el camino vuelve a informarse como de un ciclo
+# -- que es la forma ruidosa de fallar, y la correcta.
+set_multicycle_path -setup 4 \
+    -from [get_registers {*uart_rx_decoder:*|Telem_sel[*]}] \
+    -to   [get_registers {*uart_rx_decoder:*|telem_div[*]}]
+set_multicycle_path -hold 3 \
+    -from [get_registers {*uart_rx_decoder:*|Telem_sel[*]}] \
+    -to   [get_registers {*uart_rx_decoder:*|telem_div[*]}]
+
 
 
 #**************************************************************
