@@ -218,12 +218,22 @@
 `timescale 1ns / 1ps
 
 module uart_rx_decoder #(
-    // Ganancias con las que arranca la placa, sfix32_En12. Son las del
-    // barrido sin desacoplamiento, que es el modo de encendido. Están acá y no
-    // como localparam porque los puertos las usan como valor inicial, y un
-    // banco de pruebas puede querer arrancar con otras.
-    parameter signed [31:0] GAIN_LAMBDA_RST = 32'h00000800,  //  0.5
-    parameter signed [31:0] GAIN_ALPHA_RST  = 32'h0000A000   // 10.0
+    // Ganancias con las que arranca la placa, sfix32_En12. Son las de la
+    // superficie de corriente pura sin desacoplamiento, que es el modo de
+    // encendido. Están acá y no como localparam porque los puertos las usan
+    // como valor inicial, y un banco de pruebas puede querer arrancar con
+    // otras.
+    //
+    // Las que había, 0.5 y 10, salieron de un barrido hecho cuando el
+    // integrador del Super-Twisting no integraba (ver stc.v): medían lambda
+    // sola, con alpha en cualquier valor. Con el integrador andando, alpha es
+    // lo que fija el tiempo de establecimiento — 0.5/(alpha*Ts), o sea 5 ms
+    // con alpha = 100 — y lambda lo que decide cuánto ruido del ADC llega al
+    // ciclo de trabajo. Estas dan, contra el modelo de la rama de la batería
+    // a 24 V / 48 V con 200 uH: 76 us al 90 % de un salto de 2 A a 4 A, un
+    // conteo de ADC de error en régimen y ningún extremo del PWM tocado.
+    parameter signed [31:0] GAIN_LAMBDA_RST = 32'h0000019A,  //   0.1
+    parameter signed [31:0] GAIN_ALPHA_RST  = 32'h00064000   // 100.0
 ) (
     input  wire        clk                   ,
     input  wire        clk_50                ,

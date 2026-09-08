@@ -101,13 +101,29 @@
 // +/-1.0, así que con errores de corriente del orden de 0.5 A hace falta
 // lambda del orden de la unidad, no de las decenas.
 //
-// Los de acá salen del barrido de tb_stc_current, con la superficie de
-// corriente pura, la raíz cuadrada ya combinacional y SIN desacoplamiento:
-// lambda = 0.5 con alpha = 10 sigue la referencia con 0.19 A de error
-// medio, sin tocar nunca un extremo del PWM. El barrido también encontró
-// lambda = 0.2 / alpha = 4 con 0.03 A, seis veces mejor; se eligió el punto
-// de más ganancia por margen frente a perturbaciones, que es de lo que se
-// trata el modo deslizante.
+// Los de acá, lambda = 0.1 y alpha = 100, son de la superficie de corriente
+// pura SIN desacoplamiento, y hay que leerlos junto con el arreglo del
+// integrador de stc.v: hasta ese arreglo el término integral no integraba, así
+// que alpha no hacía nada en ningún valor y el barrido de tb_stc_current, que
+// lo movía como 20*lambda, estaba midiendo lambda sola. Los números que había
+// anotados acá — lambda = 0.5 con alpha = 10, 0.19 A de error — son de esa
+// época y no dicen nada sobre alpha.
+//
+// Con el integrador andando el reparto es otro y es el del algoritmo:
+//
+//   alpha  fija cuánto tarda z en llegar al ciclo de trabajo de equilibrio,
+//          0.5/(alpha*Ts). Con 100 son 5 ms. Por debajo de 25 el lazo tarda
+//          más que la ventana de cualquier ensayo y parece que no controla.
+//   lambda es el término que aguanta el transitorio, y también el que lleva
+//          el ruido del ADC al ciclo de trabajo: el error en régimen sale
+//          aproximadamente proporcional a lambda. Con 0.1 queda en un conteo
+//          de ADC; con 0.5, en cinco.
+//
+// Contra el modelo de la rama de la batería (24 V a 48 V, 200 uH, el mismo de
+// tb_stc_current) y con dos conteos de ruido: 76 us al 90 % de un salto de
+// 2 A a 4 A, 10 mA de error medio, ningún extremo del PWM tocado, y sigue
+// regulando cuando el bus se hunde a 40 V. Con lambda = 0 el lazo es
+// inestable, que es la comprobación de que el término no está de adorno.
 //
 // CON desacoplamiento (control_config[10]) hacen falta OTROS valores: los
 // del trabajo publicado divididos por 2^W_SHIFT de decoupling.v.
@@ -124,13 +140,19 @@
 // solo factor: la relación dio 0.71 en un canal y 1.35 en el otro. Por eso
 // el bit 10 no puede traer sus ganancias solo, y hay que escribirlas.
 //
-// Dos advertencias antes de creerles demasiado:
+// Tres advertencias antes de creerles demasiado:
 //   - Salen de simulación. Los sin desacoplar, además, de un solo punto de
-//     operación (24 V a 48 V, 200 uH, referencia de 2 A) y del modelo del
-//     convertidor de la batería; los mismos números para el convertidor del
-//     supercapacitor son una extrapolación, no una medición.
+//     operación (24 V a 48 V, 200 uH) y del modelo del convertidor de la
+//     batería; los mismos números para el convertidor del supercapacitor son
+//     una extrapolación, no una medición.
 //   - Los sin desacoplar valen para la superficie de corriente pura. Las
 //     cruzadas cambian la escala de s y por lo tanto la ganancia efectiva.
+//   - Los CON desacoplamiento no se volvieron a mirar después del arreglo del
+//     integrador. Se validaron en tb_control_subsystem cuando alpha no hacía
+//     nada, así que lo que ese banco midió fue el lambda de cada canal y el
+//     desacoplamiento, no el par. Hay que correrlo de nuevo antes de confiar
+//     en ellos; el bit 10 con las ganancias de acá arriba tampoco vale, que es
+//     lo que este comentario dice desde el principio.
 //----------------------------------------------------------------------
 // Ya no son parámetros: entran por los registros 0x20-0x23. Lo que queda
 // acá es el comentario de arriba, que es donde están anotados los dos

@@ -35,6 +35,13 @@
 // alpha se mantiene en 20*lambda, que es la relación alpha = 2*epsilon*lambda
 // del trabajo publicado con epsilon = 10.
 //
+// OJO: los resultados que este banco informó antes del arreglo del integrador
+// de stc.v no valen. Con el integrador muerto alpha no hacía nada, así que el
+// barrido midió lambda sola y con la prealimentación puesta a mano (ver
+// FF_DUTY) sosteniendo el punto de operación. Hay que correrlo de nuevo, y con
+// FF_DUTY en 0 si lo que se quiere medir es el algoritmo. Barrer las dos
+// ganancias por separado, además: atarlas con 20*lambda no las separa.
+//
 // La cuenta que anticipa el resultado, y que conviene tener a mano antes de
 // culpar a la sintonía:
 //
@@ -126,21 +133,26 @@ module tb_stc_current;
       .u         (u)
   );
 
-  // Con prealimentación, que es lo que hace falta para que el barrido mida la
-  // sintonía y no el tiempo de rampa del integrador.
+  // Prealimentación del ensayo. El valor es el mismo que entregaría
+  // feedforward_voltage en este punto de operación: d = 1 - v_bat/v_bus =
+  // 1 - 24/48 = 0.5, o sea 2048 en ufix12_En12.
   //
-  // Sin ella el integrador tiene que llegar solo al ciclo de trabajo de
-  // operación, y tarda 0.5 / (alpha * Ts): con alpha = 10 son 50 ms, cinco
-  // veces la ventana de este ensayo. Los puntos de ganancia baja aparecían
-  // entonces con un error enorme que no era del control sino de mirarlo antes
-  // de que arrancara.
+  // Estaba fija en 2048 y era una muleta que ocultaba el estado real del
+  // controlador: hasta el arreglo del integrador de stc.v el término integral
+  // no integraba, así que el ciclo de trabajo de equilibrio lo ponía esta
+  // constante y no el control. El barrido informaba errores chicos con un
+  // Super-Twisting que era en realidad la ley proporcional sola, y alpha, que
+  // recorría 20*lambda, no cambiaba nada.
   //
-  // El valor es el mismo que entregaría feedforward_voltage en este punto de
-  // operación: d = 1 - v_bat/v_bus = 1 - 24/48 = 0.5, o sea 2048 en ufix12_En12.
-  // Así el integrador sólo tiene que corregir alrededor del punto, que es para
-  // lo que está.
+  // Con FF_DUTY en 0 el control tiene que llegar solo al ciclo de trabajo de
+  // operación, que es el ensayo honesto del algoritmo: ahí alpha fija el
+  // tiempo de rampa, 0.5/(alpha*Ts), y hay que darle a SETTLE_TICKS margen de
+  // sobra para ese número — con alpha = 10 son 50 ms, cinco veces la ventana
+  // de este banco tal como está.
+  localparam [11:0] FF_DUTY = 12'd0;
+
   duty_cycle_calculator DUTY_INST (
-      .duty_cycle_ff   (12'd2048),
+      .duty_cycle_ff   (FF_DUTY),
       .duty_cycle_fb   (u),
       .duty_cycle_final(d)
   );
