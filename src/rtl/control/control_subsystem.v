@@ -101,13 +101,29 @@
 // +/-1.0, así que con errores de corriente del orden de 0.5 A hace falta
 // lambda del orden de la unidad, no de las decenas.
 //
-// Los de acá salen del barrido de tb_stc_current, con la superficie de
-// corriente pura, la raíz cuadrada ya combinacional y SIN desacoplamiento:
-// lambda = 0.5 con alpha = 10 sigue la referencia con 0.19 A de error
-// medio, sin tocar nunca un extremo del PWM. El barrido también encontró
-// lambda = 0.2 / alpha = 4 con 0.03 A, seis veces mejor; se eligió el punto
-// de más ganancia por margen frente a perturbaciones, que es de lo que se
-// trata el modo deslizante.
+// Los de acá, lambda = 0.1 y alpha = 100, son de la superficie de corriente
+// pura SIN desacoplamiento, y hay que leerlos junto con el arreglo del
+// integrador de stc.v: hasta ese arreglo el término integral no integraba, así
+// que alpha no hacía nada en ningún valor y el barrido de tb_stc_current, que
+// lo movía como 20*lambda, estaba midiendo lambda sola. Los números que había
+// anotados acá — lambda = 0.5 con alpha = 10, 0.19 A de error — son de esa
+// época y no dicen nada sobre alpha.
+//
+// Con el integrador andando el reparto es otro y es el del algoritmo:
+//
+//   alpha  fija cuánto tarda z en llegar al ciclo de trabajo de equilibrio,
+//          0.5/(alpha*Ts). Con 100 son 5 ms. Por debajo de 25 el lazo tarda
+//          más que la ventana de cualquier ensayo y parece que no controla.
+//   lambda es el término que aguanta el transitorio, y también el que lleva
+//          el ruido del ADC al ciclo de trabajo: el error en régimen sale
+//          aproximadamente proporcional a lambda. Con 0.1 queda en un conteo
+//          de ADC; con 0.5, en cinco.
+//
+// Contra el modelo de la rama de la batería (24 V a 48 V, 200 uH, el mismo de
+// tb_stc_current) y con dos conteos de ruido: 76 us al 90 % de un salto de
+// 2 A a 4 A, 10 mA de error medio, ningún extremo del PWM tocado, y sigue
+// regulando cuando el bus se hunde a 40 V. Con lambda = 0 el lazo es
+// inestable, que es la comprobación de que el término no está de adorno.
 //
 // CON desacoplamiento (control_config[10]) hacen falta OTROS valores: los
 // del trabajo publicado divididos por 2^W_SHIFT de decoupling.v.
@@ -124,13 +140,19 @@
 // solo factor: la relación dio 0.71 en un canal y 1.35 en el otro. Por eso
 // el bit 10 no puede traer sus ganancias solo, y hay que escribirlas.
 //
-// Dos advertencias antes de creerles demasiado:
+// Tres advertencias antes de creerles demasiado:
 //   - Salen de simulación. Los sin desacoplar, además, de un solo punto de
-//     operación (24 V a 48 V, 200 uH, referencia de 2 A) y del modelo del
-//     convertidor de la batería; los mismos números para el convertidor del
-//     supercapacitor son una extrapolación, no una medición.
+//     operación (24 V a 48 V, 200 uH) y del modelo del convertidor de la
+//     batería; los mismos números para el convertidor del supercapacitor son
+//     una extrapolación, no una medición.
 //   - Los sin desacoplar valen para la superficie de corriente pura. Las
 //     cruzadas cambian la escala de s y por lo tanto la ganancia efectiva.
+//   - Los CON desacoplamiento no se volvieron a mirar después del arreglo del
+//     integrador. Se validaron en tb_control_subsystem cuando alpha no hacía
+//     nada, así que lo que ese banco midió fue el lambda de cada canal y el
+//     desacoplamiento, no el par. Hay que correrlo de nuevo antes de confiar
+//     en ellos; el bit 10 con las ganancias de acá arriba tampoco vale, que es
+//     lo que este comentario dice desde el principio.
 //----------------------------------------------------------------------
 // Ya no son parámetros: entran por los registros 0x20-0x23. Lo que queda
 // acá es el comentario de arriba, que es donde están anotados los dos
@@ -178,7 +200,21 @@ module control_subsystem (
     output signed [31:0] lambda_sc_live,
     output signed [31:0] alpha_sc_live,
     output signed [31:0] lambda_bat_live,
-    output signed [31:0] alpha_bat_live
+    output signed [31:0] alpha_bat_live,
+
+    // Las superficies de deslizamiento que cada Super-Twisting está mirando,
+    // sfix32_En20, para la telemetría. Es la única variable interna del
+    // control que no se puede reconstruir desde afuera: depende de qué
+    // superficie eligió control_config[8]/[9], y con la ley adaptiva encendida
+    // es además lo que decide hacia dónde van las ganancias.
+    //
+    // La numeración es la de la placa, no la del trabajo: s_1 es la del
+    // convertidor 1 (supercapacitor, el que manda a d_1), que acá dentro se
+    // llama w_s2. Ver el comentario del desacoplamiento sobre por
+    // qué los dos números se cruzan.
+    //
+    output signed [31:0] s_1_live,
+    output signed [31:0] s_2_live
 );
 
   //----------- Wires Internos para interconectar los módulos -----------
@@ -195,22 +231,24 @@ module control_subsystem (
 
   //----------- Selección de arquitectura de control -----------
   //
-  // USE_STC = 1 elabora la rama super-twisting y la deja alcanzable desde la
-  // interfaz con control_config[0]. El parámetro sigue existiendo porque es el
-  // interruptor que saca la rama entera del diseño si hace falta volver a un
-  // bitstream sólo-PI: con 0, las expresiones `& ~stc_en` de los PI se
-  // simplifican solas y ningún módulo del STC ocupa lógica.
+  // La rama super-twisting está siempre elaborada y control_config[0] elige
+  // cuál de las dos leyes maneja el ciclo de trabajo.
   //
-  // Quien cambie este parámetro tiene que cambiar dos cosas más:
-  //   - tb_control_subsystem.RUN_STC_SIM, que decide si el banco corre la
-  //     segunda simulación o la saltea.
-  //   - La interfaz gráfica, que ya no le pregunta a la placa qué contiene:
-  //     ofrece el selector de arquitectura siempre. Con USE_STC = 0 el bit
-  //     llega a lógica que no se elaboró y la placa lo acusa igual, así que
-  //     un bitstream sólo-PI hay que saberlo, no se detecta.
+  // Hubo un `localparam USE_STC` que la sacaba entera del diseño. Se fue
+  // porque apuntaba al lado equivocado: ponerlo en cero quitaba la
+  // arquitectura que la placa usa y dejaba la que no, que no es una
+  // configuración que alguien vaya a querer. Además había que espejarlo a
+  // mano en tb_control_subsystem.RUN_STC_SIM, y nadie compiló nunca la
+  // variante en cero desde que la rama se reconectó: un interruptor que
+  // dice funcionar y no está probado es peor que no tenerlo.
   //
-  // Dos cosas que valían cuando la rama estaba desconectada siguen valiendo, y
-  // no las arregla este parámetro:
+  // Si en algún momento hace falta recortar área, el interruptor que sirve
+  // va sobre el desacoplamiento (unas 11.600 celdas, sus dos divisores) o
+  // sobre la prealimentación (2.900), no sobre esta rama. Y conviene que
+  // sea un `parameter` que se pueda fijar desde el .qsf, no un localparam
+  // con un espejo en un banco de pruebas.
+  //
+  // Dos cosas que valían cuando la rama estaba desconectada siguen valiendo:
   //   1. Las superficies s_bat/s_sc toman las referencias externas directamente
   //      y no pasan por el mux de cascada, de modo que control_config[1] y
   //      control_config[2] no significan nada en modo STC. La interfaz ya no
@@ -219,11 +257,9 @@ module control_subsystem (
   //      y libera el otro con estado cero, sin dejar de conmutar. Hoy lo único
   //      que lo contiene es el operador y los switches de PWM; el enclavamiento
   //      que lo impide con la potencia energizada es trabajo aparte.
-  localparam USE_STC = 1;
-
   wire stc_en;
 
-  assign stc_en = (USE_STC != 0) ? control_config[0] : 1'b0;
+  assign stc_en = control_config[0];
 
   //----------- Lógica Interna del Subsistema -----------
 
@@ -289,233 +325,213 @@ module control_subsystem (
   //====================================================================
   // --- ARQUITECTURA DE CONTROLADORES SUPER-TWISTING ---
   //====================================================================
+
+  wire signed [31:0] w_s1;
+  wire signed [31:0] w_s2;
+  wire signed [31:0] w_s1_cross;
+  wire signed [31:0] w_s2_cross;
+  wire signed [31:0] w_s1_curr;
+  wire signed [31:0] w_s2_curr;
+  wire signed [20:0] w_D_feedback1_stc;
+  wire signed [20:0] w_D_feedback2_stc;
+  wire               stc_reset;
+
+  // Reset del STC si el sistema está en reset o el STC está deshabilitado.
+  assign stc_reset = ~reset_n | ~stc_en;
+
+  //----------------------------------------------------------------
+  // Superficies de deslizamiento
+  //----------------------------------------------------------------
+  // Se calculan las dos formas siempre y se elige con un multiplexor. Son
+  // combinacionales y baratas; alternar entre ellas con un enable dentro
+  // de cada módulo costaría lo mismo y dejaría la expresión de la
+  // superficie repartida en dos lugares.
   //
-  // Elaborada con USE_STC = 1 (ver el comentario del parámetro más arriba).
-  // Queda dentro de un generate, y no descomentada, para que sacarla del
-  // diseño vuelva a ser un solo cambio.
+  // El que manda es control_config[8] y [9], en cero al arrancar, de modo
+  // que el estado de encendido es el de corriente pura: un convertidor
+  // siguiendo su referencia y nada más. Las cruzadas se piden a propósito.
+  //
+  // Cambiar de superficie con la etapa de potencia conmutando no es sin
+  // salto: la superficie cambia de valor de golpe y el integrador del STC
+  // sigue con el estado que traía, que corresponde a la otra. El
+  // enclavamiento que lo impide vive en la interfaz, no acá.
 
-  generate
-    if (USE_STC != 0) begin : g_stc
+  s_bat SURFACE_BAT_CROSS_INST (
+      .i_bat(i_bat),
+      .i_bat_ref(i_bat_ref),
+      .v_sc_ref(v_sc_ref),
+      .v_sc(v_sc),
+      .s_bat(w_s1_cross)
+  );
 
-      wire signed [31:0] w_s1;
-      wire signed [31:0] w_s2;
-      wire signed [31:0] w_s1_cross;
-      wire signed [31:0] w_s2_cross;
-      wire signed [31:0] w_s1_curr;
-      wire signed [31:0] w_s2_curr;
-      wire signed [20:0] w_D_feedback1_stc;
-      wire signed [20:0] w_D_feedback2_stc;
-      wire               stc_reset;
+  s_sc SURFACE_SC_CROSS_INST (
+      .v_bus(v_bus),
+      .v_bus_ref(v_bus_ref),
+      .i_sc_ref(i_sc_ref),
+      .i_sc(i_sc),
+      .s_sc(w_s2_cross)
+  );
 
-      // Reset del STC si el sistema está en reset o el STC está deshabilitado.
-      assign stc_reset = ~reset_n | ~stc_en;
+  s_current SURFACE_BAT_CURR_INST (
+      .i    (i_bat),
+      .i_ref(i_bat_ref),
+      .s    (w_s1_curr)
+  );
 
-      //----------------------------------------------------------------
-      // Superficies de deslizamiento
-      //----------------------------------------------------------------
-      // Se calculan las dos formas siempre y se elige con un multiplexor. Son
-      // combinacionales y baratas; alternar entre ellas con un enable dentro
-      // de cada módulo costaría lo mismo y dejaría la expresión de la
-      // superficie repartida en dos lugares.
-      //
-      // El que manda es control_config[8] y [9], en cero al arrancar, de modo
-      // que el estado de encendido es el de corriente pura: un convertidor
-      // siguiendo su referencia y nada más. Las cruzadas se piden a propósito.
-      //
-      // Cambiar de superficie con la etapa de potencia conmutando no es sin
-      // salto: la superficie cambia de valor de golpe y el integrador del STC
-      // sigue con el estado que traía, que corresponde a la otra. El
-      // enclavamiento que lo impide vive en la interfaz, no acá.
+  s_current SURFACE_SC_CURR_INST (
+      .i    (i_sc),
+      .i_ref(i_sc_ref),
+      .s    (w_s2_curr)
+  );
 
-      s_bat SURFACE_BAT_CROSS_INST (
-          .i_bat(i_bat),
-          .i_bat_ref(i_bat_ref),
-          .v_sc_ref(v_sc_ref),
-          .v_sc(v_sc),
-          .s_bat(w_s1_cross)
-      );
+  assign w_s1 = (control_config[9]) ? w_s1_cross : w_s1_curr;
+  assign w_s2 = (control_config[8]) ? w_s2_cross : w_s2_curr;
 
-      s_sc SURFACE_SC_CROSS_INST (
-          .v_bus(v_bus),
-          .v_bus_ref(v_bus_ref),
-          .i_sc_ref(i_sc_ref),
-          .i_sc(i_sc),
-          .s_sc(w_s2_cross)
-      );
+  //----------------------------------------------------------------
+  // Ley adaptiva de ganancias
+  //----------------------------------------------------------------
+  // control_config[4] para el convertidor 1 y [5] para el 2, en el mismo
+  // orden que las cascadas y las superficies. Con el bit en cero la ley se
+  // mantiene en reset y las ganancias salen de los registros 0x20-0x23;
+  // con el bit en uno la ley toma el control y arranca siempre desde
+  // lambda_0, no desde donde haya quedado la vez anterior.
+  //
+  // Las constantes son las del modelo de simulación divididas por el
+  // 2^W_SHIFT de cada canal, igual que las ganancias fijas. Comprobación
+  // cruzada: lambda_0 así escalado da exactamente las fijas del modo
+  // desacoplado, 8100 y 2656 en En12, que son las que están anotadas
+  // arriba. Si alguien toca una de las dos cosas sin la otra, dejan de
+  // coincidir y tb_adaptive_law lo dice.
+  //
+  // Acá no se exige el desacoplamiento. Con las ganancias del trabajo, la
+  // ley sólo tiene sentido desacoplada — sin desacoplar arrancaría unas
+  // 8000 veces por encima de lo que el lazo admite — pero el enclavamiento
+  // vive en la interfaz, como el de las superficies, para que la placa
+  // siga siendo operable desde una terminal.
+  wire signed [31:0] lambda_ad_sc , alpha_ad_sc ;
+  wire signed [31:0] lambda_ad_bat, alpha_ad_bat;
 
-      s_current SURFACE_BAT_CURR_INST (
-          .i    (i_bat),
-          .i_ref(i_bat_ref),
-          .s    (w_s1_curr)
-      );
+  wire adaptive_sc_on  = control_config[4];
+  wire adaptive_bat_on = control_config[5];
 
-      s_current SURFACE_SC_CURR_INST (
-          .i    (i_sc),
-          .i_ref(i_sc_ref),
-          .s    (w_s2_curr)
-      );
+  adaptive_law #(
+      .LAMBDA_0  (48'sd2123366400  ),  // 16200 / 2^13
+      .LAMBDA_MIN(48'sd849346560   ),  //  6480 / 2^13
+      .LAMBDA_MAX(48'sd67947724800 ),  // 32 * lambda_0
+      .STEP_OMEGA(48'sd52429       ),  //   1e5 / 2^13 * Ts
+      .STEP_GAMMA(48'sd524         ),  //   1e3 / 2^13 * Ts
+      .EPSILON   (32'sd2621        ),  // 0.0025 en En20
+      .ZETA      (32'sd20          )
+  ) ADAPTIVE_SC_INST (
+      .clk       (clk                       ),
+      .reset     (stc_reset | ~adaptive_sc_on),
+      .clk_enable(1'b1                      ),
+      .s         (w_s2                      ),
+      .ce_out    (                          ),
+      .lambda    (lambda_ad_sc              ),
+      .alpha     (alpha_ad_sc               )
+  );
 
-      assign w_s1 = (control_config[9]) ? w_s1_cross : w_s1_curr;
-      assign w_s2 = (control_config[8]) ? w_s2_cross : w_s2_curr;
+  adaptive_law #(
+      .LAMBDA_0  (48'sd696320000   ),  // 170000 / 2^18
+      .LAMBDA_MIN(48'sd69632000    ),  //  17000 / 2^18
+      .LAMBDA_MAX(48'sd22282240000 ),  // 32 * lambda_0
+      .STEP_OMEGA(48'sd49152       ),  //    3e6 / 2^18 * Ts
+      .STEP_GAMMA(48'sd16          ),  //    1e3 / 2^18 * Ts
+      .EPSILON   (32'sd104858      ),  // 0.1 en En20
+      .ZETA      (32'sd10          )
+  ) ADAPTIVE_BAT_INST (
+      .clk       (clk                         ),
+      .reset     (stc_reset | ~adaptive_bat_on),
+      .clk_enable(1'b1                        ),
+      .s         (w_s1                        ),
+      .ce_out    (                            ),
+      .lambda    (lambda_ad_bat               ),
+      .alpha     (alpha_ad_bat                )
+  );
 
-      //----------------------------------------------------------------
-      // Ley adaptiva de ganancias
-      //----------------------------------------------------------------
-      // control_config[4] para el convertidor 1 y [5] para el 2, en el mismo
-      // orden que las cascadas y las superficies. Con el bit en cero la ley se
-      // mantiene en reset y las ganancias salen de los registros 0x20-0x23;
-      // con el bit en uno la ley toma el control y arranca siempre desde
-      // lambda_0, no desde donde haya quedado la vez anterior.
-      //
-      // Las constantes son las del modelo de simulación divididas por el
-      // 2^W_SHIFT de cada canal, igual que las ganancias fijas. Comprobación
-      // cruzada: lambda_0 así escalado da exactamente las fijas del modo
-      // desacoplado, 8100 y 2656 en En12, que son las que están anotadas
-      // arriba. Si alguien toca una de las dos cosas sin la otra, dejan de
-      // coincidir y tb_adaptive_law lo dice.
-      //
-      // Acá no se exige el desacoplamiento. Con las ganancias del trabajo, la
-      // ley sólo tiene sentido desacoplada — sin desacoplar arrancaría unas
-      // 8000 veces por encima de lo que el lazo admite — pero el enclavamiento
-      // vive en la interfaz, como el de las superficies, para que la placa
-      // siga siendo operable desde una terminal.
-      wire signed [31:0] lambda_ad_sc , alpha_ad_sc ;
-      wire signed [31:0] lambda_ad_bat, alpha_ad_bat;
+  // Las ganancias que ve cada controlador: las de la ley si está
+  // encendida, las de los registros si no.
+  wire signed [31:0] lambda_sc_eff  = adaptive_sc_on  ? lambda_ad_sc  : lambda_sc ;
+  wire signed [31:0] alpha_sc_eff   = adaptive_sc_on  ? alpha_ad_sc   : alpha_sc  ;
+  wire signed [31:0] lambda_bat_eff = adaptive_bat_on ? lambda_ad_bat : lambda_bat;
+  wire signed [31:0] alpha_bat_eff  = adaptive_bat_on ? alpha_ad_bat  : alpha_bat ;
 
-      wire adaptive_sc_on  = control_config[4];
-      wire adaptive_bat_on = control_config[5];
+  // Controladores Super-Twisting para ambos convertidores
+  stc STC_SC_INST (
+      .clk(clk),
+      .reset(stc_reset),
+      .clk_enable(1'b1),
+      .s(w_s2),
+      .alpha(alpha_sc_eff),
+      .lambda(lambda_sc_eff),
+      .ce_out(),
+      .u(w_D_feedback1_stc)
+  );
 
-      adaptive_law #(
-          .LAMBDA_0  (48'sd2123366400  ),  // 16200 / 2^13
-          .LAMBDA_MIN(48'sd849346560   ),  //  6480 / 2^13
-          .LAMBDA_MAX(48'sd67947724800 ),  // 32 * lambda_0
-          .STEP_OMEGA(48'sd52429       ),  //   1e5 / 2^13 * Ts
-          .STEP_GAMMA(48'sd524         ),  //   1e3 / 2^13 * Ts
-          .EPSILON   (32'sd2621        ),  // 0.0025 en En20
-          .ZETA      (32'sd20          )
-      ) ADAPTIVE_SC_INST (
-          .clk       (clk                       ),
-          .reset     (stc_reset | ~adaptive_sc_on),
-          .clk_enable(1'b1                      ),
-          .s         (w_s2                      ),
-          .ce_out    (                          ),
-          .lambda    (lambda_ad_sc              ),
-          .alpha     (alpha_ad_sc               )
-      );
+  stc STC_BAT_INST (
+      .clk(clk),
+      .reset(stc_reset),
+      .clk_enable(1'b1),
+      .s(w_s1),
+      .alpha(alpha_bat_eff),
+      .lambda(lambda_bat_eff),
+      .ce_out(),
+      .u(w_D_feedback2_stc)
+  );
 
-      adaptive_law #(
-          .LAMBDA_0  (48'sd696320000   ),  // 170000 / 2^18
-          .LAMBDA_MIN(48'sd69632000    ),  //  17000 / 2^18
-          .LAMBDA_MAX(48'sd22282240000 ),  // 32 * lambda_0
-          .STEP_OMEGA(48'sd49152       ),  //    3e6 / 2^18 * Ts
-          .STEP_GAMMA(48'sd16          ),  //    1e3 / 2^18 * Ts
-          .EPSILON   (32'sd104858      ),  // 0.1 en En20
-          .ZETA      (32'sd10          )
-      ) ADAPTIVE_BAT_INST (
-          .clk       (clk                         ),
-          .reset     (stc_reset | ~adaptive_bat_on),
-          .clk_enable(1'b1                        ),
-          .s         (w_s1                        ),
-          .ce_out    (                            ),
-          .lambda    (lambda_ad_bat               ),
-          .alpha     (alpha_ad_bat                )
-      );
+  //----------------------------------------------------------------
+  // Desacoplamiento difeomórfico
+  //----------------------------------------------------------------
+  // Con control_config[10] la salida del STC se interpreta como la acción
+  // en el espacio de la derivada de la superficie (la w del modelo) y se
+  // divide por la ganancia de entrada de la planta para obtener el ciclo
+  // de trabajo. Sin él, se usa tal cual, que es como funcionó siempre.
+  //
+  // Ojo con la numeración, que se cruza. El trabajo numera los canales por
+  // superficie y la placa numera los convertidores por su hardware:
+  //
+  //   canal 1 del trabajo = s_bat  -> convertidor 2 (batería) -> d_2
+  //   canal 2 del trabajo = s_sc   -> convertidor 1 (SC)      -> d_1
+  //
+  // Por eso w_1 del desacoplamiento toma la salida del STC de la batería y
+  // su u_1 vuelve al camino de d_2.
+  //
+  // Las ganancias del STC tienen que corresponder al modo: en desacoplado
+  // son las del trabajo divididas por 2^W_SHIFT (ver decoupling.v), y sin
+  // desacoplar son las que midió tb_stc_current. No hay un juego que sirva
+  // para los dos.
+  wire signed [20:0] w_D_dec_bat;
+  wire signed [20:0] w_D_dec_sc;
+  wire        [ 1:0] w_dec_clamped;
 
-      // Las ganancias que ve cada controlador: las de la ley si está
-      // encendida, las de los registros si no.
-      wire signed [31:0] lambda_sc_eff  = adaptive_sc_on  ? lambda_ad_sc  : lambda_sc ;
-      wire signed [31:0] alpha_sc_eff   = adaptive_sc_on  ? alpha_ad_sc   : alpha_sc  ;
-      wire signed [31:0] lambda_bat_eff = adaptive_bat_on ? lambda_ad_bat : lambda_bat;
-      wire signed [31:0] alpha_bat_eff  = adaptive_bat_on ? alpha_ad_bat  : alpha_bat ;
+  decoupling DECOUPLING_INST (
+      .w_1    (w_D_feedback2_stc),  // canal 1 del trabajo: batería
+      .w_2    (w_D_feedback1_stc),  // canal 2 del trabajo: bus
+      .i_bat  (i_bat            ),
+      .i_sc   (i_sc             ),
+      .v_bus  (v_bus            ),
+      .u_1    (w_D_dec_bat      ),
+      .u_2    (w_D_dec_sc       ),
+      .clamped(w_dec_clamped    )
+  );
 
-      // Controladores Super-Twisting para ambos convertidores
-      stc STC_SC_INST (
-          .clk(clk),
-          .reset(stc_reset),
-          .clk_enable(1'b1),
-          .s(w_s2),
-          .alpha(alpha_sc_eff),
-          .lambda(lambda_sc_eff),
-          .ce_out(),
-          .u(w_D_feedback1_stc)
-      );
+  wire signed [20:0] w_D_stc1 = (control_config[10]) ? w_D_dec_sc
+                                                     : w_D_feedback1_stc;
+  wire signed [20:0] w_D_stc2 = (control_config[10]) ? w_D_dec_bat
+                                                     : w_D_feedback2_stc;
 
-      stc STC_BAT_INST (
-          .clk(clk),
-          .reset(stc_reset),
-          .clk_enable(1'b1),
-          .s(w_s1),
-          .alpha(alpha_bat_eff),
-          .lambda(lambda_bat_eff),
-          .ce_out(),
-          .u(w_D_feedback2_stc)
-      );
+  // Multiplexor de selección de controlador
+  assign w_D_feedback1 = (stc_en) ? w_D_stc1 : w_D_feedback1_pi;
+  assign w_D_feedback2 = (stc_en) ? w_D_stc2 : w_D_feedback2_pi;
 
-      //----------------------------------------------------------------
-      // Desacoplamiento difeomórfico
-      //----------------------------------------------------------------
-      // Con control_config[10] la salida del STC se interpreta como la acción
-      // en el espacio de la derivada de la superficie (la w del modelo) y se
-      // divide por la ganancia de entrada de la planta para obtener el ciclo
-      // de trabajo. Sin él, se usa tal cual, que es como funcionó siempre.
-      //
-      // Ojo con la numeración, que se cruza. El trabajo numera los canales por
-      // superficie y la placa numera los convertidores por su hardware:
-      //
-      //   canal 1 del trabajo = s_bat  -> convertidor 2 (batería) -> d_2
-      //   canal 2 del trabajo = s_sc   -> convertidor 1 (SC)      -> d_1
-      //
-      // Por eso w_1 del desacoplamiento toma la salida del STC de la batería y
-      // su u_1 vuelve al camino de d_2.
-      //
-      // Las ganancias del STC tienen que corresponder al modo: en desacoplado
-      // son las del trabajo divididas por 2^W_SHIFT (ver decoupling.v), y sin
-      // desacoplar son las que midió tb_stc_current. No hay un juego que sirva
-      // para los dos.
-      wire signed [20:0] w_D_dec_bat;
-      wire signed [20:0] w_D_dec_sc;
-      wire        [ 1:0] w_dec_clamped;
+  assign lambda_sc_live  = lambda_sc_eff ;
+  assign alpha_sc_live   = alpha_sc_eff  ;
+  assign lambda_bat_live = lambda_bat_eff;
+  assign alpha_bat_live  = alpha_bat_eff ;
 
-      decoupling DECOUPLING_INST (
-          .w_1    (w_D_feedback2_stc),  // canal 1 del trabajo: batería
-          .w_2    (w_D_feedback1_stc),  // canal 2 del trabajo: bus
-          .i_bat  (i_bat            ),
-          .i_sc   (i_sc             ),
-          .v_bus  (v_bus            ),
-          .u_1    (w_D_dec_bat      ),
-          .u_2    (w_D_dec_sc       ),
-          .clamped(w_dec_clamped    )
-      );
-
-      wire signed [20:0] w_D_stc1 = (control_config[10]) ? w_D_dec_sc
-                                                         : w_D_feedback1_stc;
-      wire signed [20:0] w_D_stc2 = (control_config[10]) ? w_D_dec_bat
-                                                         : w_D_feedback2_stc;
-
-      // Multiplexor de selección de controlador
-      assign w_D_feedback1 = (stc_en) ? w_D_stc1 : w_D_feedback1_pi;
-      assign w_D_feedback2 = (stc_en) ? w_D_stc2 : w_D_feedback2_pi;
-
-      assign lambda_sc_live  = lambda_sc_eff ;
-      assign alpha_sc_live   = alpha_sc_eff  ;
-      assign lambda_bat_live = lambda_bat_eff;
-      assign alpha_bat_live  = alpha_bat_eff ;
-
-    end else begin : g_pi_only
-
-      // Sin rama STC: el ciclo de trabajo viene siempre de los PI de corriente.
-      assign w_D_feedback1 = w_D_feedback1_pi;
-      assign w_D_feedback2 = w_D_feedback2_pi;
-
-      // Sin rama super-twisting no hay ley adaptiva que pueda moverlas, así
-      // que lo que está en uso es lo que dicen los registros.
-      assign lambda_sc_live  = lambda_sc ;
-      assign alpha_sc_live   = alpha_sc  ;
-      assign lambda_bat_live = lambda_bat;
-      assign alpha_bat_live  = alpha_bat ;
-
-    end
-  endgenerate
+  assign s_1_live = w_s2;  // convertidor 1, supercapacitor -> d_1
+  assign s_2_live = w_s1;  // convertidor 2, batería        -> d_2
 
   //====================================================================
   // --- ENSAMBLAJE FINAL DE SALIDA ---

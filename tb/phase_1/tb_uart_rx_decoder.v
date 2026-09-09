@@ -26,7 +26,7 @@
 //
 // El CRC lo calcula el propio testbench con una función escrita acá, no con
 // el módulo que está probando. Los vectores fijos de más abajo son los mismos
-// que están en `hess-gui/interfaz/serial_protocol/framing.py`, de modo que
+// que están en `hess-gui/gui/serial_protocol/framing.py`, de modo que
 // hay tres implementaciones que tienen que coincidir: la de Python, la de
 // este archivo y la del RTL.
 //
@@ -51,12 +51,16 @@ module tb_uart_rx_decoder ();
 
   localparam [7:0] ST_OK        = 8'h00;
   localparam [7:0] ST_BAD_ADDR  = 8'h01;
+  localparam [7:0] ST_BUSY      = 8'h05;
   localparam [7:0] ST_READ_ONLY = 8'h02;
   localparam [7:0] ST_BAD_OP    = 8'h03;
   localparam [7:0] ST_RANGE     = 8'h04;
 
   localparam [7:0] REG_CONFIG    = 8'h00;
   localparam [7:0] REG_STREAM    = 8'h01;
+  localparam [7:0] REG_TELEM_SEL = 8'h02;
+  localparam [7:0] REG_TELEM_DIV = 8'h03;
+  localparam [7:0] REG_TELEM_DRP = 8'h04;
   localparam [7:0] REG_I_SC_REF  = 8'h10;
   localparam [7:0] REG_I_BAT_REF = 8'h11;
   localparam [7:0] REG_V_SC_REF  = 8'h12;
@@ -86,7 +90,10 @@ module tb_uart_rx_decoder ();
   reg  [31:0] lam_bt_live  ;
   reg  [31:0] alp_bt_live  ;
 
-  wire [ 7:0] rx_command    ;
+  reg  [15:0] telem_drops   ;
+
+  wire        telem_run     ;
+  wire [12:0] telem_sel     ;
   wire [95:0] resp_packet   ;
   wire        resp_req      ;
   wire [15:0] control_config;
@@ -167,7 +174,7 @@ module tb_uart_rx_decoder ();
     begin
       c = 16'hFFFF;
       c = crc_step(c, 8'hFF);
-      c = crc_step(c, 8'h8A);
+      c = crc_step(c, 8'h4A);
       c = crc_step(c, op    );
       c = crc_step(c, status);
       c = crc_step(c, 8'h00 );
@@ -195,7 +202,9 @@ module tb_uart_rx_decoder ();
       .alpha_sc_live  (alp_sc_live  ),
       .lambda_bat_live(lam_bt_live  ),
       .alpha_bat_live (alp_bt_live  ),
-      .rx_command    (rx_command    ),
+      .telem_drops   (telem_drops   ),
+      .telem_run     (telem_run     ),
+      .telem_sel     (telem_sel     ),
       .resp_packet   (resp_packet   ),
       .resp_req      (resp_req      ),
       .control_config(control_config),
@@ -229,6 +238,7 @@ module tb_uart_rx_decoder ();
 
   initial resp_ack   = 1'b0;
   initial pwm_enable  = 2'b00;
+  initial telem_drops = 16'd0;
   initial lam_sc_live = 32'h00000800;
   initial alp_sc_live = 32'h0000A000;
   initial lam_bt_live = 32'h00000800;
@@ -363,14 +373,15 @@ module tb_uart_rx_decoder ();
           frame_crc(8'h02, 8'h13, 32'h00000000) == 16'h2B95);
     check("vector AA 01 13 01 80 00 00 -> 0x0C95",
           frame_crc(8'h01, 8'h13, 32'h01800000) == 16'h0C95);
-    check("vector de respuesta -> 0x9D9A",
-          response_crc(8'h01, 8'h00, 8'h00, 32'h00000004) == 16'h9D9A);
+    check("vector de respuesta -> 0x98CA",
+          response_crc(8'h01, 8'h00, 8'h00, 32'h00000004) == 16'h98CA);
 
     //------------------------------------------------------------------
     // 1. Estado inicial
     //------------------------------------------------------------------
     check("control_config arranca en cero", control_config == 16'h0000);
-    check("rx_command arranca en cero", rx_command == 8'h00);
+    check("la telemetria arranca parada", telem_run == 1'b0);
+    check("la seleccion arranca vacia",   telem_sel == 13'b0);
 
     //------------------------------------------------------------------
     // 2. Escritura de la palabra de configuración
@@ -380,7 +391,7 @@ module tb_uart_rx_decoder ();
     check("hay respuesta a una escritura", captured_valid == 1'b1);
     check("control_config toma el valor escrito", control_config == 16'h008E);
     check("la respuesta lleva la cabecera KLV", resp_hdr == 8'hFF);
-    check("la respuesta es clave 8, longitud 10", resp_keylen == 8'h8A);
+    check("la respuesta es clave 4, longitud 10", resp_keylen == 8'h4A);
     check("la respuesta repite la operacion", resp_op == OP_WRITE);
     check("la respuesta dice OK", resp_status == ST_OK);
     check("la direccion alta es cero", resp_addr_h == 8'h00);
@@ -421,19 +432,74 @@ module tb_uart_rx_decoder ();
     check("control_config se puede volver a escribir", control_config == 16'h0002);
 
     //------------------------------------------------------------------
-    // 5. Modo de transmisión
+    // 5. Telemetría: marcha, selección y divisor
     //------------------------------------------------------------------
-    send_frame(OP_WRITE, REG_STREAM, 32'h00000007);
-    check("el modo de transmision se aplica", rx_command == 8'h07);
-    check("el modo de transmision contesta OK", resp_status == ST_OK);
+    // La selección se escribe primero y la marcha después, que es el orden
+    // que usa la interfaz: con la telemetría corriendo la selección se
+    // rechaza, y por buenas razones (ver más abajo).
+    send_frame(OP_WRITE, REG_TELEM_SEL, 32'h00001FFF);
+    wait_apply;
+    check("la seleccion completa se aplica", telem_sel == 13'h1FFF);
+    check("la seleccion contesta OK", resp_status == ST_OK);
+    check("la respuesta trae la seleccion escrita", resp_value == 32'h00001FFF);
 
-    send_frame(OP_WRITE, REG_STREAM, 32'h00000009);
-    check("un modo mayor que 7 se rechaza", resp_status == ST_RANGE);
-    check("y no cambia nada", rx_command == 8'h07);
-    check("la respuesta trae el modo que quedo", resp_value == 32'h00000007);
+    // Trece bits y nada más: lo que sobra se enmascara y se contesta
+    // enmascarado, para que una seleccion que no cabe vuelva visiblemente
+    // cambiada en vez de recortada en silencio.
+    send_frame(OP_WRITE, REG_TELEM_SEL, 32'hFFFFFFFF);
+    wait_apply;
+    check("la seleccion se enmascara a trece bits", telem_sel == 13'h1FFF);
+    check("y se contesta enmascarada", resp_value == 32'h00001FFF);
+
+    // El divisor sale de la selección, no del anfitrión.
+    send_frame(OP_READ, REG_TELEM_DIV, 32'h00000000);
+    check("las trece senales dan divisor 194", resp_value == 32'd194);
+
+    send_frame(OP_WRITE, REG_TELEM_DIV, 32'd50);
+    check("el divisor no se puede escribir", resp_status == ST_READ_ONLY);
+    check("y sigue siendo el que dicta la seleccion", resp_value == 32'd194);
+
+    send_frame(OP_WRITE, REG_STREAM, 32'h00000001);
+    check("la telemetria arranca", resp_status == ST_OK);
+    wait_apply;
+    check("la marcha llega al dominio del lazo", telem_run == 1'b1);
+
+    // Con la telemetría corriendo la selección queda congelada: cambiarla a
+    // mitad de camino le daría al anfitrión filas de dos largos distintos sin
+    // ninguna forma de notarlo. Hay que parar primero.
+    send_frame(OP_WRITE, REG_TELEM_SEL, 32'h00000001);
+    check("la seleccion se rechaza en marcha", resp_status == ST_BUSY);
+    check("y no cambia nada", telem_sel == 13'h1FFF);
+    check("la respuesta trae la seleccion vigente", resp_value == 32'h00001FFF);
+
+    send_frame(OP_WRITE, REG_STREAM, 32'h00000002);
+    check("un valor mayor que 1 se rechaza", resp_status == ST_RANGE);
+    check("la respuesta trae la marcha que quedo", resp_value == 32'h00000001);
 
     send_frame(OP_READ, REG_STREAM, 32'h00000000);
-    check("el modo se puede leer", resp_value == 32'h00000007);
+    check("la marcha se puede leer", resp_value == 32'h00000001);
+
+    // Parada, la selección se vuelve a poder escribir.
+    send_frame(OP_WRITE, REG_STREAM, 32'h00000000);
+    wait_apply;
+    check("la telemetria para", telem_run == 1'b0);
+    send_frame(OP_WRITE, REG_TELEM_SEL, 32'h00000104);
+    wait_apply;
+    check("parada, la seleccion se vuelve a escribir", telem_sel == 13'h104);
+    send_frame(OP_READ, REG_TELEM_DIV, 32'h00000000);
+    check("dos senales del ADC dan divisor 28", resp_value == 32'd28);
+
+    // El contador de filas perdidas cruza desde el dominio del lazo.
+    telem_drops = 16'd7;
+    repeat (600) @(posedge clk_loop);   // el muestreo del cruce es de 1 ms
+    send_frame(OP_READ, REG_TELEM_DRP, 32'h00000000);
+    check("las filas perdidas se pueden leer", resp_value == 32'd7);
+    send_frame(OP_WRITE, REG_TELEM_DRP, 32'd0);
+    check("las filas perdidas no se escriben", resp_status == ST_READ_ONLY);
+
+    // Se deja la selección completa puesta para las pruebas que siguen.
+    send_frame(OP_WRITE, REG_TELEM_SEL, 32'h00001FFF);
+    wait_apply;
 
     //------------------------------------------------------------------
     // 6. Referencias
@@ -657,7 +723,7 @@ module tb_uart_rx_decoder ();
     send_byte(8'h00); send_byte(8'h07); send_byte(8'h0B); send_byte(8'h1F);
     send_byte(8'h04); send_byte(8'h0F); send_byte(8'h03); send_byte(8'hFF);
     wait_apply;
-    check("el ruido no cambia el modo de transmision", rx_command == 8'h07);
+    check("el ruido no cambia la seleccion", telem_sel == 13'h1FFF);
     check("el ruido no cambia la configuracion", control_config == 16'h000A);
     check("el ruido no cambia las referencias", i_sc_ref == 32'h12345678);
     check("el ruido no genera respuestas", captured_valid == 1'b0);
@@ -702,10 +768,11 @@ module tb_uart_rx_decoder ();
     reset_n = 1'b1;
     repeat (4) @(posedge clk_loop);
     check("control_config se limpia con el reset", control_config == 16'h0000);
-    check("rx_command se limpia con el reset", rx_command == 8'h00);
+    check("la telemetria se para con el reset", telem_run == 1'b0);
 
-    send_frame(OP_WRITE, REG_STREAM, 32'h00000005);
-    check("la FSM sigue viva despues del reset", rx_command == 8'h05);
+    send_frame(OP_WRITE, REG_STREAM, 32'h00000001);
+    wait_apply;
+    check("la FSM sigue viva despues del reset", telem_run == 1'b1);
 
     //------------------------------------------------------------------
     // Resumen

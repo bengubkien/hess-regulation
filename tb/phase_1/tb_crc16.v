@@ -14,7 +14,7 @@
 //
 // @details
 // Los vectores son los mismos que están en
-// `hess-gui/interfaz/serial_protocol/framing.py`, en CRC_VECTORS. Esa
+// `hess-gui/gui/serial_protocol/framing.py`, en CRC_VECTORS. Esa
 // duplicación es a propósito: es lo único que mantiene atadas las dos
 // implementaciones mientras no haya un documento de protocolo compartido. Si
 // una de las dos cambia, una de las dos suites falla.
@@ -138,11 +138,11 @@ module tb_crc16 ();
     check("AA 01 13 01 80 00 00 -> 0x0C95", crc == 16'h0C95);
 
     // La respuesta al primer vector, con la cabecera KLV incluida.
-    feed(1'b1, 8'hFF); feed(1'b0, 8'h8A); feed(1'b0, 8'h01);
+    feed(1'b1, 8'hFF); feed(1'b0, 8'h4A); feed(1'b0, 8'h01);
     feed(1'b0, 8'h00); feed(1'b0, 8'h00); feed(1'b0, 8'h00);
     feed(1'b0, 8'h00); feed(1'b0, 8'h00); feed(1'b0, 8'h00);
     feed(1'b0, 8'h04);
-    check("FF 8A 01 00 00 00 00 00 00 04 -> 0x9D9A", crc == 16'h9D9A);
+    check("FF 4A 01 00 00 00 00 00 00 04 -> 0x98CA", crc == 16'h98CA);
 
     //------------------------------------------------------------------
     // init sin dato deja el acumulador en 0xFFFF

@@ -8,8 +8,9 @@
 // @date       2026-03-28
 //
 // @note       Este módulo fue generado automáticamente por HDL Coder y
-//             después se le sacó la segmentación. Incluye lógica de
-//             saturación interna en el integrador.
+//             después se le sacaron la segmentación y el integrador. Los dos
+//             arreglos están comentados donde viven; el del integrador es el
+//             que decide si esto es un Super-Twisting o una ley proporcional.
 //
 //             Tenía 28 ciclos de latencia, que a 250 kHz son 112 us de
 //             retardo muerto dentro del lazo: la corriente del inductor se
@@ -77,14 +78,12 @@ module stc
   wire signed [63:0] Product2_mul_temp;  // sfix64_En20
   wire signed [31:0] Product2_out1;  // sfix32_En20
   wire signed [63:0] Product1_out1;  // sfix64_En12
-  wire signed [63:0] Discrete_Time_Integrator_indtc;  // sfix64
-  wire signed [98:0] gain_mul_temp;  // sfix99_En61
-  wire signed [97:0] gain_cast;  // sfix98_En61
-  wire signed [31:0] Discrete_Time_Integrator_u_gain;  // sfix32
-  wire signed [31:0] Discrete_Time_Integrator_u_dtc;  // sfix32_En20
-  reg signed [31:0] Discrete_Time_Integrator_x_reg;  // sfix32_En20
-  wire signed [31:0] Discrete_Time_Integrator_u_add;  // sfix32_En20
-  wire signed [31:0] Discrete_Time_Integrator_u_sat;  // sfix32_En20
+  wire signed [63:0] Discrete_Time_Integrator_step_mul;  // sfix64_En40
+  wire signed [47:0] Discrete_Time_Integrator_step;  // sfix48_En32
+  reg signed [47:0] Discrete_Time_Integrator_x_reg = 48'sd0;  // sfix48_En32
+  wire signed [48:0] Discrete_Time_Integrator_u_add;  // sfix49_En32
+  wire signed [47:0] Discrete_Time_Integrator_u_sat;  // sfix48_En32
+  wire signed [31:0] Discrete_Time_Integrator_z;  // sfix32_En20
   wire signed [32:0] Sum_add_cast;  // sfix33_En20
   wire signed [32:0] Sum_add_cast_1;  // sfix33_En20
   wire signed [32:0] Sum_add_temp;  // sfix33_En20
@@ -120,26 +119,62 @@ module stc
   // 2. Cálculo del término integral: z = integral(-α * sign(s))
   //--------------------------------------------------------------------
 
+  // El paso del integrador es alpha * Ts, escrito a mano.
+  //
+  // Lo que había acá era la constante que dejó HDL Coder, 35'sh2BF2BA06F con
+  // la rebanada [92:61]. Esa cuenta multiplica los bits de alpha por 5.12e-9
+  // cuando un paso en En20 pide Ts * 2^8 = 1.024e-3: unas 200.000 veces menos.
+  // El incremento truncaba a cero para todo alpha por debajo de 47.719 — el
+  // registro 0x21 admite hasta 9.999 desde la interfaz — y del integrador no
+  // quedaba más que un trinquete de un LSB por ciclo con s < 0, que es el
+  // redondeo hacia abajo de un producto negativo y no una integración.
+  //
+  // O sea que lo que corría no era un Super-Twisting sino la ley proporcional
+  // u = -lambda*|s|^0.5*sign(s), que no puede sostener el ciclo de trabajo de
+  // equilibrio sin un error permanente de (d_eq/lambda)^2 — un ampere con
+  // lambda = 0.5 en el punto de 24 V a 48 V. Alpha no hacía nada, en ningún
+  // valor, y por eso el barrido de tb_stc_current tuvo que darle la
+  // prealimentación de 2048 para medir algo.
+  //
+  // El acumulador pasa de En20 a En32, en 48 bits. En En20 el paso de un alpha
+  // chico se perdía igual en el redondeo: alpha = 1 da 4,19 LSB por ciclo y
+  // alpha = 0,2 menos de uno, con lo que la ganancia efectiva no sería la
+  // escrita. Doce bits más de resolución los guardan y la salida sale por una
+  // rebanada.
+  localparam signed [34:0] TS_STEP = 35'sd1125899907;  // Ts * 2^20, en En28
+
   assign Product1_out1 = Sign_out1 * alpha;
 
-  assign Discrete_Time_Integrator_indtc = Product1_out1;
+  assign Discrete_Time_Integrator_step_mul = Product1_out1 * TS_STEP;
+  assign Discrete_Time_Integrator_step = Discrete_Time_Integrator_step_mul >>> 28;
 
-  assign gain_mul_temp = 35'sh2BF2BA06F * Discrete_Time_Integrator_indtc;
-  assign gain_cast = gain_mul_temp[97:0];
-  assign Discrete_Time_Integrator_u_gain = gain_cast[92:61];
+  assign Discrete_Time_Integrator_u_add = Discrete_Time_Integrator_x_reg
+                                        + Discrete_Time_Integrator_step;
 
-  assign Discrete_Time_Integrator_u_dtc = Discrete_Time_Integrator_u_gain;
+  // Integrador con topes, simétricos y en unidades del ciclo de trabajo.
+  //
+  // El tope que había miraba un solo lado y estaba puesto en el máximo del
+  // sfix32, o sea 2048 en unidades de una salida que satura en +/-1.0: no
+  // acotaba nada. Con el integrador andando eso importa. La acción de control
+  // satura en +/-1.0 y ahí el lazo queda abierto; sin tope, z sigue creciendo
+  // todo lo que dure la saturación y después hay que descargarlo antes de que
+  // el control vuelva a responder, que es el arrastre clásico del integrador.
+  //
+  // Dos veces el rango de la salida deja margen para que z sostenga el punto
+  // de operación y algo de corrección encima, y acota el descargue a algo del
+  // orden de 1/(alpha*Ts) ciclos.
+  localparam signed [47:0] Z_MAX =  48'sd8589934592;  // +2.0 en En32
+  localparam signed [47:0] Z_MIN = -48'sd8589934592;  // -2.0 en En32
 
-  assign Discrete_Time_Integrator_u_add = Discrete_Time_Integrator_x_reg + Discrete_Time_Integrator_u_dtc;
-
-  // Integrador con saturación (anti-windup parcial)
-  assign Discrete_Time_Integrator_u_sat = (Discrete_Time_Integrator_u_add > 32'sb01111111111111111101011100001010 ? 32'sb01111111111111111101011100001010 :
-              Discrete_Time_Integrator_u_add);
+  assign Discrete_Time_Integrator_u_sat =
+      (Discrete_Time_Integrator_u_add > Z_MAX) ? Z_MAX :
+      (Discrete_Time_Integrator_u_add < Z_MIN) ? Z_MIN :
+      Discrete_Time_Integrator_u_add[47:0];
 
   always @(posedge clk or posedge reset)
     begin : Discrete_Time_Integrator_reg_process
       if (reset == 1'b1) begin
-        Discrete_Time_Integrator_x_reg <= 32'sb00000000000000000000000000000000;
+        Discrete_Time_Integrator_x_reg <= 48'sd0;
       end
       else begin
         if (enb) begin
@@ -148,12 +183,16 @@ module stc
       end
     end
 
+  // De En32 a En20 son doce bits menos. Con los topes de arriba el valor entra
+  // de sobra en los treinta y dos, así que la rebanada no puede recortar.
+  assign Discrete_Time_Integrator_z = Discrete_Time_Integrator_x_reg[43:12];
+
   //--------------------------------------------------------------------
   // 3. Suma final y saturación de salida
   //--------------------------------------------------------------------
 
   assign Sum_add_cast = {Product2_out1[31], Product2_out1};
-  assign Sum_add_cast_1 = {Discrete_Time_Integrator_x_reg[31], Discrete_Time_Integrator_x_reg};
+  assign Sum_add_cast_1 = {Discrete_Time_Integrator_z[31], Discrete_Time_Integrator_z};
   assign Sum_add_temp = - ($signed(Sum_add_cast) + $signed(Sum_add_cast_1));
   
   // Saturación a +/- 1.0 (sfix21_En20)

@@ -51,9 +51,9 @@
 //
 // Toda trama válida produce una respuesta, que este módulo arma completa —
 // CRC propio incluido — y le entrega a klv_packer por resp_packet. Es un
-// paquete KLV de clave 8, que estaba libre:
+// paquete KLV de clave 4, justo encima de las de telemetría:
 //
-//     FF | 8A | OP | STATUS | ADDR_H | ADDR_L | V3 V2 V1 V0 | CRC_LO CRC_HI
+//     FF | 4A | OP | STATUS | ADDR_H | ADDR_L | V3 V2 V1 V0 | CRC_LO CRC_HI
 //
 // STATUS dice qué pasó y el valor es el que quedó efectivamente en el
 // registro, no el que se pidió. Escribir un valor y que la placa conteste con
@@ -196,7 +196,9 @@
 // @port      resp_ack        - Entrada,  1-bit, klv_packer tomó la respuesta (dominio clk).
 // @port      pwm_enable      - Entrada,  2-bit, Llaves de habilitación del PWM, tal como
 //                                              llegan del pin. Se sincronizan acá.
-// @port      rx_command      - Salida ,  8-bit, Modo de transmisión, registro 0x01.
+// @port      telem_run       - Salida ,  1-bit, Telemetría en marcha, registro 0x01.
+// @port      telem_sel       - Salida , 13-bit, Máscara de señales, registro 0x02, dominio de clk.
+// @port      telem_drops     - Entrada, 16-bit, Filas perdidas por el secuenciador, dominio del lazo.
 // @port      resp_packet     - Salida , 96-bit, Paquete KLV de respuesta, completo.
 // @port      resp_req        - Salida ,  1-bit, Hay una respuesta esperando (dominio clk_50).
 // @port      control_config  - Salida , 16-bit, Registro 0x00, sincronizado al dominio de clk.
@@ -216,12 +218,22 @@
 `timescale 1ns / 1ps
 
 module uart_rx_decoder #(
-    // Ganancias con las que arranca la placa, sfix32_En12. Son las del
-    // barrido sin desacoplamiento, que es el modo de encendido. Están acá y no
-    // como localparam porque los puertos las usan como valor inicial, y un
-    // banco de pruebas puede querer arrancar con otras.
-    parameter signed [31:0] GAIN_LAMBDA_RST = 32'h00000800,  //  0.5
-    parameter signed [31:0] GAIN_ALPHA_RST  = 32'h0000A000   // 10.0
+    // Ganancias con las que arranca la placa, sfix32_En12. Son las de la
+    // superficie de corriente pura sin desacoplamiento, que es el modo de
+    // encendido. Están acá y no como localparam porque los puertos las usan
+    // como valor inicial, y un banco de pruebas puede querer arrancar con
+    // otras.
+    //
+    // Las que había, 0.5 y 10, salieron de un barrido hecho cuando el
+    // integrador del Super-Twisting no integraba (ver stc.v): medían lambda
+    // sola, con alpha en cualquier valor. Con el integrador andando, alpha es
+    // lo que fija el tiempo de establecimiento — 0.5/(alpha*Ts), o sea 5 ms
+    // con alpha = 100 — y lambda lo que decide cuánto ruido del ADC llega al
+    // ciclo de trabajo. Estas dan, contra el modelo de la rama de la batería
+    // a 24 V / 48 V con 200 uH: 76 us al 90 % de un salto de 2 A a 4 A, un
+    // conteo de ADC de error en régimen y ningún extremo del PWM tocado.
+    parameter signed [31:0] GAIN_LAMBDA_RST = 32'h0000019A,  //   0.1
+    parameter signed [31:0] GAIN_ALPHA_RST  = 32'h00064000   // 100.0
 ) (
     input  wire        clk                   ,
     input  wire        clk_50                ,
@@ -234,7 +246,9 @@ module uart_rx_decoder #(
     input  wire [31:0] alpha_sc_live         ,
     input  wire [31:0] lambda_bat_live       ,
     input  wire [31:0] alpha_bat_live        ,
-    output reg  [ 7:0] rx_command     =  8'b0,
+    input  wire [15:0] telem_drops           ,
+    output reg         telem_run      =  1'b0,
+    output reg  [12:0] telem_sel      = 13'b0,
     output wire [95:0] resp_packet           ,
     output reg         resp_req       =  1'b0,
     output reg  [15:0] control_config = 16'b0,
@@ -261,9 +275,13 @@ module uart_rx_decoder #(
   localparam [7:0] ST_READ_ONLY = 8'h02;  // Escritura sobre un registro de sólo lectura
   localparam [7:0] ST_BAD_OP    = 8'h03;  // Operación desconocida
   localparam [7:0] ST_RANGE     = 8'h04;  // Valor fuera del rango del registro
+  localparam [7:0] ST_BUSY      = 8'h05;  // El registro no se puede cambiar ahora
 
   localparam [7:0] REG_CONFIG    = 8'h00;
   localparam [7:0] REG_STREAM    = 8'h01;
+  localparam [7:0] REG_TELEM_SEL = 8'h02;
+  localparam [7:0] REG_TELEM_DIV = 8'h03;
+  localparam [7:0] REG_TELEM_DRP = 8'h04;
   localparam [7:0] REG_I_SC_REF  = 8'h10;
   localparam [7:0] REG_I_BAT_REF = 8'h11;
   localparam [7:0] REG_V_SC_REF  = 8'h12;
@@ -338,6 +356,14 @@ module uart_rx_decoder #(
   // configuración se copian al dominio de clk con los avisos de más abajo;
   // las lecturas se contestan desde acá, así que no cruzan nada.
   reg [31:0] cfg_flags = 32'b0;
+  // Sombra de la máscara de telemetría. Cruza al dominio del lazo con su
+  // propio aviso, como la configuración con el suyo: el secuenciador tiene que
+  // ver los trece bits a la vez o armaría una fila con un plan y la mediría
+  // con otro.
+  reg [12:0] Telem_sel = 13'b0;
+  // Sombra de la marcha, para contestar la lectura del 0x01 sin cruzar nada.
+  // La salida hacia el lazo es su sincronización, más abajo.
+  reg        Telem_run = 1'b0;
   reg [31:0] I_sc_ref  = 32'b0;
   reg [31:0] I_bat_ref = 32'b0;
   reg [31:0] V_sc_ref  = 32'b0;
@@ -369,6 +395,10 @@ module uart_rx_decoder #(
   reg [31:0] mon_alp_sc = 32'b0;
   reg [31:0] mon_lam_bt = 32'b0;
   reg [31:0] mon_alp_bt = 32'b0;
+  // El contador de filas perdidas viaja con las ganancias, por el mismo aviso.
+  // Se lee una vez al terminar una exportación, así que un milisegundo de
+  // atraso no significa nada; lo que importa es que no se lea partido.
+  reg [15:0] mon_drops  = 16'b0;
 
   always @(posedge clk) begin
     mon_div <= mon_div + 8'd1;
@@ -377,6 +407,7 @@ module uart_rx_decoder #(
       mon_alp_sc <= alpha_sc_live  ;
       mon_lam_bt <= lambda_bat_live;
       mon_alp_bt <= alpha_bat_live ;
+      mon_drops  <= telem_drops    ;
       mon_toggle <= ~mon_toggle    ;
     end
   end
@@ -388,6 +419,7 @@ module uart_rx_decoder #(
   reg [31:0] live_alp_sc  = 32'b0;
   reg [31:0] live_lam_bt  = 32'b0;
   reg [31:0] live_alp_bt  = 32'b0;
+  reg [15:0] live_drops   = 16'b0;
 
   always @(posedge clk_50) begin
     mon_tog_meta <= mon_toggle  ;
@@ -398,6 +430,7 @@ module uart_rx_decoder #(
       live_alp_sc <= mon_alp_sc;
       live_lam_bt <= mon_lam_bt;
       live_alp_bt <= mon_alp_bt;
+      live_drops  <= mon_drops ;
     end
   end
 
@@ -429,6 +462,46 @@ module uart_rx_decoder #(
   end
 
   wire [31:0] status_word = {30'b0, pwm_enable_sync};
+
+  //------------------------------------------------------------------
+  // Divisor de muestreo, para el registro 0x03
+  //------------------------------------------------------------------
+  // Segunda instancia del mismo módulo combinacional que usa el secuenciador,
+  // acá alimentada con la sombra de este dominio. No se cruza el divisor de
+  // vuelta: se recalcula, y dos instancias del mismo módulo no pueden
+  // discrepar. Que discrepen sería que el anfitrión arme su eje temporal con
+  // un período que la placa no está usando, y nada en los datos lo delataría.
+  //
+  // El sintetizador se queda sólo con la lógica de `div`; el resto del plan no
+  // tiene carga en esta instancia.
+  // Combinacional desde la máscara, y registrado antes de que lo vea el banco
+  // de registros.
+  //
+  // Sin ese registro la cadena entera del planificador -- trece etapas -- caía
+  // entre `Telem_sel` y `resp_value` dentro de un solo ciclo de clk_50, con el
+  // multiplexor de lectura del banco encima, y era el camino crítico de todo
+  // el diseño: terminó en -0.179 ns.
+  //
+  // Registrarlo no cuesta latencia útil. `Telem_sel` sólo cambia cuando el
+  // anfitrión escribe el 0x02, y la lectura del 0x03 llega en una trama
+  // aparte, unos 98 us más tarde: casi cinco mil ciclos de clk_50 para un
+  // valor que ya está listo en el siguiente.
+  wire [ 7:0] telem_div_c;
+  reg  [ 7:0] telem_div = 8'd0;
+
+  always @(posedge clk_50) telem_div <= telem_div_c;
+
+  telemetry_planner PLANNER_RO_INST (
+      .sel        (Telem_sel),
+      .n_words    (         ),
+      .n_chunks   (         ),
+      .n_bytes    (         ),
+      .chunk_first(         ),
+      .chunk_words(         ),
+      .word_pos   (         ),
+      .wide       (         ),
+      .div        (telem_div_c)
+  );
 
   // La sombra que corresponde a una dirección de ganancia. Existe para que la
   // lectura y el rechazo por signo no repitan el mismo case dos veces.
@@ -480,7 +553,7 @@ module uart_rx_decoder #(
   always @(*) begin
     case (resp_idx)
       4'd0   : resp_byte_c = 8'hFF            ;
-      4'd1   : resp_byte_c = 8'h8A            ;  // clave 8, longitud 10
+      4'd1   : resp_byte_c = 8'h4A            ;  // clave 4, longitud 10
       4'd2   : resp_byte_c = frame_op         ;
       4'd3   : resp_byte_c = resp_status      ;
       4'd4   : resp_byte_c = 8'h00            ;  // ADDR_H
@@ -505,7 +578,7 @@ module uart_rx_decoder #(
 
   // El CRC viaja con el byte menos significativo primero, igual que en la
   // trama de comando y que en Modbus.
-  assign resp_packet = {8'hFF, 8'h8A, frame_op, resp_status,
+  assign resp_packet = {8'hFF, 8'h4A, frame_op, resp_status,
                         8'h00, frame_addr, resp_value,
                         resp_crc[7:0], resp_crc[15:8]};
 
@@ -543,6 +616,11 @@ module uart_rx_decoder #(
   reg  gan_tog_meta = 1'b0;
   reg  gan_tog_sync = 1'b0;
   reg  gan_tog_prev = 1'b0;
+  reg  sel_toggle   = 1'b0;
+  reg  sel_tog_meta = 1'b0;
+  reg  sel_tog_sync = 1'b0;
+  reg  sel_tog_prev = 1'b0;
+  reg  run_meta     = 1'b0;
   wire pe                 ;  // Pulso de carga de referencias, un ciclo de clk
 
   // Lógica de rampa (dominio clk)
@@ -563,7 +641,8 @@ module uart_rx_decoder #(
       byte_idx    <=  3'd0;
       byte_timer  <= 23'b0;
       resp_req    <=  1'b0;
-      rx_command  <=  8'b0;
+      Telem_run   <=  1'b0;
+      Telem_sel   <= 13'b0;
       cfg_flags   <= 32'b0;
       frame_op    <=  8'b0;
       frame_addr  <=  8'b0;
@@ -652,16 +731,48 @@ module uart_rx_decoder #(
                   resp_status <= ST_OK                     ;
                 end
                 REG_STREAM: begin
-                  // Los modos válidos son 0 a 7. Un valor mayor no se aplica:
-                  // dejaría al empaquetador sin caso y cortaría la telemetría.
-                  if (frame_value > 32'd7) begin
-                    resp_value  <= {24'b0, rx_command};
-                    resp_status <= ST_RANGE           ;
+                  // Marcha o paro, y nada más. Los ocho modos de transmisión
+                  // que había acá — una señal, un par, todas — desaparecieron
+                  // con las claves KLV fijas: cualquiera de ellos es hoy una
+                  // máscara escrita en el 0x02.
+                  if (frame_value > 32'd1) begin
+                    resp_value  <= {31'b0, Telem_run};
+                    resp_status <= ST_RANGE          ;
                   end else begin
-                    rx_command  <= frame_value[7:0]         ;
-                    resp_value  <= {24'b0, frame_value[7:0]};
-                    resp_status <= ST_OK                    ;
+                    Telem_run   <= frame_value[0]         ;
+                    resp_value  <= {31'b0, frame_value[0]};
+                    resp_status <= ST_OK                  ;
                   end
+                end
+                REG_TELEM_SEL: begin
+                  // Sólo trece bits existen. Se guarda lo enmascarado y se
+                  // contesta eso, así una selección que no cabe vuelve
+                  // visiblemente cambiada en vez de recortada en silencio.
+                  //
+                  // Con la telemetría en marcha no se toca: el secuenciador
+                  // está armando filas con este plan, y cambiarlo a mitad de
+                  // camino le daría al anfitrión una fila con un largo y otra
+                  // con otro sin ninguna forma de notarlo. Hay que parar.
+                  if (Telem_run) begin
+                    resp_value  <= {19'b0, Telem_sel};
+                    resp_status <= ST_BUSY           ;
+                  end else begin
+                    Telem_sel   <= frame_value[12:0]         ;
+                    sel_toggle  <= ~sel_toggle               ;
+                    resp_value  <= {19'b0, frame_value[12:0]};
+                    resp_status <= ST_OK                     ;
+                  end
+                end
+                REG_TELEM_DIV: begin
+                  // El período de muestreo lo decide la placa a partir de la
+                  // selección. Que lo fijara el anfitrión sería dejarle elegir
+                  // un ritmo que no entra en el cable.
+                  resp_value  <= {24'b0, telem_div};
+                  resp_status <= ST_READ_ONLY      ;
+                end
+                REG_TELEM_DRP: begin
+                  resp_value  <= {16'b0, live_drops};
+                  resp_status <= ST_READ_ONLY       ;
                 end
                 REG_I_SC_REF: begin
                   I_sc_ref    <= frame_value;
@@ -735,7 +846,19 @@ module uart_rx_decoder #(
                   resp_status <= ST_OK    ;
                 end
                 REG_STREAM: begin
-                  resp_value  <= {24'b0, rx_command};
+                  resp_value  <= {31'b0, Telem_run};
+                  resp_status <= ST_OK             ;
+                end
+                REG_TELEM_SEL: begin
+                  resp_value  <= {19'b0, Telem_sel};
+                  resp_status <= ST_OK             ;
+                end
+                REG_TELEM_DIV: begin
+                  resp_value  <= {24'b0, telem_div};
+                  resp_status <= ST_OK             ;
+                end
+                REG_TELEM_DRP: begin
+                  resp_value  <= {16'b0, live_drops};
                   resp_status <= ST_OK              ;
                 end
                 REG_I_SC_REF: begin
@@ -831,6 +954,24 @@ module uart_rx_decoder #(
     gan_tog_meta <= gain_toggle ;
     gan_tog_sync <= gan_tog_meta;
     gan_tog_prev <= gan_tog_sync;
+    sel_tog_meta <= sel_toggle  ;
+    sel_tog_sync <= sel_tog_meta;
+    sel_tog_prev <= sel_tog_sync;
+
+    // La marcha es un bit solo, así que no puede leerse partida y no necesita
+    // aviso: dos flip-flops alcanzan. Igual llega después que la máscara, que
+    // es lo que importa — entre las dos escrituras hay una trama entera, unos
+    // 98 us, y el aviso de la máscara tarda tres ciclos del lazo.
+    if (~reset_n) begin
+      run_meta  <= 1'b0;
+      telem_run <= 1'b0;
+    end else begin
+      run_meta  <= Telem_run;
+      telem_run <= run_meta ;
+    end
+
+    if (~reset_n) telem_sel <= 13'b0;
+    else if (sel_tog_sync ^ sel_tog_prev) telem_sel <= Telem_sel;
 
     // Las ganancias se cargan de golpe en el flanco de su propio aviso. Las
     // cuatro juntas aunque se haya escrito una sola: las otras tres se copian

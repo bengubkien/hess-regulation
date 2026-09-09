@@ -238,6 +238,10 @@ reset_controller RESET_CONTROLLER_INST (
   wire signed [31:0] lambda_bat_live;
   wire signed [31:0] alpha_bat_live ;
 
+  // Las superficies de deslizamiento, para la telemetría. Cero sin rama STC.
+  wire signed [31:0] s_1_live;
+  wire signed [31:0] s_2_live;
+
   // Este bloque encapsula toda la lógica de los lazos de control en cascada
   // y calcula los ciclos de trabajo finales para los PWM.
   control_subsystem CONTROL_SUBSYSTEM_INST (
@@ -274,6 +278,10 @@ reset_controller RESET_CONTROLLER_INST (
       // Salidas de ciclo de trabajo
       .d_1(d_1),
       .d_2(d_2),
+
+      // Las superficies que ve cada Super-Twisting, hacia la telemetría
+      .s_1_live(s_1_live),
+      .s_2_live(s_2_live),
 
       // Salidas para visualización
       .isc_ref_display (isc_ref_display),
@@ -325,6 +333,12 @@ reset_controller RESET_CONTROLLER_INST (
       .adc_channel_3(adc_channel_3),
       .adc_channel_4(adc_channel_4),
       .adc_channel_5(adc_channel_5),
+
+      // Variables internas del control, para la telemetría seleccionable
+      .s_1_live(s_1_live),
+      .s_2_live(s_2_live),
+      .d_1(d_1),
+      .d_2(d_2),
 
       // Llaves del PWM, para publicarlas en el registro de estado
       .pwm_enable(SW[1:0]),
