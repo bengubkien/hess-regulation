@@ -66,6 +66,13 @@
 //                                                    ciclo de trabajo directo.
 //                                 control_config[15:11]: Libres.
 //
+// @port      pwm_enable       - Entrada, 2 bits, las llaves físicas del PWM (SW[1:0]), sin
+//                                sincronizar. Bit 0 el convertidor 1 (d_1), bit 1 el
+//                                convertidor 2 (d_2). Cada controlador se mantiene en reset
+//                                mientras la llave de su convertidor esté abierta, de modo
+//                                que ningún integrador acumule contra una etapa que no
+//                                conmuta. Entra cruda y se sincroniza acá adentro.
+//
 // @portgroup Entradas de Señales Medidas
 // @port      i_sc, i_bat, v_sc, v_bat, v_bus - Entradas de 32 bits con las señales filtradas.
 //
@@ -164,6 +171,12 @@ module control_subsystem (
     input        reset_n,
     input [15:0] control_config,
 
+    // --- Llaves de PWM, sin sincronizar (SW[1:0]) ---
+    // Bit 0 el convertidor 1 (supercapacitor, d_1), bit 1 el convertidor 2
+    // (batería, d_2). Entran crudas: la sincronización al dominio del lazo se
+    // hace acá abajo, que es donde se usan.
+    input [ 1:0] pwm_enable,
+
     // --- Ganancias del Super-Twisting (registros 0x20-0x23, sfix32_En12) ---
     input signed [31:0] lambda_sc,
     input signed [31:0] alpha_sc,
@@ -261,6 +274,35 @@ module control_subsystem (
 
   assign stc_en = control_config[0];
 
+  //----------- Sincronización de las llaves del PWM -----------
+  //
+  // Las llaves son mecánicas y no tienen relación con ningún flanco de este
+  // reloj, así que entran por dos flip-flops antes de tocar nada. Importa más
+  // que de costumbre porque de acá salen resets asíncronos: metidas crudas, la
+  // liberación del reset caería en cualquier momento del ciclo del lazo y no
+  // hay forma de cumplir recovery/removal contra un dedo.
+  //
+  // Con estos dos registros la señal que ve cada controlador es síncrona al
+  // lazo, de modo que tanto la puesta como la salida del reset ocurren
+  // alineadas con el flanco.
+  reg [1:0] pwm_en_meta = 2'b0;
+  reg [1:0] pwm_en_sync = 2'b0;
+
+  always @(posedge clk) begin
+    if (~reset_n) begin
+      pwm_en_meta <= 2'b0;
+      pwm_en_sync <= 2'b0;
+    end else begin
+      pwm_en_meta <= pwm_enable  ;
+      pwm_en_sync <= pwm_en_meta ;
+    end
+  end
+
+  // Una por convertidor, con la numeración de la placa: la 1 manda a d_1
+  // (supercapacitor) y la 2 a d_2 (batería).
+  wire stage_1_on = pwm_en_sync[0];
+  wire stage_2_on = pwm_en_sync[1];
+
   //----------- Lógica Interna del Subsistema -----------
 
   // Selección de la referencia para los lazos de corriente. Cada bit elige
@@ -279,7 +321,7 @@ module control_subsystem (
   // Lazo de control de tensión del bus (genera referencia de corriente para convertidor 1)
   pi_gs_voltage PI_V_BUS_INST (
       .clk               (clk),
-      .reset_n           (control_config[1] & ~stc_en),  // Reset si STC está activo
+      .reset_n           (control_config[1] & ~stc_en & stage_1_on),
       .gain_scheduling_en(control_config[7]),
       .v_bus_ref         (v_bus_ref),
       .v_bus             (v_bus),
@@ -290,7 +332,7 @@ module control_subsystem (
   // Lazo de control de corriente del convertidor 1
   pi_current PI_I_SC_INST (
       .clk(clk),
-      .reset_n(reset_n & ~stc_en),
+      .reset_n(reset_n & ~stc_en & stage_1_on),
       .integral_action_en(1'b1),
       .current_ref(Isc_ref_input_pi),
       .current(i_sc),
@@ -300,7 +342,7 @@ module control_subsystem (
   // Lazo de control de tensión de supercapacitores (genera referencia de corriente para convertidor 2)
   pi_voltage PI_V_SC_INST (
       .clk           (clk),
-      .reset_n       (control_config[2] & ~stc_en),
+      .reset_n       (control_config[2] & ~stc_en & stage_2_on),
       .v_sc_ref      (v_sc_ref),
       .v_sc          (v_sc),
       .control_action(I_bat_ref_pi)
@@ -309,7 +351,7 @@ module control_subsystem (
   // Lazo de control de corriente del convertidor 2
   pi_current PI_I_BAT_INST (
       .clk(clk),
-      .reset_n(reset_n & ~stc_en),
+      .reset_n(reset_n & ~stc_en & stage_2_on),
       // Simétrica con PI_I_SC. El interruptor que la apagaba colgaba de SW[8],
       // el mismo que habilitaba las comunicaciones, y venía así desde el
       // primer commit del archivo sin ninguna razón de control detrás: los dos
@@ -337,6 +379,10 @@ module control_subsystem (
   wire               stc_reset;
 
   // Reset del STC si el sistema está en reset o el STC está deshabilitado.
+  //
+  // Lo que falta acá a propósito es la llave del PWM: se agrega por separado
+  // en cada instancia, porque cada controlador depende de la llave de SU
+  // convertidor y no de las dos. Ver el comentario de más abajo.
   assign stc_reset = ~reset_n | ~stc_en;
 
   //----------------------------------------------------------------
@@ -424,7 +470,7 @@ module control_subsystem (
       .ZETA      (32'sd20          )
   ) ADAPTIVE_SC_INST (
       .clk       (clk                       ),
-      .reset     (stc_reset | ~adaptive_sc_on),
+      .reset     (stc_reset | ~adaptive_sc_on | ~stage_1_on),
       .clk_enable(1'b1                      ),
       .s         (w_s2                      ),
       .ce_out    (                          ),
@@ -442,7 +488,7 @@ module control_subsystem (
       .ZETA      (32'sd10          )
   ) ADAPTIVE_BAT_INST (
       .clk       (clk                         ),
-      .reset     (stc_reset | ~adaptive_bat_on),
+      .reset     (stc_reset | ~adaptive_bat_on | ~stage_2_on),
       .clk_enable(1'b1                        ),
       .s         (w_s1                        ),
       .ce_out    (                            ),
@@ -457,10 +503,31 @@ module control_subsystem (
   wire signed [31:0] lambda_bat_eff = adaptive_bat_on ? lambda_ad_bat : lambda_bat;
   wire signed [31:0] alpha_bat_eff  = adaptive_bat_on ? alpha_ad_bat  : alpha_bat ;
 
-  // Controladores Super-Twisting para ambos convertidores
+  // Controladores Super-Twisting para ambos convertidores.
+  //
+  // Cada uno se mantiene en reset mientras la llave de su convertidor esté
+  // abierta. Sin eso el integrador arranca en cuanto se elige la arquitectura
+  // y se pone a integrar contra un error sobre el que no puede actuar: con la
+  // fuente todavía apagada la corriente es cero, s = -i_ref, y z se va al tope
+  // de -2.0 en unos 20 ms. Cuando después se cierra la llave, el ciclo de
+  // trabajo ya está clavado en el recorte del 90 % y hacen falta otros 25 ms
+  // de saturación para descargarlo, con la etapa de potencia energizada.
+  //
+  // Con el reset atado a la llave el controlador sale de cero justo cuando
+  // empieza a poder actuar, que es la única condición inicial que no depende
+  // de en qué orden ni con cuánta pausa el operador hizo las cosas. Es también
+  // el arranque seguro para un elevador: ciclo de trabajo cero es la salida
+  // por el diodo.
+  //
+  // Es por convertidor y no una sola condición para los dos, porque las llaves
+  // son independientes y poner en marcha uno solo es el procedimiento normal.
+  // La excepción es el desacoplamiento, que mezcla los dos canales: con una
+  // etapa abierta su acción entra como cero en la inversa del otro. No es un
+  // modo que se use — el desacoplamiento pide las dos superficies cruzadas y
+  // por lo tanto los dos convertidores — pero conviene saberlo.
   stc STC_SC_INST (
       .clk(clk),
-      .reset(stc_reset),
+      .reset(stc_reset | ~stage_1_on),
       .clk_enable(1'b1),
       .s(w_s2),
       .alpha(alpha_sc_eff),
@@ -471,7 +538,7 @@ module control_subsystem (
 
   stc STC_BAT_INST (
       .clk(clk),
-      .reset(stc_reset),
+      .reset(stc_reset | ~stage_2_on),
       .clk_enable(1'b1),
       .s(w_s1),
       .alpha(alpha_bat_eff),

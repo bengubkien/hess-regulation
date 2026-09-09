@@ -85,7 +85,9 @@ foreach shadow {I_sc_ref I_bat_ref V_sc_ref V_bus_ref cfg_flags \
 
 # Las llaves fisicas del panel. Un dedo las mueve cuando quiere, asi que no
 # hay flanco de reloj con el que relacionarlas. Las que importan ya entran por
-# dos flip-flops (pwm_enable en uart_rx_decoder).
+# dos flip-flops: pwm_enable en uart_rx_decoder, para contestar el registro de
+# estado, y otra vez en control_subsystem, donde de esos bits salen los resets
+# de los controladores.
 set_false_path -from [get_ports {SW[*]}]
 set_false_path -from [get_ports {KEY[*]}]
 

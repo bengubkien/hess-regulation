@@ -250,6 +250,11 @@ reset_controller RESET_CONTROLLER_INST (
       .reset_n(reset_n),
       .control_config(control_config),
 
+      // Las llaves del PWM, para que ningún controlador integre contra una
+      // etapa que no está conmutando. Van crudas: control_subsystem las
+      // sincroniza a loop_clk, que es donde las usa.
+      .pwm_enable(SW[1:0]),
+
       // Ganancias del Super-Twisting, registros 0x20-0x23
       .lambda_sc (lambda_sc ),
       .alpha_sc  (alpha_sc  ),

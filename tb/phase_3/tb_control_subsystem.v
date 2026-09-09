@@ -194,6 +194,10 @@ module tb_control_subsystem ();
     .clk              (clk),
     .reset_n          (reset_n),
     .control_config (control_config),
+    // Las dos etapas cerradas durante todo el banco. Este banco mide los
+    // lazos, no la puesta en marcha: con las llaves abiertas los
+    // controladores quedan en reset a propósito y no habría nada que medir.
+    .pwm_enable       (2'b11),
     .lambda_sc        (LAM_SC ),
     .alpha_sc         (ALP_SC ),
     .lambda_bat       (LAM_BAT),
