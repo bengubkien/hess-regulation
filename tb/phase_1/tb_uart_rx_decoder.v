@@ -72,8 +72,13 @@ module tb_uart_rx_decoder ();
   localparam [7:0] REG_STATUS    = 8'h70;
 
   // Ganancias de encendido, las mismas que trae el DUT por parámetro.
-  localparam [31:0] LAMBDA_RST = 32'h00000800;  //  0.5 en En12
-  localparam [31:0] ALPHA_RST  = 32'h0000A000;  // 10.0 en En12
+  //
+  // Tienen que seguir a GAIN_LAMBDA_RST / GAIN_ALPHA_RST de uart_rx_decoder.v.
+  // Se quedaron en 0.5 y 10 cuando el arreglo del integrador del
+  // Super-Twisting movió las del RTL a 0.1 y 100, y estas cuatro
+  // comprobaciones fallaban desde entonces.
+  localparam [31:0] LAMBDA_RST = 32'h0000019A;  //   0.1 en En12
+  localparam [31:0] ALPHA_RST  = 32'h00064000;  // 100.0 en En12
 
   //--------------------------------------------------------------------
   // Señales del DUT
@@ -239,10 +244,10 @@ module tb_uart_rx_decoder ();
   initial resp_ack   = 1'b0;
   initial pwm_enable  = 2'b00;
   initial telem_drops = 16'd0;
-  initial lam_sc_live = 32'h00000800;
-  initial alp_sc_live = 32'h0000A000;
-  initial lam_bt_live = 32'h00000800;
-  initial alp_bt_live = 32'h0000A000;
+  initial lam_sc_live = LAMBDA_RST;
+  initial alp_sc_live = ALPHA_RST ;
+  initial lam_bt_live = LAMBDA_RST;
+  initial alp_bt_live = ALPHA_RST ;
 
   always @(posedge clk_loop) begin
     if (resp_req && !resp_ack) begin
@@ -569,10 +574,10 @@ module tb_uart_rx_decoder ();
     // negativa se rechace: en el Super-Twisting las dos son positivas por
     // construcción, y con el signo cambiado el control empuja para el lado
     // contrario del deslizamiento.
-    check("lambda del convertidor 1 arranca en 0.5", lambda_sc == LAMBDA_RST);
-    check("alpha del convertidor 1 arranca en 10",   alpha_sc  == ALPHA_RST );
-    check("lambda del convertidor 2 arranca en 0.5", lambda_bat == LAMBDA_RST);
-    check("alpha del convertidor 2 arranca en 10",   alpha_bat  == ALPHA_RST );
+    check("lambda del convertidor 1 arranca en 0.1", lambda_sc == LAMBDA_RST);
+    check("alpha del convertidor 1 arranca en 100",  alpha_sc  == ALPHA_RST );
+    check("lambda del convertidor 2 arranca en 0.1", lambda_bat == LAMBDA_RST);
+    check("alpha del convertidor 2 arranca en 100",  alpha_bat  == ALPHA_RST );
 
     // Los cuatro valores del juego con desacoplamiento, uno por registro, para
     // comprobar de paso que no hay dos direcciones cableadas al mismo destino.

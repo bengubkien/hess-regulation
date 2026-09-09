@@ -91,6 +91,17 @@ module tb_uart_transceiver ();
   //--------------------------------------------------------------------
   // Secuencia de prueba
   //--------------------------------------------------------------------
+  // Sobre el pulso de data_valid hacia el transmisor: se levanta, se espera el
+  // flanco de subida que el transmisor muestrea, y recien se baja en el flanco
+  // de BAJADA siguiente.
+  //
+  // Bajarlo justo despues del @(posedge clk), que es lo que habia, es una
+  // condicion de carrera: el proceso de este banco y el always del transmisor
+  // despiertan los dos en ese mismo flanco, y el orden entre ellos no esta
+  // definido. Si el banco corre primero, tx_dv ya vale 0 cuando el transmisor
+  // lo lee y la trama no sale nunca. Con Icarus pasa exactamente eso: el
+  // banco se cuelga en el primer wait(rx_dv) con la FSM del receptor sin
+  // salir de reposo.
   initial begin
     $display("========================================");
     $display(" Fase 1.6: UART Loopback");
@@ -106,6 +117,7 @@ module tb_uart_transceiver ();
     tx_byte = 8'hA5;
     tx_dv = 1'b1;
     @(posedge clk);
+    @(negedge clk);  // ver la nota del pulso de data_valid
     tx_dv = 1'b0;
 
     wait(rx_dv);
@@ -121,6 +133,7 @@ module tb_uart_transceiver ();
     tx_byte = 8'h5A;
     tx_dv = 1'b1;
     @(posedge clk);
+    @(negedge clk);  // ver la nota del pulso de data_valid
     tx_dv = 1'b0;
 
     wait(rx_dv);
@@ -135,6 +148,7 @@ module tb_uart_transceiver ();
     tx_byte = 8'h12;
     tx_dv = 1'b1;
     @(posedge clk);
+    @(negedge clk);  // ver la nota del pulso de data_valid
     tx_dv = 1'b0;
     wait(tx_done);
     @(posedge clk);
@@ -142,6 +156,7 @@ module tb_uart_transceiver ();
     tx_byte = 8'h34;
     tx_dv = 1'b1;
     @(posedge clk);
+    @(negedge clk);  // ver la nota del pulso de data_valid
     tx_dv = 1'b0;
     
     wait(rx_dv); // Wait for 0x34

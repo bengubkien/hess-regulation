@@ -30,17 +30,26 @@
 // de trabajo termina pegado a un extremo es el control y no el punto de
 // operación.
 //
-// Qué se barre y por qué: lambda recorre décadas en vez de valores cercanos.
-// La pregunta todavía no es cuál es la sintonía buena sino si existe alguna.
-// alpha se mantiene en 20*lambda, que es la relación alpha = 2*epsilon*lambda
-// del trabajo publicado con epsilon = 10.
+// Qué se barre y por qué: una grilla de lambda contra alpha, las dos por
+// separado. Antes alpha iba atada a 20*lambda, que es la relación
+// alpha = 2*epsilon*lambda del trabajo publicado con epsilon = 10, y con una
+// sola variable no hay forma de distinguir qué hace cada una.
 //
-// OJO: los resultados que este banco informó antes del arreglo del integrador
-// de stc.v no valen. Con el integrador muerto alpha no hacía nada, así que el
-// barrido midió lambda sola y con la prealimentación puesta a mano (ver
-// FF_DUTY) sosteniendo el punto de operación. Hay que correrlo de nuevo, y con
-// FF_DUTY en 0 si lo que se quiere medir es el algoritmo. Barrer las dos
-// ganancias por separado, además: atarlas con 20*lambda no las separa.
+// Atarlas tenía sentido mientras el integrador de stc.v no integraba: alpha no
+// hacía nada en ningún valor, así que el barrido medía lambda sola y la
+// prealimentación puesta a mano sostenía el punto de operación (ver FF_DUTY).
+// Arreglado el integrador, con FF_DUTY en 0 y la grilla separada, cada ganancia
+// se ve por lo que hace:
+//
+//   lambda decide el error de régimen, que es lo que este banco mide. Sube
+//          rápido con ella: 0.05 da 1.7 mA y 0.5 da 183 mA.
+//   alpha  decide cuánto tarda z en llegar al ciclo de trabajo de equilibrio,
+//          0.5/(alpha*Ts) ciclos, y casi no toca el error de régimen. Por eso
+//          las columnas de la grilla salen casi iguales entre sí: es el
+//          resultado esperado, no un barrido que no está midiendo nada.
+//
+// El par que trae el RTL por defecto, lambda = 0.1 con alpha = 100, está en la
+// grilla a propósito: es el punto que hay que poder mirar sin recompilar.
 //
 // La cuenta que anticipa el resultado, y que conviene tener a mano antes de
 // culpar a la sintonía:
@@ -80,7 +89,12 @@ module tb_stc_current;
   localparam signed [63:0] V_BAT_Q20   = 24 * ONE_Q20;
   localparam signed [63:0] V_BUS_Q20   = 48 * ONE_Q20;
 
-  localparam integer SETTLE_TICKS  = 2500;  // 10 ms para llegar al régimen
+  // El integrador tiene que rampar solo hasta d = 0.5, y eso son
+  // 0.5/(alpha*Ts) ciclos: 2500 con alpha = 50, 1250 con 100, 625 con 200.
+  // 7500 (30 ms) deja factor tres sobre el punto más lento de la grilla. Los
+  // 2500 que había alcanzaban justo para alpha = 50 y para nada por debajo,
+  // que es de dónde salían los errores enormes de los puntos de alpha chico.
+  localparam integer SETTLE_TICKS  = 7500;  // 30 ms para llegar al régimen
   localparam integer MEASURE_TICKS = 1250;  // 5 ms de medición
 
   // Límite de corriente del ensayo. Un convertidor real tiene protección y un
@@ -146,9 +160,8 @@ module tb_stc_current;
   //
   // Con FF_DUTY en 0 el control tiene que llegar solo al ciclo de trabajo de
   // operación, que es el ensayo honesto del algoritmo: ahí alpha fija el
-  // tiempo de rampa, 0.5/(alpha*Ts), y hay que darle a SETTLE_TICKS margen de
-  // sobra para ese número — con alpha = 10 son 50 ms, cinco veces la ventana
-  // de este banco tal como está.
+  // tiempo de rampa, 0.5/(alpha*Ts), y SETTLE_TICKS tiene que darle margen
+  // para ese número. Por eso la grilla no baja de alpha = 50.
   localparam [11:0] FF_DUTY = 12'd0;
 
   duty_cycle_calculator DUTY_INST (
@@ -241,7 +254,7 @@ module tb_stc_current;
       flip_pct = (100.0 * flip_count) / MEASURE_TICKS;
 
       $display("  lambda=%8.3f  alpha=%9.3f | error medio %7.4f A | extremo %6.2f %% | saltos %6.2f %%",
-               lambda_real, lambda_real * 20.0, err_mean, rail_pct, flip_pct);
+               lambda_real, $itor(alpha) / 4096.0, err_mean, rail_pct, flip_pct);
 
       // Un punto cuenta como control si el ciclo de trabajo pasa la mayor
       // parte del tiempo fuera de los extremos Y además la corriente se
@@ -269,23 +282,36 @@ module tb_stc_current;
     $display(" Un convertidor, bus rigido, referencia 2 A");
     $display("========================================");
 
-    // El barrido se concentra donde la cuenta dice que está el punto útil. El
-    // término proporcional es lambda*|s|^0.5 y la salida satura en +/-1.0, así
-    // que con un error de corriente del orden de 0.5 A hace falta
-    // lambda * 0.7 <~ 1, es decir lambda del orden de la unidad. Los 50 que
-    // trae el RTL dan 35: satura antes de empezar.
-    run_point(32'sh00032000, 32'sh003E8000, 50.0 );  // lo que hay en el RTL
-    run_point(32'sh00005000, 32'sh00064000,  5.0 );
-    run_point(32'sh00002000, 32'sh00028000,  2.0 );
-    run_point(32'sh00001000, 32'sh00014000,  1.0 );
-    run_point(32'sh00000800, 32'sh0000A000,  0.5 );
-    run_point(32'sh00000333, 32'sh00004000,  0.2 );
+    // La grilla: cuatro lambdas por tres alphas. lambda barre el rango donde
+    // la cuenta dice que está el punto útil -- el término proporcional es
+    // lambda*|s|^0.5 y la salida satura en +/-1.0, así que con errores de
+    // corriente del orden de 0.5 A hace falta lambda por debajo de la unidad;
+    // los 50 que traía el diseño dan 35 y saturan antes de empezar. alpha
+    // barre un factor cuatro alrededor del valor del RTL para que se vea que
+    // mueve el transitorio y no el error de régimen.
+
+    run_point(32'sh000000CD, 32'sh00032000,   0.050);
+    run_point(32'sh000000CD, 32'sh00064000,   0.050);
+    run_point(32'sh000000CD, 32'sh000C8000,   0.050);
+
+    run_point(32'sh0000019A, 32'sh00032000,   0.100);
+    run_point(32'sh0000019A, 32'sh00064000,   0.100);  // el par del RTL
+    run_point(32'sh0000019A, 32'sh000C8000,   0.100);
+
+    run_point(32'sh00000333, 32'sh00032000,   0.200);
+    run_point(32'sh00000333, 32'sh00064000,   0.200);
+    run_point(32'sh00000333, 32'sh000C8000,   0.200);
+
+    run_point(32'sh00000800, 32'sh00032000,   0.500);
+    run_point(32'sh00000800, 32'sh00064000,   0.500);
+    run_point(32'sh00000800, 32'sh000C8000,   0.500);
 
     $display("========================================");
-    if (fail_count == 6)
-      $display(" NINGUNA de las 6 ganancias controla la corriente");
-    else
-      $display(" %0d de 6 ganancias controlan la corriente", 6 - fail_count);
+    $display(" %0d de 12 combinaciones controlan la corriente", 12 - fail_count);
+    // La misma línea de veredicto que el resto de la suite, para que un
+    // script pueda decir si el banco pasó sin entender qué mide.
+    if (fail_count == 0) $display(" TODOS LOS TESTS APROBADOS");
+    else                 $display(" *** %0d FALLIDOS ***", fail_count);
     $display("========================================");
     $stop;
   end

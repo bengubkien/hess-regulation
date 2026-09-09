@@ -28,6 +28,10 @@ module tb_s_sc;
   //--------------------------------------------------------------------
   localparam Q20 = 1 << 20;
 
+  // k_2 de s_sc.v: 33'sh0CCCCCCCD interpretado en En36 = 0.05.
+  localparam K_2_NUM = 1;
+  localparam K_2_DEN = 20;
+
 
   //--------------------------------------------------------------------
   // Señales del DUT
@@ -91,9 +95,18 @@ module tb_s_sc;
     //------------------------------------------------------------------
     // Prueba 3: Solo error de corriente
     //------------------------------------------------------------------
+    // La corriente entra multiplicada por k_2, que en s_sc.v es la constante
+    // 33'sh0CCCCCCCD en En36, o sea 0.05. Con 10 A de error la superficie vale
+    // 0.5, no 1.0: este caso esperaba k_2 = 0.1 desde el commit que trajo el
+    // modulo y el banco juntos, asi que nunca habia pasado.
+    //
+    // K_2_NUM/K_2_DEN en vez de un 0.5 escrito a mano para que, si alguien
+    // resintoniza k_2, haya que tocar un solo numero y este de al lado del
+    // que dice de donde sale.
     v_bus = 0; v_bus_ref = 0; i_sc_ref = 0; i_sc = 10 * Q20;
     #10;
-    check("T3 (Error I): s_sc == 1.0", s_sc_val == 1 * Q20);
+    check("T3 (Error I): s_sc == 10 A * k_2 == 0.5",
+          s_sc_val == (10 * Q20 * K_2_NUM) / K_2_DEN);
     
     //------------------------------------------------------------------
     // Resumen

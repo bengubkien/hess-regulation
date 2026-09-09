@@ -72,7 +72,15 @@ module tb_uart_rx_framing ();
     input       stop_level;
     integer i;
     begin
-      clear_dv = 1'b1; @(posedge clk); clear_dv = 1'b0;
+      // Se baja en el flanco de bajada y no justo despues del de subida: el
+      // proceso que lleva dv_seen despierta en el mismo flanco que esta tarea
+      // y el orden entre los dos no esta definido, asi que bajandolo ahi el
+      // borrado se pierde segun el simulador. Con Icarus se perdia, y la
+      // trama rechazada de la prueba 2 aparecia con el dv_seen de la 1.
+      clear_dv = 1'b1;
+      @(posedge clk);
+      @(negedge clk);
+      clear_dv = 1'b0;
       serial_line = 1'b0;                 // bit de inicio
       #(BIT_PERIOD);
       for (i = 0; i < 8; i = i + 1) begin
