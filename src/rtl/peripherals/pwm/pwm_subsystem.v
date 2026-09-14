@@ -27,6 +27,8 @@
 // mantendrá en bajo.
 //
 // @port      pwm_clk          	- Entrada, Reloj de alta frecuencia para los generadores PWM.
+// @port      duty_clk            - Reloj de 250 kHz de las entradas de duty registradas.
+// @port      reset_n             - Reset global; liberacion local sincronizada a pwm_clk.
 // @port      duty_cycle_1     	- Entrada, Ciclo de trabajo de 12 bits para el convertidor 1.
 // @port      duty_cycle_2     	- Entrada, Ciclo de trabajo de 12 bits para el convertidor 2.
 // @port      pwm_1_enable      	- Entrada, Habilitación para las salidas del PWM 1.
@@ -43,6 +45,8 @@
 
 module pwm_subsystem (
     // --- Entradas ---
+    input        duty_clk,
+    input        reset_n,
     input        pwm_clk,
     input [11:0] duty_cycle_1,
     input [11:0] duty_cycle_2,
@@ -62,14 +66,61 @@ module pwm_subsystem (
   wire pwm1A, pwm1B;  // Salidas del generador PWM 1
   wire pwm2A, pwm2B;  // Salidas del generador PWM 2
 
+  // reset_n is generated at 50 MHz. Only these two reset synchronizer FFs
+  // may see its asynchronous release; all PWM state receives local release.
+  (* async_reg = "true" *) reg reset_meta = 0, reset_sync = 0;
+  always @(posedge pwm_clk or negedge reset_n) begin
+    if (!reset_n) begin
+      reset_meta <= 0;
+      reset_sync <= 0;
+    end else begin
+      reset_meta <= 1;
+      reset_sync <= reset_meta;
+    end
+  end
+
+  // Bundled transfer from loop_clk to pwm_clk. The inputs are the registered
+  // control_subsystem outputs: they change on duty_clk and hold for 4 us.
+  // A toggle from that same edge crosses two FFs before the pair is captured.
+  // Capture takes at most three 81.94 MHz clocks (<37 ns), well inside the
+  // 4 us hold interval. Do not use this interface with a slower destination
+  // clock or combinational duty inputs. SDC bounds the data path to 12 ns.
+  // Both clocks run even while PWM is disabled. No per-bit bus synchronizers.
+  reg duty_request = 0;
+  reg req_seen = 0;
+  (* async_reg = "true" *) reg req_meta = 0, req_sync = 0;
+  reg [23:0] duty_received = 0;
+  always @(posedge duty_clk) begin
+    if (!reset_n) begin
+      duty_request <= 0;
+    end else begin
+      duty_request <= ~duty_request;
+    end
+  end
+  always @(posedge pwm_clk or negedge reset_sync) begin
+    if (!reset_sync) begin
+      req_meta <= 0;
+      req_sync <= 0;
+      duty_received <= 0;
+      req_seen <= 0;
+    end else begin
+      req_meta <= duty_request;
+      req_sync <= req_meta;
+      if (req_sync != req_seen) begin
+        duty_received <= {duty_cycle_2, duty_cycle_1};
+        req_seen <= req_sync;
+      end
+    end
+  end
+
   //--------------------------------------------------------------------
   // Instanciación de los Generadores PWM
   //--------------------------------------------------------------------
 
   pwm_generator PWM_1_INST (
       .pwm_clk(pwm_clk),
-      .pwm_en(pwm_1_enable),
-      .duty_cycle(duty_cycle_1),
+      .pwm_en(pwm_1_enable & reset_sync),
+      .duty_cycle(duty_received[11:0]),
       .pwm_active(pwm_1_active_led),
       .pwm_low(pwm1A),
       .pwm_high(pwm1B)
@@ -77,8 +128,8 @@ module pwm_subsystem (
 
   pwm_generator PWM_2_INST (
       .pwm_clk(pwm_clk),
-      .pwm_en(pwm_2_enable),
-      .duty_cycle(duty_cycle_2),
+      .pwm_en(pwm_2_enable & reset_sync),
+      .duty_cycle(duty_received[23:12]),
       .pwm_active(pwm_2_active_led),
       .pwm_low(pwm2A),
       .pwm_high(pwm2B)

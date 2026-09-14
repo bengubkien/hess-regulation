@@ -258,11 +258,27 @@ module communication_subsystem (
       .send_trigger(init_tx)
   );
 
+  // The packer publishes data and start together on loop_clk. Wait for the
+  // start to cross two clk-domain FFs before klv_tx captures the packet.
+  // Data remains held until bytes_sent returns low (<4 us, before the next
+  // packer edge), and throughout transmission. SDC bounds this bundled data
+  // path to 20 ns; earliest capture is two 50 MHz periods after publication.
+  (* async_reg = "true" *) reg tx_start_meta = 0, tx_start_sync = 0;
+  always @(posedge clk) begin
+    if (!enable) begin
+      tx_start_meta <= 0;
+      tx_start_sync <= 0;
+    end else begin
+      tx_start_meta <= init_tx;
+      tx_start_sync <= tx_start_meta;
+    end
+  end
+
   // Gestor de transmisión del paquete KLV
   klv_tx KLV_TX_INST (
       .clk(clk),
       .reset_n(enable),
-      .start_packet_tx(init_tx),
+      .start_packet_tx(tx_start_sync),
       .uart_tx_active(uart_tx_active),
       .uart_tx_done(uart_tx_done),
       .klv_packet(wr_stream_klv),

@@ -10,6 +10,8 @@ vlib work
 vlog src/rtl/processing/adc_scaler.v
 vlog src/rtl/processing/iir_filter.v
 vlog src/rtl/processing/processing_subsystem.v
+vlog src/rtl/peripherals/pwm/pwm_generator.v
+vlog src/rtl/peripherals/pwm/pwm_subsystem.v
 
 # Control subsystem and dependencies
 vlog src/rtl/control/pi/k_p.v
@@ -44,9 +46,11 @@ vlog src/rtl/communication/communication_subsystem.v
 vlog tb/phase_3/tb_processing_subsystem.v
 vlog tb/phase_3/tb_control_subsystem.v
 vlog tb/phase_3/tb_communication_subsystem.v
+vlog tb/phase_3/tb_pwm_subsystem.v
+vlog tb/phase_3/tb_telemetry_cdc.v
 
 # Run each testbench sequentially in the current vsim session
-foreach tb {tb_processing_subsystem tb_communication_subsystem tb_control_subsystem} {
+foreach tb {tb_processing_subsystem tb_communication_subsystem tb_control_subsystem tb_pwm_subsystem tb_telemetry_cdc} {
     echo "============================================="
     echo "  Running TB: $tb"
     echo "============================================="

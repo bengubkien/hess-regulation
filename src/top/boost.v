@@ -307,6 +307,8 @@ reset_controller RESET_CONTROLLER_INST (
   // Este bloque toma los ciclos de trabajo calculados y genera las señales
   // físicas para controlar las etapas de potencia.
   pwm_subsystem PWM_SUBSYSTEM_INST (
+      .duty_clk(loop_clk),
+      .reset_n(reset_n),
       .pwm_clk(pwm_clk),
       .duty_cycle_1(d_1),
       .duty_cycle_2(d_2),

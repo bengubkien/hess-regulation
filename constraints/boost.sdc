@@ -91,6 +91,27 @@ foreach shadow {I_sc_ref I_bat_ref V_sc_ref V_bus_ref cfg_flags \
 set_false_path -from [get_ports {SW[*]}]
 set_false_path -from [get_ports {KEY[*]}]
 
+# PWM bundled transfer: duty inputs are held for a complete loop period.
+# req_meta is the only metastability entry; req_sync must remain timed.
+# Data settles within 12 ns, before the earliest capture after two PWM ticks.
+set_false_path -to [get_registers {*pwm_subsystem:*|req_meta}]
+# The 50 MHz reset is asynchronous only at its two reset-release FFs.
+# Paths from reset_sync to functional PWM state remain timed.
+set_false_path -from [get_registers {*reset_controller:*|count[*]}] \
+               -to [get_registers {*pwm_subsystem:*|reset_meta *pwm_subsystem:*|reset_sync}]
+set_max_delay -from [get_registers {*control_subsystem:*|d_1[*] *control_subsystem:*|d_2[*]}] \
+              -to [get_registers {*pwm_subsystem:*|duty_received[*]}] 12.0
+
+# KLV packet mailbox: synchronized start defers capture by at least two
+# 50 MHz clocks. The packer holds its packet until the transmitter is busy.
+# No capture occurs on the publication edge, so that same-edge hold check
+# is inapplicable. Keep an explicit data settling budget, not a blanket cut.
+set_false_path -to [get_registers {*communication_subsystem:*|tx_start_meta}]
+set KLV_PUBLISH [get_registers {*klv_packer:*|klv_packet_r[*] *klv_packer:*|klv_packet_len_r[*]}]
+set KLV_CAPTURE [get_registers {*klv_tx:*|klv_packet_r[*] *klv_tx:*|klv_packet_len_r[*]}]
+set_max_delay -from $KLV_PUBLISH -to $KLV_CAPTURE 20.0
+set_false_path -hold -from $KLV_PUBLISH -to $KLV_CAPTURE
+
 # La UART. No hay reloj comun con la PC: el receptor sobremuestrea y recupera
 # el tiempo del propio flujo de bits, y a la salida no la muestrea ningun
 # flanco de este lado. Con estas dos lineas el diseno queda completamente
@@ -182,6 +203,3 @@ set_min_delay -to [get_ports {ARDUINO_IO[10] ARDUINO_IO[11] ARDUINO_IO[12] ARDUI
 #**************************************************************
 # Set Load
 #**************************************************************
-
-
-

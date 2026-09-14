@@ -31,6 +31,7 @@ vlog src/rtl/utils/reset_controller.v
 vlog tb/phase_1/tb_scalers.v
 vlog tb/phase_1/tb_iir_filter.v
 vlog tb/phase_1/tb_pwm_generator.v
+vlog tb/phase_1/tb_pwm_updates.v
 vlog tb/phase_1/tb_feedforward.v
 vlog tb/phase_1/tb_gain_scheduling.v
 vlog tb/phase_1/tb_uart_transceiver.v
@@ -48,7 +49,7 @@ vlog tb/phase_1/tb_adaptive_law.v
 vlog tb/phase_1/tb_reset_controller.v
 
 # Run each testbench sequentially
-foreach tb {tb_scalers tb_iir_filter tb_pwm_generator tb_feedforward tb_gain_scheduling tb_uart_transceiver tb_crc16 tb_uart_rx_decoder tb_uart_rx_framing tb_klv_transmitter tb_telemetry_planner tb_telemetry_sequencer tb_s_bat tb_s_sc tb_s_current tb_divider tb_adaptive_law tb_reset_controller} {
+foreach tb {tb_scalers tb_iir_filter tb_pwm_generator tb_pwm_updates tb_feedforward tb_gain_scheduling tb_uart_transceiver tb_crc16 tb_uart_rx_decoder tb_uart_rx_framing tb_klv_transmitter tb_telemetry_planner tb_telemetry_sequencer tb_s_bat tb_s_sc tb_s_current tb_divider tb_adaptive_law tb_reset_controller} {
     echo "============================================="
     echo "  Running TB: $tb"
     echo "============================================="
