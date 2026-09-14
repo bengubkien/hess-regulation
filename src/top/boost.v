@@ -127,7 +127,8 @@ module boost (
   // Señales de reloj y reset
   wire pwm_clk;  // Reloj para contadores PWM.
   wire loop_clk;  // Reloj del lazo de control.
-  wire reset_n;  // Reset del ADC.
+  wire reset_n;  // Reset del sistema, activo en bajo y largo.
+  wire pll_reset;  // Reset del PLL, activo en alto y corto. Ver reset_controller.
 
   // Señales del convertidor
   wire signed [31:0] i_sc;  	// Corriente filtrada del supercapacitor.
@@ -169,6 +170,7 @@ module boost (
 reset_controller RESET_CONTROLLER_INST (
     .clk(MAX10_CLK1_50),
     .manual_reset(KEY[1]),
+    .pll_reset(pll_reset),
     .reset_n(reset_n)
 );
 
@@ -176,9 +178,13 @@ reset_controller RESET_CONTROLLER_INST (
   //  Generación de relojes del sistema
   //=======================================================
 
+  // El PLL lleva su propio reset, corto. Con el del sistema no puede ser: se
+  // mantiene en bajo hasta bastante despues de que el PLL enganche, y si eso
+  // parara al PLL el dominio del lazo no tendria reloj con el que ver su
+  // propio reset. Ver reset_controller.v.
   clk_generator CLK_GENERATOR_INST (
       .clk(MAX10_CLK1_50),
-      .reset(~reset_n),
+      .reset(pll_reset),
       .pwm_clk(pwm_clk),
       .loop_clk(loop_clk)
   );
