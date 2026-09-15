@@ -287,15 +287,25 @@ module tb_stc_current;
     // lambda*|s|^0.5 y la salida satura en +/-1.0, así que con errores de
     // corriente del orden de 0.5 A hace falta lambda por debajo de la unidad;
     // los 50 que traía el diseño dan 35 y saturan antes de empezar. alpha
-    // barre un factor cuatro alrededor del valor del RTL para que se vea que
-    // mueve el transitorio y no el error de régimen.
+    // barre un factor cuatro para que se vea que mueve el transitorio y no el
+    // error de régimen.
+    //
+    // OJO: esta grilla ya no contiene el par de encendido del RTL. Desde el
+    // barrido del 2026-09-15 ese par es lambda = 0.01, alpha = 2, y los dos
+    // caen por debajo de lo que se barre acá. No es una omisión que haya que
+    // tapar extendiendo la grilla: este banco corre contra la rama de la
+    // batería a 24 V / 48 V con 200 uH y referencia de 2 A, y las ganancias
+    // nuevas se midieron en la rama del supercapacitor a 12.19 / 18.28 V con
+    // referencia de 0.5 A. Son puntos de operación distintos y un barrido no
+    // dice nada del otro. Lo que haría falta es un segundo punto de operación
+    // en este banco; ver docs/stc-gain-sweep-2026-09-15.md.
 
     run_point(32'sh000000CD, 32'sh00032000,   0.050);
     run_point(32'sh000000CD, 32'sh00064000,   0.050);
     run_point(32'sh000000CD, 32'sh000C8000,   0.050);
 
     run_point(32'sh0000019A, 32'sh00032000,   0.100);
-    run_point(32'sh0000019A, 32'sh00064000,   0.100);  // el par del RTL
+    run_point(32'sh0000019A, 32'sh00064000,   0.100);  // el par de encendido hasta 2026-09-15
     run_point(32'sh0000019A, 32'sh000C8000,   0.100);
 
     run_point(32'sh00000333, 32'sh00032000,   0.200);

@@ -74,12 +74,12 @@ module tb_communication_subsystem ();
   // Ganancias que el lazo tendria en uso. El banco las mueve a mano para
   // ver si llegan hasta el cable por el 0x24-0x27.
   // Las ganancias de encendido del RTL (GAIN_LAMBDA_RST / GAIN_ALPHA_RST de
-  // uart_rx_decoder.v). Estaban en 0.5 y 10, de antes del arreglo del
-  // integrador del Super-Twisting, y por eso fallaban dos comprobaciones.
-  reg [31:0] lam_sc_live = 32'h0000019A;
-  reg [31:0] alp_sc_live = 32'h00064000;
-  reg [31:0] lam_bt_live = 32'h0000019A;
-  reg [31:0] alp_bt_live = 32'h00064000;
+  // uart_rx_decoder.v). Pasaron de 0.1 y 100 a 0.01 y 2 con el barrido de
+  // ganancias del 2026-09-15.
+  reg [31:0] lam_sc_live = 32'h00000029;
+  reg [31:0] alp_sc_live = 32'h00002000;
+  reg [31:0] lam_bt_live = 32'h00000029;
+  reg [31:0] alp_bt_live = 32'h00002000;
 
   // Variables internas del control, con valores fijos y reconocibles.
   reg signed [31:0] s_1_live = 32'h11112222;
@@ -489,7 +489,7 @@ module tb_communication_subsystem ();
     // Cruza su propio aviso de dominio, aparte del de las referencias, así que
     // vale la pena verlo llegar por el camino entero y no sólo en el banco del
     // decodificador.
-    check("lambda del convertidor 1 arranca en 0.1", lambda_sc == 32'h0000019A);
+    check("lambda del convertidor 1 arranca en 0.01", lambda_sc == 32'h00000029);
 
     pc_send_frame(OP_WRITE, REG_LAMBDA_SC, 32'h0001FA4);
     pc_get_response;
@@ -497,8 +497,8 @@ module tb_communication_subsystem ();
                    OP_WRITE, ST_OK, REG_LAMBDA_SC, 32'h0001FA4);
     repeat (8) @(posedge clk_loop);
     check("lambda llego al lazo de control", lambda_sc == 32'h0001FA4);
-    check("y no movio las otras tres", alpha_sc == 32'h00064000 &&
-          lambda_bat == 32'h0000019A && alpha_bat == 32'h00064000);
+    check("y no movio las otras tres", alpha_sc == 32'h00002000 &&
+          lambda_bat == 32'h00000029 && alpha_bat == 32'h00002000);
 
     //------------------------------------------------------------------
     // 5. Ganancia en uso: del lazo hasta el cable

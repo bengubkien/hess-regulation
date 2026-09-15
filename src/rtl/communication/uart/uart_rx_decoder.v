@@ -224,16 +224,31 @@ module uart_rx_decoder #(
     // como valor inicial, y un banco de pruebas puede querer arrancar con
     // otras.
     //
-    // Las que había, 0.5 y 10, salieron de un barrido hecho cuando el
-    // integrador del Super-Twisting no integraba (ver stc.v): medían lambda
-    // sola, con alpha en cualquier valor. Con el integrador andando, alpha es
-    // lo que fija el tiempo de establecimiento — 0.5/(alpha*Ts), o sea 5 ms
-    // con alpha = 100 — y lambda lo que decide cuánto ruido del ADC llega al
-    // ciclo de trabajo. Estas dan, contra el modelo de la rama de la batería
-    // a 24 V / 48 V con 200 uH: 76 us al 90 % de un salto de 2 A a 4 A, un
-    // conteo de ADC de error en régimen y ningún extremo del PWM tocado.
-    parameter signed [31:0] GAIN_LAMBDA_RST = 32'h0000019A,  //   0.1
-    parameter signed [31:0] GAIN_ALPHA_RST  = 32'h00064000   // 100.0
+    // Las de antes, 0.1 y 100, venían de simulación contra la rama de la
+    // batería a 24 V / 48 V. Estas salen de una medición sobre la placa: el
+    // barrido de ganancias del 2026-09-15, cuatro pares dentro de una sola
+    // captura de 30 s, con lo que la comparación es a igual bitstream, igual
+    // punto de operación y segundos de diferencia. Ver
+    // docs/stc-gain-sweep-2026-09-15.md.
+    //
+    // Lo que midió ese barrido es que la ondulación es lineal en alpha, y que
+    // con alpha = 100 tres cuartas partes de ella las fabrica el propio
+    // término integral: 0.2226 A de desviación sobre una referencia de 0.5 A,
+    // contra 0.0112 A con alpha = 1. Alpha está en ciclo de trabajo por
+    // segundo, y el punto de equilibrio se mueve unos 1e-3 por segundo
+    // mientras el supercapacitor se descarga, así que 100 sobraba por cuatro
+    // órdenes de magnitud.
+    //
+    // Lo único que alpha compra de verdad es el arranque: el integrador tiene
+    // que trepar desde cero hasta el ciclo de trabajo de equilibrio, y tarda
+    // d_eq/alpha segundos — 0.36/2 = 180 ms acá. Por debajo de 2 la
+    // ondulación ya no baja (0.0245 A contra 0.0230 A en alpha = 0.5) y el
+    // arranque se va a 700 ms, así que no hay motivo para seguir bajando.
+    //
+    // Lambda queda en 0.01 porque es donde termina la otra mitad: de 0.05 a
+    // 0.02, con alpha fijo, la ondulación cayó 5.1 veces.
+    parameter signed [31:0] GAIN_LAMBDA_RST = 32'h00000029,  //  0.01 (41/4096)
+    parameter signed [31:0] GAIN_ALPHA_RST  = 32'h00002000   //  2.0  (8192/4096)
 ) (
     input  wire        clk                   ,
     input  wire        clk_50                ,

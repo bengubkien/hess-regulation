@@ -74,11 +74,10 @@ module tb_uart_rx_decoder ();
   // Ganancias de encendido, las mismas que trae el DUT por parámetro.
   //
   // Tienen que seguir a GAIN_LAMBDA_RST / GAIN_ALPHA_RST de uart_rx_decoder.v.
-  // Se quedaron en 0.5 y 10 cuando el arreglo del integrador del
-  // Super-Twisting movió las del RTL a 0.1 y 100, y estas cuatro
-  // comprobaciones fallaban desde entonces.
-  localparam [31:0] LAMBDA_RST = 32'h0000019A;  //   0.1 en En12
-  localparam [31:0] ALPHA_RST  = 32'h00064000;  // 100.0 en En12
+  // Pasaron de 0.1 y 100 a 0.01 y 2 con el barrido de ganancias del
+  // 2026-09-15, que midió la ondulación como lineal en alpha.
+  localparam [31:0] LAMBDA_RST = 32'h00000029;  // 0.01 en En12
+  localparam [31:0] ALPHA_RST  = 32'h00002000;  // 2.0  en En12
 
   //--------------------------------------------------------------------
   // Señales del DUT
