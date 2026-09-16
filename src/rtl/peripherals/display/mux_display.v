@@ -1,53 +1,13 @@
-//======================================================================
+// Synchronous 8-to-1 multiplexer for 32-bit buses.
 //
-// @file       mux_display.v
-// @brief      Implementa un multiplexor síncrono de 8 a 1 para buses de datos
-//             de 32 bits.
+// select 3'b000 picks data_1 through to 3'b111 for data_8. Registered, so the
+// output follows one clock later. That is deliberate: it keeps select glitches
+// off the display path.
 //
-// @author     
-// @date       2024-05-21
-//
-// @note       Este módulo es síncrono, lo que significa que la salida se
-//             actualiza un ciclo de reloj después de que cambie la señal
-//             de selección.
-//
-//======================================================================
-
-
-//======================================================================
-// @module    mux_display
-// @brief     Multiplexor síncrono de 8 a 1 para buses de 32 bits.
-//
-// @details
-// Este módulo selecciona una de sus ocho entradas de datos de 32 bits (`data_1`
-// a `data_8`) y la dirige a su única salida (`data_selected`). La selección se controla
-// mediante la señal de entrada de 3 bits `select`.
-//
-// El módulo es síncrono. La selección se realiza dentro de un bloque
-// `always` sensible al flanco de subida del reloj. Esto implica que si la
-// señal de selección `select` cambia, la salida `data_selected` reflejará el nuevo dato
-// seleccionado en el siguiente ciclo de reloj. Este comportamiento registrado
-// ayuda a prevenir glitches en la salida que podrían ocurrir en un multiplexor
-// puramente combinacional si las señales de selección no son estables.
-//
-// Tabla de Selección:
-// - select = 3'b000 -> data_selected = data_1
-// - select = 3'b001 -> data_selected = data_2
-// - ...
-// - select = 3'b111 -> data_selected = data_8
-//
-// @port      clk 				 - Entrada, 1-bit,  Reloj del sistema para la lógica síncrona.
-// @port      select  			 - Entrada, 3-bit,  Señal de selección que determina cuál entrada se dirige a la salida.
-// @port      data_1 			 - Entrada, 32-bit, Entrada de datos 1.
-// @port      data_2 			 - Entrada, 32-bit, Entrada de datos 2.
-// @port      data_3 			 - Entrada, 32-bit, Entrada de datos 3.
-// @port      data_4 			 - Entrada, 32-bit, Entrada de datos 4.
-// @port      data_5 			 - Entrada, 32-bit, Entrada de datos 5.
-// @port      data_6 			 - Entrada, 32-bit, Entrada de datos 6.
-// @port      data_7 			 - Entrada, 32-bit, Entrada de datos 7.
-// @port      data_8 			 - Entrada, 32-bit, Entrada de datos 8.
-// @port      data_selected	 - Salida,  32-bit, Salida de datos seleccionada.
-//======================================================================
+//   clk            Clock.
+//   select         Which input to pass.
+//   data_1..8      Data inputs.
+//   data_selected  Selected output.
 
 `timescale 1ns / 1ps
 
@@ -65,7 +25,7 @@ module mux_display (
     data_selected
 );
 
-  // Puertos de entrada
+  // Inputs
   input clk;
   input [2:0] select;
   input [31:0] data_1;
@@ -77,16 +37,15 @@ module mux_display (
   input [31:0] data_7;
   input [31:0] data_8;
 
-  // Puertos de salida
+  // Outputs
   output signed [31:0] data_selected;
 
 
-  // Registros internos
-  reg signed [31:0] in_selected;  // Registro para almacenar la salida seleccionada.
+  // Internal registers
+  reg signed [31:0] in_selected;  // holds the selected output
 
-  // Lógica del multiplexor síncrono
-  // En cada flanco de reloj, se selecciona una de las entradas basándose
-  // en el valor de 'select' y se almacena en el registro 'in_selected'.
+  // On each clock edge, pass the input chosen by
+  // the value of select, and store it in in_selected.
   always @(posedge clk) begin
     case (select)
       3'b000: in_selected <= data_1;
@@ -100,7 +59,7 @@ module mux_display (
     endcase
   end
 
-  // Asigna el valor registrado a la salida.
+  // Drive the output from the register.
   assign data_selected = in_selected;
 
 endmodule

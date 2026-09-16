@@ -1,121 +1,82 @@
-//======================================================================
+// Measures how well the current follows its reference, and with how much
+// noise, while sweeping the super-twisting gains.
 //
-// @file       tb_stc_current.v
-// @brief      Experimento del paso 1: un convertidor solo, con superficie de
-//             corriente pura, barriendo la ganancia del Super-Twisting.
+// This is not the full-system bench. It models one converter against a stiff
+// bus, which is the commissioning situation: the battery converter feeding a
+// 48 V supply that does not move. The subsystem bench is no use for this,
+// because there the bus is held up by the converters themselves and with
+// pure-current surfaces nobody regulates it.
 //
-// @author     bengubkien
-// @date       2026-08-27
-//
-//======================================================================
-
-//======================================================================
-// @module    tb_stc_current
-// @brief     Mide si la corriente sigue a su referencia y con cuánto ruido.
-//
-// @details
-// Este banco NO es el del sistema completo. Modela un solo convertidor contra
-// un bus rígido, que es la situación de puesta en marcha: el convertidor de la
-// batería alimentando una fuente de 48 V que no se mueve. El banco del
-// subsistema no sirve para esto, porque ahí el bus lo sostienen los propios
-// convertidores y con superficies de corriente pura nadie lo regula: se
-// dispara y lo que se mide es eso y no el seguimiento de corriente.
-//
-// Planta, la misma que usa tb_control_subsystem para la rama de la batería:
+// The plant is the battery branch model:
 //
 //     di/dt = (v_bat - (1 - d) * v_bus) / L
 //
-// con v_bat = 24 V, v_bus = 48 V fijo y L = 200 uH. El equilibrio queda en
-// d = 0.5, cómodamente lejos de los dos extremos del PWM, así que si el ciclo
-// de trabajo termina pegado a un extremo es el control y no el punto de
-// operación.
+// with v_bat = 24 V, v_bus = 48 V fixed and L = 200 uH. Equilibrium is at
+// d = 0.5, comfortably away from both PWM limits, so if the duty ends up
+// pinned at a limit that is the control and not the operating point.
 //
-// Qué se barre y por qué: una grilla de lambda contra alpha, las dos por
-// separado. Antes alpha iba atada a 20*lambda, que es la relación
-// alpha = 2*epsilon*lambda del trabajo publicado con epsilon = 10, y con una
-// sola variable no hay forma de distinguir qué hace cada una.
+// The sweep is a grid of lambda against alpha, varied separately. Tying alpha
+// to 20*lambda (the thesis relation with epsilon = 10) leaves one variable and
+// no way to tell what each gain does. With them separate:
 //
-// Atarlas tenía sentido mientras el integrador de stc.v no integraba: alpha no
-// hacía nada en ningún valor, así que el barrido medía lambda sola y la
-// prealimentación puesta a mano sostenía el punto de operación (ver FF_DUTY).
-// Arreglado el integrador, con FF_DUTY en 0 y la grilla separada, cada ganancia
-// se ve por lo que hace:
+//   lambda sets the steady-state error, which is what this bench measures. It
+//          rises quickly: 0.05 gives 1.7 mA and 0.5 gives 183 mA.
+//   alpha  sets how long z takes to reach the equilibrium duty,
+//          0.5/(alpha*Ts) cycles, and barely touches the steady-state error.
+//          That is why the grid columns come out nearly equal: it is the
+//          expected result, not a sweep measuring nothing.
 //
-//   lambda decide el error de régimen, que es lo que este banco mide. Sube
-//          rápido con ella: 0.05 da 1.7 mA y 0.5 da 183 mA.
-//   alpha  decide cuánto tarda z en llegar al ciclo de trabajo de equilibrio,
-//          0.5/(alpha*Ts) ciclos, y casi no toca el error de régimen. Por eso
-//          las columnas de la grilla salen casi iguales entre sí: es el
-//          resultado esperado, no un barrido que no está midiendo nada.
+// The criterion below looks at both error and duty saturation. A point with no
+// saturation but a huge error is not smooth control, it is control that is not
+// controlling.
 //
-// El par que trae el RTL por defecto, lambda = 0.1 con alpha = 100, está en la
-// grilla a propósito: es el punto que hay que poder mirar sin recompilar.
-//
-// La cuenta que anticipa el resultado, y que conviene tener a mano antes de
-// culpar a la sintonía:
-//
-//   El STC arrastra 28 ciclos de retardo por la raíz cuadrada segmentada, que
-//   a 250 kHz son 112 us. Con el ciclo de trabajo en cero el inductor ve
-//   v_bat - v_bus = -24 V, o sea di/dt = -24 V / 200 uH = -0.48 A por ciclo.
-//   En los 28 ciclos que el control tarda en ver su propia acción, la
-//   corriente ya se movió 28 * 0.48 = 13.4 A.
-//
-//   La referencia de este ensayo es 2 A. Ninguna ganancia arregla eso: el
-//   control no puede regular 2 A si su propia acción mueve la corriente 13 A
-//   antes de que él la observe. Bajar la ganancia no achica esa excursión,
-//   sólo deja de corregir.
-//
-// Por eso el criterio de abajo mira las dos cosas. Un punto sin extremos pero
-// con error enorme no es un control suave, es un control que no controla.
-//
-// Qué se informa por cada punto:
-//   - error medio de corriente en régimen, en amperes;
-//   - porcentaje de muestras con el ciclo de trabajo pegado a un extremo;
-//   - saltos de extremo a extremo entre muestras consecutivas, que es la
-//     medida directa del castañeo.
-//
-//======================================================================
+// Reported per point:
+//   - mean steady-state current error, in amps;
+//   - percentage of samples with the duty pinned at a limit;
+//   - limit-to-limit jumps between consecutive samples, a direct measure of
+//     chattering.
+
 `timescale 1ns / 1ps
 
 module tb_stc_current;
 
   //--------------------------------------------------------------------
-  // Parámetros
+  // Parameters
   //--------------------------------------------------------------------
-  localparam CLK_PERIOD = 4000;  // 4 us, el período del lazo
+  localparam CLK_PERIOD = 4000;  // 4 us, the loop period
 
   localparam signed [63:0] ONE_Q20     = 64'sd1048576;
   localparam signed [63:0] TS_OVER_L   = 64'sd20972;   // (4us / 200uH) << 20
   localparam signed [63:0] V_BAT_Q20   = 24 * ONE_Q20;
   localparam signed [63:0] V_BUS_Q20   = 48 * ONE_Q20;
 
-  // El integrador tiene que rampar solo hasta d = 0.5, y eso son
-  // 0.5/(alpha*Ts) ciclos: 2500 con alpha = 50, 1250 con 100, 625 con 200.
-  // 7500 (30 ms) deja factor tres sobre el punto más lento de la grilla. Los
-  // 2500 que había alcanzaban justo para alpha = 50 y para nada por debajo,
-  // que es de dónde salían los errores enormes de los puntos de alpha chico.
-  localparam integer SETTLE_TICKS  = 7500;  // 30 ms para llegar al régimen
-  localparam integer MEASURE_TICKS = 1250;  // 5 ms de medición
+  // The integrator has to ramp on its own to d = 0.5, which takes
+  // 0.5/(alpha*Ts) cycles: 2500 at alpha = 50, 1250 at 100, 625 at 200.
+  // 7500 ticks (30 ms) leaves a factor of three over the slowest point in the
+  // grid. Anything much shorter only covers alpha = 50 and above, which is
+  // where the huge errors at small alpha came from.
+  localparam integer SETTLE_TICKS  = 7500;  // 30 ms to reach steady state
+  localparam integer MEASURE_TICKS = 1250;  // 5 ms of measurement
 
-  // Límite de corriente del ensayo. Un convertidor real tiene protección y un
-  // inductor que satura; sin un tope acá la corriente rampa sin fin cuando el
-  // control se queda pegado a un extremo, desborda los 32 bits de la medición
-  // y vuelve envuelta con el signo cambiado, que es un artificio del banco y
-  // no algo que pase en la mesa.
+  // Test current limit. A real converter has protection and an inductor that
+  // saturates; without a limit here the current ramps without end when the
+  // control sticks at a rail, overflowing the 32-bit measurement
+  // and wraps back with the sign flipped, which is an artefact of the bench
+  // and not something that happens on the bench top.
   localparam signed [63:0] I_LIMIT_Q20 = 20 * ONE_Q20;  // +/- 20 A
 
-  // Error medio por encima del cual el punto no cuenta como control, aunque
-  // el ciclo de trabajo nunca toque un extremo.
+  // Mean error above which a point does not count as control, even if the
+  // duty cycle never touches a rail.
   localparam real ERR_LIMIT_A = 0.25;
 
-  localparam [11:0] D_RAIL_HI = 12'd3686;   // el límite del 90 % del PWM
+  localparam [11:0] D_RAIL_HI = 12'd3686;   // the PWM 90 % limit
   localparam [11:0] D_RAIL_LO = 12'd0;
 
   //--------------------------------------------------------------------
-  // Señales
+  // Signals
   //--------------------------------------------------------------------
   reg                clk;
-  reg                stc_reset;      // activo en alto, como lo quiere stc.v
+  reg                stc_reset;      // active high, as stc.v wants
   reg  signed [31:0] i_ref;
   reg  signed [31:0] lambda;
   reg  signed [31:0] alpha;
@@ -128,7 +89,7 @@ module tb_stc_current;
   reg  signed [31:0] i_meas;
 
   //--------------------------------------------------------------------
-  // DUT: superficie, controlador y armado del ciclo de trabajo
+  // DUT: surface, controller and duty cycle assembly
   //--------------------------------------------------------------------
   s_current SURFACE_INST (
       .i    (i_meas),
@@ -139,29 +100,28 @@ module tb_stc_current;
   stc STC_INST (
       .clk       (clk),
       .reset     (stc_reset),
-      .clk_enable(1'b1),
       .s         (s),
       .alpha     (alpha),
       .lambda    (lambda),
-      .ce_out    (),
       .u         (u)
   );
 
-  // Prealimentación del ensayo. El valor es el mismo que entregaría
-  // feedforward_voltage en este punto de operación: d = 1 - v_bat/v_bus =
-  // 1 - 24/48 = 0.5, o sea 2048 en ufix12_En12.
+  // Test feedforward. The value is what feedforward_voltage would give at
+  // this operating point: d = 1 - v_bat/v_bus =
+  // 1 - 24/48 = 0.5, that is 2048 in ufix12_En12.
   //
-  // Estaba fija en 2048 y era una muleta que ocultaba el estado real del
-  // controlador: hasta el arreglo del integrador de stc.v el término integral
-  // no integraba, así que el ciclo de trabajo de equilibrio lo ponía esta
-  // constante y no el control. El barrido informaba errores chicos con un
-  // Super-Twisting que era en realidad la ley proporcional sola, y alpha, que
-  // recorría 20*lambda, no cambiaba nada.
+  // It used to be fixed at 2048, a crutch that hid the real state of the
+  // controller: with the integral term not integrating, the equilibrium duty
+  // had to come from this
+  // constant and not the control. The sweep reported small errors from a
+  // super-twisting that was really the proportional law alone, and alpha,
+  // swept as 20*lambda, changed nothing.
   //
-  // Con FF_DUTY en 0 el control tiene que llegar solo al ciclo de trabajo de
-  // operación, que es el ensayo honesto del algoritmo: ahí alpha fija el
-  // tiempo de rampa, 0.5/(alpha*Ts), y SETTLE_TICKS tiene que darle margen
-  // para ese número. Por eso la grilla no baja de alpha = 50.
+  // With FF_DUTY at 0 the control has to reach the equilibrium duty on its
+  // operating point, which is the honest test of the algorithm: there alpha
+  // sets the
+  // ramp time, 0.5/(alpha*Ts), and SETTLE_TICKS has to leave margin
+  // for that number. That is why the grid stops at alpha = 50.
   localparam [11:0] FF_DUTY = 12'd0;
 
   duty_cycle_calculator DUTY_INST (
@@ -171,7 +131,7 @@ module tb_stc_current;
   );
 
   //--------------------------------------------------------------------
-  // Planta: un inductor contra un bus rígido
+  // Plant: an inductor against a stiff bus
   //--------------------------------------------------------------------
   reg signed [63:0] d_q20, om_d_q20, temp;
 
@@ -201,7 +161,7 @@ module tb_stc_current;
   always #(CLK_PERIOD / 2) clk = ~clk;
 
   //--------------------------------------------------------------------
-  // Medición
+  // Measurement
   //--------------------------------------------------------------------
   integer      k;
   integer      rail_count;
@@ -220,9 +180,9 @@ module tb_stc_current;
     input signed [31:0] alpha_in;
     input real          lambda_real;
     begin
-      // Arranque en frío para cada punto: el integrador del STC guarda el
-      // punto de operación, así que dejarlo cargado del punto anterior
-      // mezclaría las dos sintonías.
+      // Cold start for each point: the STC integrator holds the operating
+      // point, so leaving it charged from the previous point would mix the
+      // two tunings.
       stc_reset = 1'b1;
       lambda    = lambda_in;
       alpha     = alpha_in;
@@ -253,22 +213,22 @@ module tb_stc_current;
       rail_pct = (100.0 * rail_count) / MEASURE_TICKS;
       flip_pct = (100.0 * flip_count) / MEASURE_TICKS;
 
-      $display("  lambda=%8.3f  alpha=%9.3f | error medio %7.4f A | extremo %6.2f %% | saltos %6.2f %%",
+      $display("  lambda=%8.3f  alpha=%9.3f | mean error %7.4f A | at rail %6.2f %% | jumps %6.2f %%",
                lambda_real, $itor(alpha) / 4096.0, err_mean, rail_pct, flip_pct);
 
-      // Un punto cuenta como control si el ciclo de trabajo pasa la mayor
-      // parte del tiempo fuera de los extremos Y además la corriente se
-      // parece a su referencia. Con una sola de las dos condiciones se cuela
-      // el caso de ganancia tan baja que el control no corrige nada: nunca
-      // toca un extremo, y la corriente se va al límite del ensayo.
+      // A point counts as control if the duty cycle spends most of the
+      // some of the time off the rails AND the current also
+      // resembles its reference. With only one of the two conditions, the
+      // case of a gain so low it corrects nothing slips through: it never
+      // hits a rail, and the current runs to the test limit.
       if (rail_pct < 50.0 && err_mean < ERR_LIMIT_A) begin
-        $display("             ^ utilizable: sigue la referencia sin pegarse a los extremos");
+        $display("             ^ usable: follows the reference without sticking to the rails");
       end else begin
         fail_count = fail_count + 1;
         if (rail_pct >= 50.0)
-          $display("             ^ descartado: el ciclo de trabajo vive en los extremos");
+          $display("             ^ rejected: the duty cycle lives at the rails");
         else
-          $display("             ^ descartado: no se pega a los extremos pero tampoco sigue la referencia");
+          $display("             ^ rejected: it stays off the rails but does not follow the reference");
       end
     end
   endtask
@@ -278,34 +238,33 @@ module tb_stc_current;
   //--------------------------------------------------------------------
   initial begin
     $display("========================================");
-    $display(" Paso 1: STC con superficie de corriente");
-    $display(" Un convertidor, bus rigido, referencia 2 A");
+    $display(" Step 1: STC with the current surface");
+    $display(" One converter, stiff bus, 2 A reference");
     $display("========================================");
 
-    // La grilla: cuatro lambdas por tres alphas. lambda barre el rango donde
-    // la cuenta dice que está el punto útil -- el término proporcional es
-    // lambda*|s|^0.5 y la salida satura en +/-1.0, así que con errores de
-    // corriente del orden de 0.5 A hace falta lambda por debajo de la unidad;
-    // los 50 que traía el diseño dan 35 y saturan antes de empezar. alpha
-    // barre un factor cuatro para que se vea que mueve el transitorio y no el
-    // error de régimen.
+    // The grid: four lambdas by three alphas. lambda sweeps the range the
+    // arithmetic points at, since the proportional term is lambda*|s|^0.5 and
+    // the output saturates at +/-1.0, so current errors around 0.5 A need a
+    // lambda below unity; the 50 the design carried gives 35 and saturates
+    // before it starts. alpha sweeps a factor of four, enough to show that it
+    // moves the transient and not the steady-state error.
     //
-    // OJO: esta grilla ya no contiene el par de encendido del RTL. Desde el
-    // barrido del 2026-09-15 ese par es lambda = 0.01, alpha = 2, y los dos
-    // caen por debajo de lo que se barre acá. No es una omisión que haya que
-    // tapar extendiendo la grilla: este banco corre contra la rama de la
-    // batería a 24 V / 48 V con 200 uH y referencia de 2 A, y las ganancias
-    // nuevas se midieron en la rama del supercapacitor a 12.19 / 18.28 V con
-    // referencia de 0.5 A. Son puntos de operación distintos y un barrido no
-    // dice nada del otro. Lo que haría falta es un segundo punto de operación
-    // en este banco; ver docs/stc-gain-sweep-2026-09-15.md.
+    // Note this grid no longer contains the RTL power-up pair. Since the
+    // 2026-09-15 sweep that pair is lambda = 0.01, alpha = 2, both below what
+    // is swept here. That is not an omission to paper over by extending the
+    // grid: this bench runs the battery branch at 24 V / 48 V with 200 uH and
+    // a 2 A reference, while the new gains were measured on the
+    // supercapacitor branch at 12.19 / 18.28 V with a 0.5 A reference.
+    // Different operating points, and one sweep says nothing about the other.
+    // What is needed is a second operating point in this bench. See
+    // README.md.
 
     run_point(32'sh000000CD, 32'sh00032000,   0.050);
     run_point(32'sh000000CD, 32'sh00064000,   0.050);
     run_point(32'sh000000CD, 32'sh000C8000,   0.050);
 
     run_point(32'sh0000019A, 32'sh00032000,   0.100);
-    run_point(32'sh0000019A, 32'sh00064000,   0.100);  // el par de encendido hasta 2026-09-15
+    run_point(32'sh0000019A, 32'sh00064000,   0.100);  // the power-up pair until 2026-09-15
     run_point(32'sh0000019A, 32'sh000C8000,   0.100);
 
     run_point(32'sh00000333, 32'sh00032000,   0.200);
@@ -317,11 +276,11 @@ module tb_stc_current;
     run_point(32'sh00000800, 32'sh000C8000,   0.500);
 
     $display("========================================");
-    $display(" %0d de 12 combinaciones controlan la corriente", 12 - fail_count);
-    // La misma línea de veredicto que el resto de la suite, para que un
-    // script pueda decir si el banco pasó sin entender qué mide.
-    if (fail_count == 0) $display(" TODOS LOS TESTS APROBADOS");
-    else                 $display(" *** %0d FALLIDOS ***", fail_count);
+    $display(" %0d of 12 combinations control the current", 12 - fail_count);
+    // The same verdict line as the rest of the suite, so a script can tell
+    // whether the bench passed without understanding what it measures.
+    if (fail_count == 0) $display(" ALL TESTS PASSED");
+    else                 $display(" *** %0d FAILED ***", fail_count);
     $display("========================================");
     $stop;
   end

@@ -1,39 +1,23 @@
-//======================================================================
+// Checks the whole loop: a frame in over UART, through the decoder, the
+// register bank and the packer, and back out over UART.
 //
-// @file       tb_communication_subsystem.v
-// @brief      Testbench de integración completa para el subsistema de comunicaciones.
+// This is the only testbench where bytes travel the entire path, through two
+// real UARTs and with no shortcuts. It checks:
 //
-// @author     bengubkien
-// @date       2026-08-26
-//
-//======================================================================
+//   1. A nine-byte command frame is received, verified and applied.
+//   2. The response leaves on the wire as a KLV packet with key 4 and its own
+//      CRC, and the CRC that arrives is the right one.
+//   3. Telemetry still works, with the mode now selected by a write to
+//      register 0x01.
+//   4. The response takes priority over telemetry without interrupting it.
+//   5. Noise on the RX line is not a command.
 
-//======================================================================
-// @module    tb_communication_subsystem
-// @brief     Verifica el lazo completo: trama por UART -> decodificador ->
-//            banco de registros -> empaquetador -> UART de vuelta.
-//
-// @details
-// Este es el único testbench donde los bytes recorren el camino entero, por
-// dos UART reales y sin atajos. Valida:
-//
-// 1. Que una trama de comando de nueve bytes se reciba, se verifique y se
-//    aplique.
-// 2. Que la respuesta salga por el cable como un paquete KLV de clave 4, con
-//    su propio CRC, y que el CRC que llega sea el que corresponde.
-// 3. Que la telemetría siga funcionando igual que antes, y que el modo lo
-//    seleccione ahora una escritura al registro 0x01.
-// 4. Que la respuesta tenga prioridad sobre la telemetría y no la interrumpa.
-// 5. Que el ruido en la línea RX no sea un comando. Con el protocolo anterior
-//    cada byte por debajo de 0x10 lo era.
-//
-//======================================================================
 `timescale 1 ns / 1 ns
 
 module tb_communication_subsystem ();
 
   //--------------------------------------------------------------------
-  // Parámetros
+  // Parameters
   //--------------------------------------------------------------------
   parameter CLK_50MHz_PERIOD = 20;    // 50 MHz
   parameter CLK_LOOP_PERIOD  = 5000;  // 5 us
@@ -56,7 +40,7 @@ module tb_communication_subsystem ();
   localparam [7:0] REG_STATUS   = 8'h70;
 
   //--------------------------------------------------------------------
-  // Señales
+  // Signals
   //--------------------------------------------------------------------
   reg clk;
   reg clk_loop;
@@ -67,21 +51,19 @@ module tb_communication_subsystem ();
   reg        pc_tx_dv;
   reg  [7:0] pc_tx_byte;
 
-  // Llaves del PWM. En la placa son físicas; acá son un registro que el
-  // testbench mueve para ver si el estado llega hasta el cable.
+  // PWM switches. Physical on the board; here a register the bench moves to
+  // see whether the status reaches the wire.
   reg  [1:0] pwm_enable = 2'b00;
 
-  // Ganancias que el lazo tendria en uso. El banco las mueve a mano para
-  // ver si llegan hasta el cable por el 0x24-0x27.
-  // Las ganancias de encendido del RTL (GAIN_LAMBDA_RST / GAIN_ALPHA_RST de
-  // uart_rx_decoder.v). Pasaron de 0.1 y 100 a 0.01 y 2 con el barrido de
-  // ganancias del 2026-09-15.
+  // The gains the loop would have in use. The bench moves them by hand to see
+  // whether they reach the wire through 0x24-0x27. The values are the RTL
+  // power-up gains, GAIN_LAMBDA_RST and GAIN_ALPHA_RST in uart_rx_decoder.v.
   reg [31:0] lam_sc_live = 32'h00000029;
   reg [31:0] alp_sc_live = 32'h00002000;
   reg [31:0] lam_bt_live = 32'h00000029;
   reg [31:0] alp_bt_live = 32'h00002000;
 
-  // Variables internas del control, con valores fijos y reconocibles.
+  // Internal control variables, at fixed recognisable values.
   reg signed [31:0] s_1_live = 32'h11112222;
   reg signed [31:0] s_2_live = 32'h33334444;
   reg        [11:0] d_1      = 12'h123;
@@ -99,15 +81,15 @@ module tb_communication_subsystem ();
   wire [7:0] pc_rx_byte;
   wire       pc_tx_active;
 
-  // Salidas del DUT
+  // DUT outputs
   wire [31:0] i_sc_ref, i_bat_ref, v_sc_ref, v_bus_ref;
 
-  // Bytes recogidos de una respuesta
+  // Bytes collected from a response
   reg [7:0] got [0:11];
   integer   k;
 
   //--------------------------------------------------------------------
-  // Infraestructura de pruebas
+  // Test harness
   //--------------------------------------------------------------------
   integer pass_count = 0;
   integer fail_count = 0;
@@ -120,16 +102,16 @@ module tb_communication_subsystem ();
       total_tests = total_tests + 1;
       if (condition) begin
         pass_count = pass_count + 1;
-        $display("[APROBADO] %0s", name);
+        $display("[PASS] %0s", name);
       end else begin
         fail_count = fail_count + 1;
-        $display("[FALLIDO] %0s", name);
+        $display("[FAIL] %0s", name);
       end
     end
   endtask
 
   //--------------------------------------------------------------------
-  // CRC-16/MODBUS, calculado por el testbench
+  // CRC-16/MODBUS, computed by the bench
   //--------------------------------------------------------------------
   function [15:0] crc_step;
     input [15:0] c;
@@ -165,29 +147,28 @@ module tb_communication_subsystem ();
   endfunction
 
   //--------------------------------------------------------------------
-  // "PC": envío y recepción de bytes
+  // "PC" side: sending and receiving bytes
   //--------------------------------------------------------------------
-  // El estímulo cambia en el flanco de bajada. Puesto en el de subida, la
-  // baja de pc_tx_dv cae en el mismo paso de simulación en que el transmisor
-  // lo muestrea, y qué ve depende del orden en que el simulador atienda los
-  // dos bloques: en Questa salía el byte y en Icarus no salía ninguno.
+  // The stimulus changes on the falling edge. On the rising edge, pc_tx_dv
+  // falling lands in the same simulation step the transmitter samples it, and
+  // what it sees depends on the order the simulator runs the two blocks:
+  // Questa sent the byte and Icarus sent none.
   task pc_send_byte;
     input [7:0] b;
     begin
-      // El transmisor sólo mira data_valid estando en reposo. Si todavía está
-      // sacando el byte anterior, este se descarta sin aviso y la trama llega
-      // corta -- que es exactamente lo que el decodificador está preparado
-      // para descartar, así que el síntoma es un silencio, no un error.
+      // The transmitter only looks at data_valid while idle. If it is still
+      // sending the previous byte, this one is dropped without warning and
+      // the frame arrives short, which is exactly what the decoder is built
+      // to discard, so the symptom is silence rather than an error.
       while (pc_tx_active) @(posedge clk);
       @(negedge clk);
       pc_tx_byte = b;
       pc_tx_dv   = 1'b1;
       @(negedge clk);
       pc_tx_dv   = 1'b0;
-      // Y se espera a que el byte entero llegue al decodificador antes de
-      // empezar el siguiente. Un flanco, no un nivel: con `wait` sobre el
-      // nivel, un data_valid todavía en alto del byte anterior lo daría por
-      // recibido de inmediato.
+      // Then wait for the whole byte to reach the decoder before starting the
+      // next. An edge, not a level: waiting on the level would let a
+      // data_valid still high from the previous byte count as this one.
       @(posedge DUT.UART_RX_INST.data_valid);
       @(posedge clk);
     end
@@ -207,12 +188,12 @@ module tb_communication_subsystem ();
       pc_send_byte(value[23:16]);
       pc_send_byte(value[15: 8]);
       pc_send_byte(value[ 7: 0]);
-      pc_send_byte(c[ 7:0]     );  // byte bajo primero, como en Modbus
+      pc_send_byte(c[ 7:0]     );  // low byte first, as in Modbus
       pc_send_byte(c[15:8]     );
     end
   endtask
 
-  // uart_rx deja received_byte válido justo después de que cae data_valid.
+  // uart_rx leaves received_byte valid just after data_valid falls.
   task pc_get_byte;
     output [7:0] b;
     begin
@@ -223,9 +204,9 @@ module tb_communication_subsystem ();
     end
   endtask
 
-  // Recoge los doce bytes de un paquete de respuesta y los deja en `got`.
-  // Sólo sirve con la telemetría detenida, cuando la respuesta es lo único
-  // que sale del DUT.
+  // Collect the twelve bytes of a response packet into `got`. Only useful
+  // with telemetry stopped, when the response is the only thing leaving the
+  // DUT.
   task pc_get_response;
     integer j;
     begin
@@ -233,23 +214,21 @@ module tb_communication_subsystem ();
     end
   endtask
 
-  // Con la telemetría corriendo, descarta paquetes hasta encontrar la
-  // respuesta, y la deja en `got`.
+  // With telemetry running, discard packets until the response appears, and
+  // leave it in `got`.
   //
-  // La respuesta tiene prioridad, pero eso no quiere decir que salga primero.
-  // El empaquetador lee `command_case` un ciclo más tarde de lo que lo
-  // escribe, así que entre que el pedido cruza de dominio y que la respuesta
-  // sale caben uno o dos paquetes de telemetría. Es la estructura que el
-  // módulo ya tenía y la lectura de referencias vieja tenía el mismo retardo;
-  // a 7.700 paquetes por segundo son unos 130 us.
+  // The response has priority, but that does not mean it goes out first. The
+  // packer reads command_case one cycle after it writes it, so one or two
+  // telemetry packets fit between the request crossing domains and the
+  // response going out. At about 7700 packets a second that is around
+  // 130 us.
   //
-  // tele_len -- bytes de un paquete de telemetría, cabecera incluida.
-  // Busca la respuesta del banco de registros entre los paquetes de
-  // telemetría. El largo de cada paquete que se saltea sale de su propio
-  // nibble de longitud y no de un parámetro: los paquetes de una fila ya no
-  // miden todos lo mismo, así que suponerles un largo fijo desalinearía el
-  // lector en cuanto la selección tenga señales de anchos distintos. Es la
-  // misma regla que aplica el anfitrión.
+  // tele_len -- bytes in a telemetry packet, header included.
+  // Look for the register bank response among the packets of
+  // telemetry. The length of each skipped packet comes from its own length
+  // nibble and not from a parameter: the packets of a row are no longer all
+  // the same size, so assuming a fixed length would misalign the reader as
+  // soon as the selection mixes signal widths. Same rule the host applies.
   task pc_find_response;
     integer guard;
     integer j;
@@ -264,7 +243,7 @@ module tb_communication_subsystem ();
           if (got[1] == 8'h4A) begin
             for (j = 2; j < 12; j = j + 1) pc_get_byte(got[j]);
           end else begin
-            // Telemetría: se consume entera para no perder el alineamiento.
+            // Telemetry: consumed whole so alignment is not lost.
             for (j = 0; j < (got[1] & 8'h0F); j = j + 1) pc_get_byte(trash);
             guard = guard + 1;
           end
@@ -273,11 +252,11 @@ module tb_communication_subsystem ();
     end
   endtask
 
-  // Comprueba el paquete que quedó en `got` contra lo esperado.
-  // Se posiciona en el arranque de un paquete con la clave/longitud buscada,
-  // salteando paquetes enteros segun su propio nibble de longitud. Es la
-  // resincronización que hace el anfitrión: la clave 0 es el ancla de una
-  // fila, y lo que no sea esa clave se descarta entero.
+  // Check the packet left in `got` against what was expected.
+  // Position at the start of a packet with the wanted key and length,
+  // skipping whole packets according to their own length nibble. This is the
+  // resynchronisation the host does: key 0 is the anchor of a row, and
+  // anything that is not that key is discarded whole.
   task pc_wait_key;
     input [7:0] want;
     integer guard;
@@ -319,7 +298,7 @@ module tb_communication_subsystem ();
       expected = crc_step(expected, value[23:16]);
       expected = crc_step(expected, value[15: 8]);
       expected = crc_step(expected, value[ 7: 0]);
-      arrived  = {got[11], got[10]};   // llega el byte bajo primero
+      arrived  = {got[11], got[10]};   // the low byte arrives first
 
       check(name, got[0] == 8'hFF && got[1] == 8'h4A &&
                   got[2] == op && got[3] == status &&
@@ -335,7 +314,7 @@ module tb_communication_subsystem ();
   endtask
 
   //--------------------------------------------------------------------
-  // Instanciación del DUT
+  // DUT
   //--------------------------------------------------------------------
   communication_subsystem DUT (
     .clk              (clk),
@@ -344,25 +323,25 @@ module tb_communication_subsystem ();
     .control_config   (control_config),
     .uart_rx_pin      (pc_to_fpga_serial),
     .uart_tx_pin      (fpga_to_pc_serial),
-    // Datos de prueba estáticos para telemetría
+    // Static test data for telemetry
     .adc_channel_1    (12'hAAA), // i_sc
     .adc_channel_2    (12'hBBB), // v_bus
     .adc_channel_3    (12'hCCC), // i_bat
     .adc_channel_4    (12'hDDD), // v_sc
     .adc_channel_5    (12'hEEE), // v_bat
-    // Variables internas del control, para la telemetria seleccionable
+    // Internal control variables, for selectable telemetry
     .s_1_live         (s_1_live),
     .s_2_live         (s_2_live),
     .d_1              (d_1),
     .d_2              (d_2),
-    // Llaves del PWM, para el registro de estado
+    // PWM switches, for the status register
     .pwm_enable       (pwm_enable),
-    // Salidas de referencia
+    // Reference outputs
     .i_sc_ref         (i_sc_ref),
     .i_bat_ref        (i_bat_ref),
     .v_sc_ref         (v_sc_ref),
     .v_bus_ref        (v_bus_ref),
-    // Ganancias del Super-Twisting
+    // Super-twisting gains
     .lambda_sc_live   (lam_sc_live),
     .alpha_sc_live    (alp_sc_live),
     .lambda_bat_live  (lam_bt_live),
@@ -374,7 +353,7 @@ module tb_communication_subsystem ();
   );
 
   //--------------------------------------------------------------------
-  // Módulos "PC" simulados (la tasa de baudios debe coincidir con la del DUT)
+  // Simulated "PC" modules; the baud rate must match the DUT's
   //--------------------------------------------------------------------
   localparam BAUD_CLKS = 54;
 
@@ -395,7 +374,7 @@ module tb_communication_subsystem ();
   );
 
   //--------------------------------------------------------------------
-  // Generación de reloj
+  // Clock
   //--------------------------------------------------------------------
   initial clk = 1'b0;
   always #(CLK_50MHz_PERIOD/2) clk = ~clk;
@@ -404,19 +383,19 @@ module tb_communication_subsystem ();
   always #(CLK_LOOP_PERIOD/2) clk_loop = ~clk_loop;
 
   //--------------------------------------------------------------------
-  // Perro guardián
+  // Watchdog
   //--------------------------------------------------------------------
-  // Casi todas las esperas de este testbench son por un byte que tiene que
-  // salir del DUT. Si no sale, la simulación se queda colgada sin decir por
-  // qué; esto la corta e imprime el estado interno, que es lo que hace falta
-  // para saber dónde se trabó.
+  // Almost every wait in this bench is for a byte that has to
+  // leave the DUT. Without this the simulation hangs saying nothing; this
+  // cuts it short and prints the internal state, which is what is needed to
+  // see where it stuck.
   initial begin
-    #20_000_000;  // 20 ms, mil veces lo que tarda la prueba más larga
-    $display("*** PERRO GUARDIAN: la simulacion no avanzo ***");
+    #20_000_000;  // 20 ms, a thousand times the longest test
+    $display("*** WATCHDOG: the simulation stopped making progress ***");
     $display("    decodificador: estado=%0d  byte=%0d  crc_rx=%04h  crc_trama=%04h",
              DUT.RX_DECODER_INST.state, DUT.RX_DECODER_INST.byte_idx,
              DUT.RX_DECODER_INST.rx_crc, DUT.RX_DECODER_INST.frame_crc);
-    $display("    respuesta: req=%b ack=%b status=%02h valor=%08h",
+    $display("    response: req=%b ack=%b status=%02h value=%08h",
              DUT.resp_req, DUT.resp_ack,
              DUT.RX_DECODER_INST.resp_status, DUT.RX_DECODER_INST.resp_value);
     $display("    empaquetador: caso=%02h len=%0d disparo=%b",
@@ -428,17 +407,17 @@ module tb_communication_subsystem ();
     $display("    control_config=%04h  telem_run=%b  telem_sel=%04h  div=%0d",
              control_config, DUT.telem_run, DUT.telem_sel,
              DUT.TELEMETRY_SEQ_INST.div);
-    $display(" Subsistema de comunicaciones: %0d/%0d APROBADOS (INCOMPLETO)",
+    $display(" Communication subsystem: %0d/%0d PASSED (INCOMPLETE)",
              pass_count, total_tests);
     $finish;
   end
 
   //--------------------------------------------------------------------
-  // Secuencia de pruebas
+  // Test sequence
   //--------------------------------------------------------------------
   initial begin
     $display("========================================");
-    $display(" Fase 3.3: Subsistema de comunicaciones");
+    $display(" Phase 3.3: Communication subsystem");
     $display("========================================");
 
     reset_n = 1'b0;
@@ -448,24 +427,24 @@ module tb_communication_subsystem ();
     repeat (4) @(posedge clk_loop);
 
     //------------------------------------------------------------------
-    // 1. Escritura de configuración, con la respuesta por el cable
+    // 1. Write the configuration, with the response coming back on the wire
     //------------------------------------------------------------------
-    // Con el modo de transmisión en 0 no hay telemetría, así que lo único que
-    // sale del DUT es la respuesta.
-    $display("  Escribiendo la configuracion del control...");
+    // With the transmission mode at 0 there is no telemetry, so the only
+    // leaving the DUT is the response.
+    $display("  Writing the control configuration...");
     pc_send_frame(OP_WRITE, REG_CONFIG, 32'h0000008E);
     pc_get_response;
-    check_response("respuesta a la escritura de configuracion",
+    check_response("response to the configuration write",
                    OP_WRITE, ST_OK, REG_CONFIG, 32'h0000008E);
     repeat (4) @(posedge clk_loop);
-    check("control_config llego al bus del control", control_config == 16'h008E);
+    check("control_config reached the control bus", control_config == 16'h008E);
 
     //------------------------------------------------------------------
-    // 2. Lectura de vuelta
+    // 2. Read back
     //------------------------------------------------------------------
     pc_send_frame(OP_READ, REG_CONFIG, 32'h00000000);
     pc_get_response;
-    check_response("respuesta a la lectura de configuracion",
+    check_response("response to the configuration read",
                    OP_READ, ST_OK, REG_CONFIG, 32'h0000008E);
 
     //------------------------------------------------------------------
@@ -473,224 +452,226 @@ module tb_communication_subsystem ();
     //------------------------------------------------------------------
     pc_send_frame(OP_WRITE, REG_I_SC_REF, 32'h01800000);
     pc_get_response;
-    check_response("respuesta a la escritura de i_sc_ref",
+    check_response("response to the i_sc_ref write",
                    OP_WRITE, ST_OK, REG_I_SC_REF, 32'h01800000);
     repeat (4) @(posedge clk_loop);
-    check("i_sc_ref llego al lazo de control", i_sc_ref == 32'h01800000);
+    check("i_sc_ref reached the control loop", i_sc_ref == 32'h01800000);
 
     pc_send_frame(OP_READ, REG_I_SC_REF, 32'h00000000);
     pc_get_response;
-    check_response("respuesta a la lectura de i_sc_ref",
+    check_response("response to the i_sc_ref read",
                    OP_READ, ST_OK, REG_I_SC_REF, 32'h01800000);
 
     //------------------------------------------------------------------
-    // 4. Ganancia: escritura y llegada al lazo
+    // 4. Gain: written, and arriving at the loop
     //------------------------------------------------------------------
-    // Cruza su propio aviso de dominio, aparte del de las referencias, así que
-    // vale la pena verlo llegar por el camino entero y no sólo en el banco del
+    // It crosses on its own toggle, separate from the references', so it is
+    // worth watching it arrive over the whole path and not just in the
     // decodificador.
-    check("lambda del convertidor 1 arranca en 0.01", lambda_sc == 32'h00000029);
+    check("converter 1 lambda starts at 0.01", lambda_sc == 32'h00000029);
 
     pc_send_frame(OP_WRITE, REG_LAMBDA_SC, 32'h0001FA4);
     pc_get_response;
-    check_response("respuesta a la escritura de lambda",
+    check_response("response to the lambda write",
                    OP_WRITE, ST_OK, REG_LAMBDA_SC, 32'h0001FA4);
     repeat (8) @(posedge clk_loop);
-    check("lambda llego al lazo de control", lambda_sc == 32'h0001FA4);
-    check("y no movio las otras tres", alpha_sc == 32'h00002000 &&
+    check("lambda reached the control loop", lambda_sc == 32'h0001FA4);
+    check("and it did not move the other three", alpha_sc == 32'h00002000 &&
           lambda_bat == 32'h00000029 && alpha_bat == 32'h00002000);
 
     //------------------------------------------------------------------
-    // 5. Ganancia en uso: del lazo hasta el cable
+    // 5. Gain in use: from the loop to the wire
     //------------------------------------------------------------------
-    // Cruza al reves que las referencias — del dominio del lazo al de clk_50 —
-    // con su propio aviso, asi que vale la pena verlo llegar por el camino
-    // entero y no solo en el banco del decodificador.
+    // It crosses the opposite way to the references, from the loop domain to
+    // on its own toggle, so it is worth watching it travel the whole path and
+    // not just in the decoder bench.
     lam_sc_live = 32'h00ABCDEF;
     repeat (300) @(posedge clk_loop);
 
     pc_send_frame(OP_READ, 8'h24, 32'h00000000);
     pc_get_response;
-    check_response("la ganancia en uso llega hasta el cable",
+    check_response("the gain in use reaches the wire",
                    OP_READ, ST_OK, 8'h24, 32'h00ABCDEF);
 
     pc_send_frame(OP_WRITE, 8'h24, 32'h00000000);
     pc_get_response;
-    check_response("y es de solo lectura",
+    check_response("and it is read only",
                    OP_WRITE, ST_READ_ONLY, 8'h24, 32'h00ABCDEF);
 
     //------------------------------------------------------------------
-    // 6. Registro de estado
+    // 6. Status register
     //------------------------------------------------------------------
-    // Acá se prueba el camino entero, no el decodificador solo: la llave entra
-    // por un pin del nivel superior, cruza al dominio de clk_50, y tiene que
-    // salir por el cable dentro de un paquete KLV con su CRC. El testbench del
-    // decodificador ya comprueba la lógica; lo que puede fallar acá es el
-    // cableado entre módulos, que es lo que se agregó.
+    // This tests the whole path, not the decoder alone: the switch enters
+    // through a top-level pin, crosses into the clk_50 domain, and has to
+    // leave on the wire inside a KLV packet with its CRC. The
+    // decoder bench already checks the logic; what can fail here is the
+    // wiring between modules.
     pwm_enable = 2'b00;
     pc_send_frame(OP_READ, REG_STATUS, 32'h00000000);
     pc_get_response;
-    check_response("con las llaves abajo el estado es cero",
+    check_response("with the switches down the status is zero",
                    OP_READ, ST_OK, REG_STATUS, 32'h00000000);
 
     pwm_enable = 2'b10;
     pc_send_frame(OP_READ, REG_STATUS, 32'h00000000);
     pc_get_response;
-    check_response("la llave del convertidor 2 llega hasta el cable",
+    check_response("the converter 2 switch reaches the wire",
                    OP_READ, ST_OK, REG_STATUS, 32'h00000002);
 
     pwm_enable = 2'b11;
     pc_send_frame(OP_WRITE, REG_STATUS, 32'h00000000);
     pc_get_response;
-    check_response("el estado es de solo lectura y contesta lo que tiene",
+    check_response("the status is read only and answers what it holds",
                    OP_WRITE, ST_READ_ONLY, REG_STATUS, 32'h00000003);
 
     pwm_enable = 2'b00;
 
     //------------------------------------------------------------------
-    // 7. Una direccion inexistente se rechaza, no se ignora
+    // 7. A non-existent address is rejected, not ignored
     //------------------------------------------------------------------
     pc_send_frame(OP_WRITE, 8'h55, 32'h000000FF);
     pc_get_response;
-    check_response("respuesta a una direccion inexistente",
+    check_response("response to a non-existent address",
                    OP_WRITE, ST_BAD_ADDR, 8'h55, 32'h00000000);
     repeat (4) @(posedge clk_loop);
-    check("una direccion inexistente no toca la configuracion",
+    check("a non-existent address does not touch the configuration",
           control_config == 16'h008E);
 
     //------------------------------------------------------------------
-    // 8. Ruido en la línea RX
+    // 8. Noise on the RX line
     //------------------------------------------------------------------
-    // El motivo de todo el protocolo. Cada uno de estos bytes era un comando:
+    // The reason for the whole protocol. Each of these bytes was a command:
     // 0x01 pedia i_sc, 0x00 detenia la transmision, 0x0B empezaba a escribir
-    // la referencia del bus con lo que viniera detras.
-    $display("  Inyectando ruido en la linea RX...");
+    // the bus reference with whatever followed.
+    $display("  Injecting noise on the RX line...");
     pc_send_byte(8'h01); pc_send_byte(8'h00); pc_send_byte(8'h0B);
     pc_send_byte(8'h07); pc_send_byte(8'h1F); pc_send_byte(8'h04);
     pc_send_byte(8'h0F); pc_send_byte(8'h03);
     repeat (8) @(posedge clk_loop);
-    check("el ruido no cambio la configuracion", control_config == 16'h008E);
-    check("el ruido no cambio la referencia", i_sc_ref == 32'h01800000);
-    check("el ruido no arranco la telemetria", pc_rx_dv == 1'b0);
+    check("the noise did not change the configuration", control_config == 16'h008E);
+    check("the noise did not change the reference", i_sc_ref == 32'h01800000);
+    check("the noise did not start telemetry", pc_rx_dv == 1'b0);
 
     //------------------------------------------------------------------
-    // 9. Telemetría: una señal sola
+    // 9. Telemetry: a single signal
     //------------------------------------------------------------------
-    // Dos escrituras: qué se quiere (0x02) y arrancar (0x01). El orden importa
-    // — con la telemetría corriendo la selección se rechaza — y es el que usa
-    // la interfaz.
-    $display("  Arrancando la telemetria de i_sc sola...");
+    // Two writes: what is wanted (0x02) and start (0x01). The order matters,
+    // since a running telemetry rejects the selection, and it is the one used
+    // by
+    // the host.
+    $display("  Starting telemetry for i_sc alone...");
     pc_send_frame(OP_WRITE, REG_TELEM_SEL, 32'd4);   // indice canonico 2
     pc_find_response;
-    check_response("respuesta a la seleccion",
+    check_response("response to the selection",
                    OP_WRITE, ST_OK, REG_TELEM_SEL, 32'd4);
 
     pc_send_frame(OP_READ, REG_TELEM_DIV, 32'd0);
     pc_find_response;
-    check_response("el divisor de una senal es 20",
+    check_response("one signal gives divider 20",
                    OP_READ, ST_OK, REG_TELEM_DIV, 32'd20);
 
     pc_send_frame(OP_WRITE, REG_STREAM, 32'h00000001);
 
-    // La marcha se aplica en cuanto la trama se verifica, y la respuesta tarda
-    // un poco más en cruzar al otro dominio, así que la telemetría ya está
-    // saliendo cuando aparece. Se busca entre los paquetes.
+    // The run bit is applied as soon as the frame is verified, and the
+    // response takes
+    // a little longer to cross domains, so telemetry is already
+    // already going out when it appears. It is searched for among the packets.
     pc_find_response;
-    check_response("respuesta a la marcha",
+    check_response("response to the run bit",
                    OP_WRITE, ST_OK, REG_STREAM, 32'h00000001);
 
-    // Una sola señal entra en un paquete: clave 12, dos bytes de valor. El ADC
-    // es de 12 bits, así que el nibble alto de la muestra es cero. La
-    // respuesta terminó en un límite de paquete, de modo que el siguiente byte
-    // es una cabecera.
+    // A single signal fits in one packet: key 12, two value bytes. The ADC is
+    // 12 bits, so the sample's high nibble is zero. The response ended on a
+    // packet boundary, so the next byte
+    // is a header.
     for (k = 0; k < 4; k = k + 1) pc_get_byte(got[k]);
-    check("telemetria: cabecera 0xFF", got[0] == 8'hFF);
-    check("telemetria: clave 0, dos bytes (0x02)", got[1] == 8'h02);
-    check("telemetria: muestra alta 0x0A", got[2] == 8'h0A);
-    check("telemetria: muestra baja 0xAA", got[3] == 8'hAA);
+    check("telemetry: header 0xFF", got[0] == 8'hFF);
+    check("telemetry: key 0, two bytes (0x02)", got[1] == 8'h02);
+    check("telemetry: high sample byte 0x0A", got[2] == 8'h0A);
+    check("telemetry: low sample byte 0xAA", got[3] == 8'hAA);
 
-    // Un segundo paquete, para ver que el flujo se sostiene solo.
+    // A second packet, to see the stream sustain itself.
     for (k = 0; k < 4; k = k + 1) pc_get_byte(got[k]);
-    check("la telemetria sigue fluyendo",
+    check("telemetry keeps flowing",
           got[0] == 8'hFF && got[1] == 8'h02 &&
           got[2] == 8'h0A && got[3] == 8'hAA);
 
     //------------------------------------------------------------------
-    // 9b. Una fila que no entra en un paquete
+    // 9b. A row that does not fit in one packet
     //------------------------------------------------------------------
-    // Cinco señales de anchos distintos, para ver una fila repartida en
+    // Five signals of different widths, to see a row spread over
     // paquetes con claves consecutivas. Indices canonicos: s_1 (0), s_2 (1),
     // i_sc (2), v_bus (8) y d_1 (11) -> mascara 0x907, siete palabras.
     //
-    // El plan glotón las reparte así:
+    // The greedy plan lays them out as:
     //   paquete 0, clave 0: s_1 + s_2 + i_sc -> cinco palabras, 10 bytes
     //   paquete 1, clave 1: v_bus + d_1      -> dos palabras,    4 bytes
     //
-    // Lo que se comprueba es que las dos superficies de 32 bits salen enteras
-    // y que la fila sigue en el paquete siguiente con la clave que le toca.
-    $display("  Una fila repartida en dos paquetes...");
+    // What is checked is that both 32-bit surfaces go out whole and that the
+    // row continues in the next packet with the key it should have.
+    $display("  A row spread over two packets...");
     pc_send_frame(OP_WRITE, REG_STREAM, 32'h00000000);
     pc_find_response;
-    check_response("la telemetria para antes de reconfigurar",
+    check_response("telemetry stops before being reconfigured",
                    OP_WRITE, ST_OK, REG_STREAM, 32'd0);
     repeat (200) @(posedge clk_loop);
     pc_send_frame(OP_WRITE, REG_TELEM_SEL, 32'h00000907);
     pc_find_response;
-    check_response("la seleccion mixta se acepta",
+    check_response("the mixed selection is accepted",
                    OP_WRITE, ST_OK, REG_TELEM_SEL, 32'h00000907);
 
     pc_send_frame(OP_WRITE, REG_STREAM, 32'h00000001);
     pc_find_response;
 
-    // Se busca el arranque de una fila: la clave 0 es el ancla de
-    // resincronización, igual que del lado del anfitrión.
+    // Look for the start of a row: key 0 is the anchor of
+    // resynchronisation, the same as on the host side.
     pc_wait_key(8'h0A);
-    check("paquete 0 de la fila: clave 0, cinco palabras", got[1] == 8'h0A);
+    check("row packet 0: key 0, five words", got[1] == 8'h0A);
     for (k = 2; k < 12; k = k + 1) pc_get_byte(got[k]);
-    check("paquete 0: s_1 entero, sin partir",
+    check("packet 0: s_1 whole, not split",
           got[2] == 8'h11 && got[3] == 8'h11 &&
           got[4] == 8'h22 && got[5] == 8'h22);
-    check("paquete 0: s_2 entero, sin partir",
+    check("packet 0: s_2 whole, not split",
           got[6] == 8'h33 && got[7] == 8'h33 &&
           got[8] == 8'h44 && got[9] == 8'h44);
-    check("paquete 0: i_sc cierra el paquete",
+    check("packet 0: i_sc closes the packet",
           got[10] == 8'h0A && got[11] == 8'hAA);
 
     for (k = 0; k < 6; k = k + 1) pc_get_byte(got[k]);
-    check("paquete 1 de la fila: cabecera y clave 1, cuatro bytes",
+    check("row packet 1: header and key 1, four bytes",
           got[0] == 8'hFF && got[1] == 8'h14);
-    check("paquete 1: v_bus y d_1",
+    check("packet 1: v_bus and d_1",
           got[2] == 8'h0B && got[3] == 8'hBB &&
           got[4] == 8'h01 && got[5] == 8'h23);
 
     //------------------------------------------------------------------
-    // 10. Una respuesta en medio de la telemetría
+    // 10. A response in the middle of telemetry
     //------------------------------------------------------------------
-    // Se intercala entre dos paquetes, no dentro de uno: el empaquetador sólo
-    // elige qué armar cuando el transmisor está libre.
-    $display("  Preguntando con la telemetria corriendo...");
+    // It is interleaved between two packets, not inside one: the packer only
+    // chooses what to build when the transmitter is free.
+    $display("  Asking while telemetry is running...");
     pc_send_frame(OP_READ, REG_CONFIG, 32'h00000000);
 
     pc_find_response;
-    check_response("respuesta entregada en medio de la telemetria",
+    check_response("response delivered in the middle of telemetry",
                    OP_READ, ST_OK, REG_CONFIG, 32'h0000008E);
 
     //------------------------------------------------------------------
-    // 11. Detener la telemetría
+    // 11. Stop telemetry
     //------------------------------------------------------------------
     pc_send_frame(OP_WRITE, REG_STREAM, 32'h00000000);
     repeat (200) @(posedge clk_loop);
-    check("la telemetria se detiene", DUT.telem_run == 1'b0);
+    check("telemetry halts", DUT.telem_run == 1'b0);
 
     //------------------------------------------------------------------
     // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" Subsistema de comunicaciones: %0d/%0d APROBADOS", pass_count, total_tests);
+    $display(" Communication subsystem: %0d/%0d PASSED", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FALLIDOS ***", fail_count);
+      $display(" *** %0d FAILED ***", fail_count);
     else
-      $display(" TODOS LOS TESTS APROBADOS");
+      $display(" ALL TESTS PASSED");
     $display("========================================");
     $stop;
   end

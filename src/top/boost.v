@@ -1,105 +1,38 @@
-//======================================================================
+// Top level for the two boost converters of the hybrid storage system.
 //
-// @file       boost.v
-// @brief      Módulo de nivel superior (top-level) para el firmware de los
-//             convertidores elevadores (boost).
+// Samples five analog channels, scales and filters them, runs the selected
+// control law, and drives the complementary PWM for both power stages. The
+// host link is UART with KLV framing: it carries telemetry out, and
+// references, gains and configuration in.
 //
-// @author     
-// @date       
+// Two clock domains, both from the PLL: 50 MHz for the ADC and UART, and a
+// 250 kHz control loop.
 //
-//======================================================================
-
-
-//======================================================================
-// @module    boost
-// @brief     Módulo principal que integra el sistema de control, comunicación y
-//            periféricos para convertidores elevadores.
+// Board pins
+//   MAX10_CLK1_50   50 MHz crystal input.
+//   HEX0..HEX5      Seven-segment displays.
+//   KEY[1]          Manual reset, active low. KEY[0] is unused.
+//   LEDR[6], [7]    PWM 1 and 2 active. The rest are tied to 0.
+//   SW[0], SW[1]    PWM output enables. These stay on the board rather than
+//                   in software because they energise the power stages.
+//   SW[9:7]         Display selector: converter, variable, measured/reference.
+//   SW[6:2]         Unused.
+//   ARDUINO_IO[13]  PWM1B (1-D1), converter 1 high side.
+//   ARDUINO_IO[12]  PWM1A (D1),   converter 1 low side.
+//   ARDUINO_IO[11]  PWM2B (1-D2), converter 2 high side.
+//   ARDUINO_IO[10]  PWM2A (D2),   converter 2 low side.
+//   ARDUINO_IO[1]   UART TX.
+//   ARDUINO_IO[0]   UART RX.
 //
-// @details
-// Este módulo implementa la lógica completa para el control de un convertidor
-// de potencia. La arquitectura se centra en:
-//
-// 1.  Adquisición de datos: Utiliza un ADC (instanciado desde Qsys) para
-//     muestrear secuencialmente las tensiones y corrientes del sistema,
-//     incluyendo las de los supercapacitores (SC) y baterías (BAT).
-//
-// 2.  Sistema de control: Implementa lazos de control para ambos convertidores.
-//
-// 3.  Generación de PWM: Genera las señales PWM complementarias (D y 1-D)
-//     para controlar ambos convertidores.
-//
-// 4.  Interfaz de usuario: Interactúa con el usuario a través de:
-//     - Switches (SW) para configurar modos de operación y habilitaciones.
-//     - Pulsadores (KEY) para reset y cambio de referencias.
-//     - LEDs (LEDR) para indicación de estado.
-//     - Displays de 7 segmentos (HEX) para visualizar mediciones y referencias.
-//
-// 5.  Comunicación: Implementa un protocolo de comunicación UART con formato
-//     KLV (Key-Length-Value) para enviar datos y recibir comandos/referencias
-//     desde un sistema externo (ej. Arduino, PC).
-//
-// @port      MAX10_CLK1_50   - Input,  1-bit,  Reloj principal del sistema (50 MHz). Usado para la lógica, ADC y UART.
-//
-// @portgroup Pantallas de 7 segmentos
-// @port      HEX0            - Output, 8-bit,  Salida para el display de 7 segmentos 0.
-// @port      HEX1            - Output, 8-bit,  Salida para el display de 7 segmentos 1.
-// @port      HEX2            - Output, 8-bit,  Salida para el display de 7 segmentos 2.
-// @port      HEX3            - Output, 8-bit,  Salida para el display de 7 segmentos 3.
-// @port      HEX4            - Output, 8-bit,  Salida para el display de 7 segmentos 4.
-// @port      HEX5            - Output, 8-bit,  Salida para el display de 7 segmentos 5.
-//
-// @portgroup Pulsadores
-// @port      KEY             - Input,  2-bit,  Pulsadores de la placa.
-//                                              - KEY[0]: Sin uso. Antes cargaba las referencias recibidas por
-//                                                        UART; ahora se aplican solas al terminar de recibirse.
-//                                              - KEY[1]: Reset manual del sistema (activo en bajo).
-//
-// @portgroup LEDs de estado
-// @port      LEDR            - Output, 10-bit, LEDs indicadores.
-//                                              - LEDR[7]: Indica si el PWM del convertidor 2 está activo.
-//                                              - LEDR[6]: Indica si el PWM del convertidor 1 está activo.
-//                                              - LEDR[9:8], LEDR[5:0]: Sin uso, forzados a 0. Antes LEDR[9]
-//                                                        llevaba un heartbeat de loop_clk y el resto quedaba
-//                                                        sin asignar, es decir a merced de lo que hiciera el
-//                                                        sintetizador con una salida sin driver.
-//
-// @portgroup Switches de configuración
-// @port      SW              - Input,  10-bit, Switches de la placa.
-//
-//                                              Toda la configuración del control (cascadas, feedforward,
-//                                              gain-scheduling) se escribe desde la interfaz gráfica por UART.
-//                                              En la placa quedan sólo las dos habilitaciones de PWM, que son
-//                                              las que energizan las etapas de potencia y por eso no deben
-//                                              depender del software, y el selector del display.
-//
-//                                              - SW[0]: Habilitación de la salida PWM 1 (0: deshabilitado, 1: habilitado).
-//                                              - SW[1]: Habilitación de la salida PWM 2 (0: deshabilitado, 1: habilitado).
-//                                              - SW[6:2]: Sin uso.
-//                                              - SW[7]: Selección de visualización (0: medición, 1: referencia).
-//                                              - SW[8]: Selección de variable (0: corriente, 1: tensión).
-//                                              - SW[9]: Selección de convertidor para display (0: convertidor 1, 1: convertidor 2).
-//
-//                                              El selector del display quedó en el extremo opuesto a las
-//                                              habilitaciones de PWM a propósito: es el grupo que se manipula
-//                                              todo el tiempo durante un ensayo, y conviene que esté lejos de
-//                                              los dos interruptores que nunca hay que tocar por accidente.
-//
-// @portgroup Interfaz externa (Arduino)
-// @port      ARDUINO_IO      - Inout,  16-bit, Pines de propósito general conectados a un header tipo Arduino.
-//                                              - ARDUINO_IO[13]: Salida PWM1B (1-D1), llave superior del convertidor 1.
-//                                              - ARDUINO_IO[12]: Salida PWM1A (D1), llave inferior del convertidor 1.
-//                                              - ARDUINO_IO[11]: Salida PWM2B (1-D2), llave superior del convertidor 2.
-//                                              - ARDUINO_IO[10]: Salida PWM2A (D2), llave inferior del convertidor 2.
-//                                              - ARDUINO_IO[1]:  Salida UART TX.
-//                                              - ARDUINO_IO[0]:  Entrada UART RX.
-//======================================================================
+// Everything else about the control is written over UART. See README.md for
+// the control_config bit map.
 
 module boost (
 
-    // Entradas de reloj
+    // Clock
     input MAX10_CLK1_50,
 
-    // Salida a display 7 segmentos
+    // Seven-segment displays
     output [7:0] HEX0,
     output [7:0] HEX1,
     output [7:0] HEX2,
@@ -107,81 +40,75 @@ module boost (
     output [7:0] HEX4,
     output [7:0] HEX5,
 
-    // Entradas de pulsadores
+    // Push buttons
     input [1:0] KEY,
 
-    // Salidas a LEDs
+    // LEDs
     output [9:0] LEDR,
 
-    // Entradas de switches
+    // Switches
     input [9:0] SW,
 
     // Arduino
     inout [15:0] ARDUINO_IO
 );
 
-  //=======================================================
-  //  Declaraciones de señales internas (WIRE/REG)
-  //=======================================================
+  // Clocks and reset
+  wire pwm_clk;    // PWM counter clock.
+  wire loop_clk;   // Control loop clock.
+  wire reset_n;    // System reset, active low, long. See reset_controller.
+  wire pll_reset;  // PLL reset, active high, short.
 
-  // Señales de reloj y reset
-  wire pwm_clk;  // Reloj para contadores PWM.
-  wire loop_clk;  // Reloj del lazo de control.
-  wire reset_n;  // Reset del sistema, activo en bajo y largo.
-  wire pll_reset;  // Reset del PLL, activo en alto y corto. Ver reset_controller.
+  // Filtered measurements
+  wire signed [31:0] i_sc;
+  wire signed [31:0] i_bat;
+  wire signed [31:0] v_sc;
+  wire signed [31:0] v_bat;
+  wire signed [31:0] v_bus;
 
-  // Señales del convertidor
-  wire signed [31:0] i_sc;  	// Corriente filtrada del supercapacitor.
-  wire signed [31:0] i_bat;  // Corriente filtrada de la batería.
-  wire signed [31:0] v_sc;  // Tensión filtrada del supercapacitor.
-  wire signed [31:0] v_bat;  // Tensión filtrada de la batería.
-  wire signed [31:0] v_bus;  // Tensión filtrada del bus DC.
-
-  // Señales de referencia
+  // References
   wire signed [31:0] i_sc_ref;
   wire signed [31:0] i_bat_ref;
   wire signed [31:0] v_sc_ref;
   wire signed [31:0] v_bus_ref;
 
-  // Ciclo de trabajo calculado por el subsistema de control.
+  // Duty cycles from the control subsystem.
   wire        [11:0] d_1;
   wire        [11:0] d_2;
 
-  // Referencias de corriente efectivamente usadas por los lazos internos
-  // (para visualización cuando control_config[1]/[2] seleccionan el modo
-  // PI-en-cascada).
+  // Current references the inner loops actually use, for the display. They
+  // differ from the external ones when the cascade is on.
   wire signed [31:0] isc_ref_display;
   wire signed [31:0] ibat_ref_display;
 
-  // Configuración del control, escrita por la interfaz gráfica vía UART.
+  // Control configuration, written over UART. See README.md.
   wire        [15:0] control_config;
 
-  // Señales de adquisición de datos
+  // Raw ADC channels
   wire        [11:0] adc_channel_1;
   wire        [11:0] adc_channel_2;
   wire        [11:0] adc_channel_3;
   wire        [11:0] adc_channel_4;
   wire        [11:0] adc_channel_5;
 
-  //=======================================================
-  //  Generación de reset
-  //=======================================================
+  //-------------------------------------------------------
+  // Reset
+  //-------------------------------------------------------
 
-reset_controller RESET_CONTROLLER_INST (
+  reset_controller RESET_CONTROLLER_INST (
     .clk(MAX10_CLK1_50),
     .manual_reset(KEY[1]),
     .pll_reset(pll_reset),
     .reset_n(reset_n)
 );
 
-  //=======================================================
-  //  Generación de relojes del sistema
-  //=======================================================
+  //-------------------------------------------------------
+  // Clocks
+  //-------------------------------------------------------
 
-  // El PLL lleva su propio reset, corto. Con el del sistema no puede ser: se
-  // mantiene en bajo hasta bastante despues de que el PLL enganche, y si eso
-  // parara al PLL el dominio del lazo no tendria reloj con el que ver su
-  // propio reset. Ver reset_controller.v.
+  // The PLL gets its own short reset. It cannot share the system one, which
+  // stays low well past PLL lock: holding the PLL that long would leave the
+  // loop domain without a clock to see its own reset. See reset_controller.v.
   clk_generator CLK_GENERATOR_INST (
       .clk(MAX10_CLK1_50),
       .reset(pll_reset),
@@ -189,12 +116,10 @@ reset_controller RESET_CONTROLLER_INST (
       .loop_clk(loop_clk)
   );
 
-  //=======================================================
-  //  Subsistema de adquisición de datos (ADC)
-  //=======================================================
+  //-------------------------------------------------------
+  // Acquisition
+  //-------------------------------------------------------
 
-  // Este bloque encapsula el IP del ADC y su lógica de control,
-  // proporcionando directamente las lecturas de cada canal.
   acquisition_subsystem ACQUISITION_SUBSYSTEM_INST (
       .clk(MAX10_CLK1_50),
       .reset_n(reset_n),
@@ -206,20 +131,18 @@ reset_controller RESET_CONTROLLER_INST (
       .adc_channel_5(adc_channel_5)
   );
 
-  //--------------------------------------------------------------------
-  // Subsistema de acondicionamiento y filtrado de señales
-  //--------------------------------------------------------------------
+  //-------------------------------------------------------
+  // Scaling and filtering
+  //-------------------------------------------------------
 
-  // Este bloque toma las señales crudas del ADC, las convierte a unidades
-  // físicas en punto fijo y las filtra para eliminar el ruido.
   processing_subsystem PROCESSING_SUBSYSTEM_INST (
       .clk           (loop_clk),
       .reset_n       (reset_n),
-      .adc_ch_1_raw  (adc_channel_1),  // Corresponde a i_sc
-      .adc_ch_2_raw  (adc_channel_2),  // Corresponde a v_bus
-      .adc_ch_3_raw  (adc_channel_3),  // Corresponde a i_bat
-      .adc_ch_4_raw  (adc_channel_4),  // Corresponde a v_sc
-      .adc_ch_5_raw  (adc_channel_5),  // Corresponde a v_bat
+      .adc_ch_1_raw  (adc_channel_1),  // i_sc
+      .adc_ch_2_raw  (adc_channel_2),  // v_bus
+      .adc_ch_3_raw  (adc_channel_3),  // i_bat
+      .adc_ch_4_raw  (adc_channel_4),  // v_sc
+      .adc_ch_5_raw  (adc_channel_5),  // v_bat
       .i_sc_filtered (i_sc),
       .v_bus_filtered(v_bus),
       .i_bat_filtered(i_bat),
@@ -227,85 +150,80 @@ reset_controller RESET_CONTROLLER_INST (
       .v_bat_filtered(v_bat)
   );
 
-  //--------------------------------------------------------------------
-  // Subsistema de control
-  //--------------------------------------------------------------------
+  //-------------------------------------------------------
+  // Control
+  //-------------------------------------------------------
 
-  // Ganancias del Super-Twisting, desde los registros 0x20-0x23 hasta acá. Encendido: el juego sin desacoplamiento.
+  // Super-twisting gains, from registers 0x20-0x23.
   wire signed [31:0] lambda_sc ;
   wire signed [31:0] alpha_sc  ;
   wire signed [31:0] lambda_bat;
   wire signed [31:0] alpha_bat ;
 
-  // Y de vuelta: las que el control tiene efectivamente en uso, para que la
-  // interfaz pueda mirar la ley adaptiva mientras trabaja.
+  // The gains actually in use, published at 0x24-0x27 so the host can watch
+  // the adaptive law move.
   wire signed [31:0] lambda_sc_live ;
   wire signed [31:0] alpha_sc_live  ;
   wire signed [31:0] lambda_bat_live;
   wire signed [31:0] alpha_bat_live ;
 
-  // Las superficies de deslizamiento, para la telemetría. Cero sin rama STC.
+  // Sliding surfaces, for telemetry. Zero when the STC branch is off.
   wire signed [31:0] s_1_live;
   wire signed [31:0] s_2_live;
 
-  // Este bloque encapsula toda la lógica de los lazos de control en cascada
-  // y calcula los ciclos de trabajo finales para los PWM.
   control_subsystem CONTROL_SUBSYSTEM_INST (
-      // Entradas de control y reloj
+      // Clock and configuration
       .clk(loop_clk),
       .reset_n(reset_n),
       .control_config(control_config),
 
-      // Las llaves del PWM, para que ningún controlador integre contra una
-      // etapa que no está conmutando. Van crudas: control_subsystem las
-      // sincroniza a loop_clk, que es donde las usa.
+      // PWM switches, so no controller integrates against a stage that is
+      // not switching. Passed raw; control_subsystem synchronises them.
       .pwm_enable(SW[1:0]),
 
-      // Ganancias del Super-Twisting, registros 0x20-0x23
+      // Gains in, registers 0x20-0x23
       .lambda_sc (lambda_sc ),
       .alpha_sc  (alpha_sc  ),
       .lambda_bat(lambda_bat),
       .alpha_bat (alpha_bat ),
 
-      // Las que quedan en uso, hacia los registros 0x24-0x27
+      // Gains in use, out to registers 0x24-0x27
       .lambda_sc_live (lambda_sc_live ),
       .alpha_sc_live  (alpha_sc_live  ),
       .lambda_bat_live(lambda_bat_live),
       .alpha_bat_live (alpha_bat_live ),
 
-      // Entradas de señales medidas
+      // Measurements
       .i_sc (i_sc),
       .i_bat(i_bat),
       .v_sc (v_sc),
       .v_bat(v_bat),
       .v_bus(v_bus),
 
-      // Entradas de referencias
+      // References
       .i_sc_ref (i_sc_ref),
       .i_bat_ref(i_bat_ref),
       .v_sc_ref (v_sc_ref),
       .v_bus_ref(v_bus_ref),
 
-      // Salidas de ciclo de trabajo
+      // Duty cycles
       .d_1(d_1),
       .d_2(d_2),
 
-      // Las superficies que ve cada Super-Twisting, hacia la telemetría
+      // Surfaces, out to telemetry
       .s_1_live(s_1_live),
       .s_2_live(s_2_live),
 
-      // Salidas para visualización
+      // For the display
       .isc_ref_display (isc_ref_display),
       .ibat_ref_display(ibat_ref_display)
   );
 
 
-  //--------------------------------------------------------------------
-  // Subsistema de generación de PWM
-  //--------------------------------------------------------------------
-  
-  // Este bloque toma los ciclos de trabajo calculados y genera las señales
-  // físicas para controlar las etapas de potencia.
+  //-------------------------------------------------------
+  // PWM
+  //-------------------------------------------------------
+
   pwm_subsystem PWM_SUBSYSTEM_INST (
       .duty_clk(loop_clk),
       .reset_n(reset_n),
@@ -323,66 +241,64 @@ reset_controller RESET_CONTROLLER_INST (
   );
 
 
-  //--------------------------------------------------------------------
-  // Subsistema de comunicación
-  //--------------------------------------------------------------------
+  //-------------------------------------------------------
+  // Communication
+  //-------------------------------------------------------
 
-  // Este bloque encapsula toda la lógica UART y KLV.
   communication_subsystem COMMUNICATION_SUBSYSTEM_INST (
-      // Entradas de control y reloj
+      // Clock and configuration
       .clk(MAX10_CLK1_50),
       .loop_clk(loop_clk),
-      // Siempre habilitado: es el único camino por el que se configura el
-      // control, así que apagarlo dejaría la placa sin forma de operarse.
+      // Always on: this is the only way the control gets configured, so
+      // disabling it would leave the board with no way to be operated.
       .enable(1'b1),
 
-      // Interfaz física UART
+      // UART pins
       .uart_rx_pin(ARDUINO_IO[0]),
       .uart_tx_pin(ARDUINO_IO[1]),
 
-      // Datos de entrada para transmitir
+      // Raw channels to transmit
       .adc_channel_1(adc_channel_1),
       .adc_channel_2(adc_channel_2),
       .adc_channel_3(adc_channel_3),
       .adc_channel_4(adc_channel_4),
       .adc_channel_5(adc_channel_5),
 
-      // Variables internas del control, para la telemetría seleccionable
+      // Internal control variables, for selectable telemetry
       .s_1_live(s_1_live),
       .s_2_live(s_2_live),
       .d_1(d_1),
       .d_2(d_2),
 
-      // Llaves del PWM, para publicarlas en el registro de estado
+      // PWM switches, published in the status register
       .pwm_enable(SW[1:0]),
 
-      // Salidas de referencias actualizadas
-      .i_sc_ref (i_sc_ref),   // La salida actualiza el wire de la referencia
+      // Decoded references
+      .i_sc_ref (i_sc_ref),
       .i_bat_ref(i_bat_ref),
       .v_sc_ref (v_sc_ref),
       .v_bus_ref(v_bus_ref),
 
-      // Ganancias del Super-Twisting decodificadas desde UART
+      // Decoded gains
       .lambda_sc (lambda_sc ),
       .alpha_sc  (alpha_sc  ),
       .lambda_bat(lambda_bat),
       .alpha_bat (alpha_bat ),
 
-      // Y las que el control tiene en uso, para publicarlas en 0x24-0x27
+      // Gains in use, for registers 0x24-0x27
       .lambda_sc_live (lambda_sc_live ),
       .alpha_sc_live  (alpha_sc_live  ),
       .lambda_bat_live(lambda_bat_live),
       .alpha_bat_live (alpha_bat_live ),
 
-      // Configuración del control decodificada desde UART
+      // Decoded configuration
       .control_config(control_config)
   );
 
-  //--------------------------------------------------------------------
-  // Subsistema del display
-  //--------------------------------------------------------------------
+  //-------------------------------------------------------
+  // Display
+  //-------------------------------------------------------
 
-  // Este módulo gestiona toda la lógica de los display de 7 segmentos.
   display_subsystem DISPLAY_SUBSYSTEM_INST (
       .clk(loop_clk),
       .display_select(SW[9:7]),
@@ -404,15 +320,8 @@ reset_controller RESET_CONTROLLER_INST (
       .display_hex_5(HEX5)
   );
 
-  //--------------------------------------------------------------------
-  // LEDs sin uso
-  //--------------------------------------------------------------------
-
-  // Los únicos LEDs en uso son LEDR[7:6], que indican si cada PWM está activo
-  // y los maneja pwm_subsystem. El resto se fuerza a 0 de forma explícita en
-  // vez de dejarse sin asignar. El heartbeat de loop_clk que llevaba LEDR[9]
-  // se retiró; heartbeat_divider queda en el repositorio por si hace falta,
-  // pero fuera del .qsf, para que no se compile en cada build sin instanciar.
+  // Only LEDR[7:6] are used, driven by pwm_subsystem. The rest are tied to 0
+  // explicitly rather than left undriven.
   assign LEDR[9:8] = 2'b0;
   assign LEDR[5:0] = 6'b0;
 

@@ -1,48 +1,22 @@
-//======================================================================
+// Checks the command decoder and the control register bank.
 //
-// @file       tb_uart_rx_decoder.v
-// @brief      Testbench para el receptor de tramas de comando.
-//
-// @author     bengubkien
-// @date       2026-08-26
-//
-//======================================================================
+// The CRC is computed by the testbench with a function written here, not with
+// the module under test. The fixed vectors below are the same ones in
+// hess-gui/gui/serial_protocol/framing.py, so the two implementations stay
+// tied together.
 
-//======================================================================
-// @module    tb_uart_rx_decoder
-// @brief     Verifica el protocolo de tramas, el banco de registros y las
-//            respuestas.
-//
-// @details
-// Este testbench valida:
-// 1. La trama de nueve bytes: sincronismo, CRC, y qué pasa cuando fallan.
-// 2. El banco de registros: escrituras, lecturas, enmascarado y rechazos.
-// 3. La respuesta: su formato KLV, su estado y su propio CRC.
-// 4. Que el ruido en la línea RX no sea un comando. Ese es el defecto que el
-//    protocolo viejo tenía y este existe para no tener: antes cualquier byte
-//    entre 0 y 15 que llegara a la entrada era una orden.
-// 5. La limitación de pendiente (slew rate) de la referencia del bus, que la
-//    reescritura no debía tocar.
-//
-// El CRC lo calcula el propio testbench con una función escrita acá, no con
-// el módulo que está probando. Los vectores fijos de más abajo son los mismos
-// que están en `hess-gui/gui/serial_protocol/framing.py`, de modo que
-// hay tres implementaciones que tienen que coincidir: la de Python, la de
-// este archivo y la del RTL.
-//
-//======================================================================
 `timescale 1 ns / 1 ns
 
 module tb_uart_rx_decoder ();
 
   //--------------------------------------------------------------------
-  // Parámetros
+  // Parameters
   //--------------------------------------------------------------------
   parameter CLK_50MHz_PERIOD = 20;    // 50 MHz
   parameter CLK_LOOP_PERIOD  = 5000;  // 5 us (200 kHz)
 
   //--------------------------------------------------------------------
-  // Constantes del protocolo, iguales a las del DUT
+  // Protocol constants, the same as the DUT's
   //--------------------------------------------------------------------
   localparam [7:0] SYNC = 8'hAA;
 
@@ -71,16 +45,13 @@ module tb_uart_rx_decoder ();
   localparam [7:0] REG_ALPHA_BT  = 8'h23;
   localparam [7:0] REG_STATUS    = 8'h70;
 
-  // Ganancias de encendido, las mismas que trae el DUT por parámetro.
-  //
-  // Tienen que seguir a GAIN_LAMBDA_RST / GAIN_ALPHA_RST de uart_rx_decoder.v.
-  // Pasaron de 0.1 y 100 a 0.01 y 2 con el barrido de ganancias del
-  // 2026-09-15, que midió la ondulación como lineal en alpha.
-  localparam [31:0] LAMBDA_RST = 32'h00000029;  // 0.01 en En12
-  localparam [31:0] ALPHA_RST  = 32'h00002000;  // 2.0  en En12
+  // Power-up gains, the same ones the DUT carries as parameters. These must
+  // follow GAIN_LAMBDA_RST and GAIN_ALPHA_RST in uart_rx_decoder.v.
+  localparam [31:0] LAMBDA_RST = 32'h00000029;  // 0.01 in En12
+  localparam [31:0] ALPHA_RST  = 32'h00002000;  // 2.0  in En12
 
   //--------------------------------------------------------------------
-  // Señales del DUT
+  // DUT signals
   //--------------------------------------------------------------------
   reg         clk_50       ;
   reg         clk_loop     ;
@@ -111,7 +82,7 @@ module tb_uart_rx_decoder ();
   wire [31:0] alpha_bat     ;
 
   //--------------------------------------------------------------------
-  // Infraestructura de prueba
+  // Test harness
   //--------------------------------------------------------------------
   integer pass_count  = 0;
   integer fail_count  = 0;
@@ -133,7 +104,7 @@ module tb_uart_rx_decoder ();
   endtask
 
   //--------------------------------------------------------------------
-  // CRC-16/MODBUS, calculado acá y no con el módulo bajo prueba
+  // CRC-16/MODBUS, computed here and not with the module under test
   //--------------------------------------------------------------------
   function [15:0] crc_step;
     input [15:0] c;
@@ -168,7 +139,7 @@ module tb_uart_rx_decoder ();
     end
   endfunction
 
-  // El CRC del paquete de respuesta, sobre los diez bytes que lo preceden.
+  // The response packet CRC, over the ten bytes before it.
   function [15:0] response_crc;
     input [ 7:0] op    ;
     input [ 7:0] status;
@@ -192,7 +163,7 @@ module tb_uart_rx_decoder ();
   endfunction
 
   //--------------------------------------------------------------------
-  // Instanciación del DUT
+  // DUT
   //--------------------------------------------------------------------
   uart_rx_decoder DUT (
       .clk           (clk_loop      ),
@@ -232,11 +203,11 @@ module tb_uart_rx_decoder ();
   always #(CLK_LOOP_PERIOD / 2) clk_loop = ~clk_loop;
 
   //--------------------------------------------------------------------
-  // Emulación del empaquetador
+  // Packer emulation
   //--------------------------------------------------------------------
-  // Toma la respuesta y la acusa, que es todo lo que klv_packer le debe al
-  // decodificador. El handshake es de cuatro fases, así que el acuse baja
-  // recién cuando baja el pedido.
+  // Takes the response and acknowledges it, which is all klv_packer owes the
+  // decoder. The handshake is four-phase, so the acknowledgement only falls
+  // once the request does.
   reg [95:0] captured       = 96'b0;
   reg        captured_valid = 1'b0 ;
 
@@ -259,10 +230,10 @@ module tb_uart_rx_decoder ();
   end
 
   //--------------------------------------------------------------------
-  // Estímulo
+  // Stimulus
   //--------------------------------------------------------------------
-  // uart_rx deja data_valid en alto un solo ciclo. El estímulo cambia en el
-  // flanco de bajada para que esté quieto cuando el DUT lo muestrea.
+  // uart_rx holds data_valid high for one cycle. The stimulus changes on the
+  // falling edge so it is steady when the DUT samples it.
   task send_byte;
     input [7:0] b;
     begin
@@ -275,7 +246,7 @@ module tb_uart_rx_decoder ();
     end
   endtask
 
-  // Espera a que el decodificador entregue una respuesta, o se rinde.
+  // Wait for the decoder to deliver a response, or give up.
   task wait_response;
     integer guard;
     begin
@@ -284,13 +255,13 @@ module tb_uart_rx_decoder ();
         @(posedge clk_loop);
         guard = guard + 1;
       end
-      @(posedge clk_loop);  // deja cerrar el handshake
+      @(posedge clk_loop);  // let the handshake close
       @(posedge clk_loop);
     end
   endtask
 
-  // Una trama entera, con su CRC bien calculado, y la espera de la respuesta.
-  // El anfitrión hace lo mismo: manda y espera, con una transacción a la vez.
+  // A whole frame with a correct CRC, then wait for the response. The host
+  // does the same: send and wait, one transaction at a time.
   task send_frame;
     input [ 7:0] op   ;
     input [ 7:0] addr ;
@@ -312,7 +283,7 @@ module tb_uart_rx_decoder ();
     end
   endtask
 
-  // Igual, pero con el CRC roto a propósito.
+  // The same, but with the CRC deliberately broken.
   task send_bad_frame;
     input [ 7:0] op   ;
     input [ 7:0] addr ;
@@ -334,7 +305,7 @@ module tb_uart_rx_decoder ();
     end
   endtask
 
-  // Espera a que el cruce de dominio aplique lo que se escribió.
+  // Wait for the domain crossing to apply what was written.
   task wait_apply;
     begin
       repeat (4) @(posedge clk_loop);
@@ -342,7 +313,7 @@ module tb_uart_rx_decoder ();
   endtask
 
   //--------------------------------------------------------------------
-  // Descomposición del paquete de respuesta
+  // Response packet fields
   //--------------------------------------------------------------------
   wire [ 7:0] resp_hdr    = captured[95:88];
   wire [ 7:0] resp_keylen = captured[87:80];
@@ -354,11 +325,11 @@ module tb_uart_rx_decoder ();
   wire [15:0] resp_crc_rx = {captured[7:0], captured[15:8]};  // llega bajo primero
 
   //--------------------------------------------------------------------
-  // Secuencia de pruebas
+  // Test sequence
   //--------------------------------------------------------------------
   initial begin
     $display("========================================");
-    $display(" Fase 1: Receptor de tramas de comando");
+    $display(" Phase 1: Command frame receiver");
     $display("========================================");
 
     data_valid    = 1'b0;
@@ -369,7 +340,7 @@ module tb_uart_rx_decoder ();
     repeat (4) @(posedge clk_loop);
 
     //------------------------------------------------------------------
-    // 0. El CRC del testbench contra los vectores de framing.py
+    // 0. The bench's CRC against the framing.py vectors
     //------------------------------------------------------------------
     check("vector AA 01 00 00 00 00 04 -> 0x1811",
           frame_crc(8'h01, 8'h00, 32'h00000004) == 16'h1811);
@@ -377,131 +348,131 @@ module tb_uart_rx_decoder ();
           frame_crc(8'h02, 8'h13, 32'h00000000) == 16'h2B95);
     check("vector AA 01 13 01 80 00 00 -> 0x0C95",
           frame_crc(8'h01, 8'h13, 32'h01800000) == 16'h0C95);
-    check("vector de respuesta -> 0x98CA",
+    check("response vector -> 0x98CA",
           response_crc(8'h01, 8'h00, 8'h00, 32'h00000004) == 16'h98CA);
 
     //------------------------------------------------------------------
-    // 1. Estado inicial
+    // 1. Initial state
     //------------------------------------------------------------------
-    check("control_config arranca en cero", control_config == 16'h0000);
-    check("la telemetria arranca parada", telem_run == 1'b0);
-    check("la seleccion arranca vacia",   telem_sel == 13'b0);
+    check("control_config starts at zero", control_config == 16'h0000);
+    check("telemetry starts stopped", telem_run == 1'b0);
+    check("the selection starts empty",   telem_sel == 13'b0);
 
     //------------------------------------------------------------------
-    // 2. Escritura de la palabra de configuración
+    // 2. Write the configuration word
     //------------------------------------------------------------------
     send_frame(OP_WRITE, REG_CONFIG, 32'h0000008E);
     wait_apply;
-    check("hay respuesta a una escritura", captured_valid == 1'b1);
-    check("control_config toma el valor escrito", control_config == 16'h008E);
-    check("la respuesta lleva la cabecera KLV", resp_hdr == 8'hFF);
-    check("la respuesta es clave 4, longitud 10", resp_keylen == 8'h4A);
-    check("la respuesta repite la operacion", resp_op == OP_WRITE);
-    check("la respuesta dice OK", resp_status == ST_OK);
-    check("la direccion alta es cero", resp_addr_h == 8'h00);
-    check("la respuesta repite la direccion", resp_addr == REG_CONFIG);
-    check("la respuesta trae el valor aplicado", resp_value == 32'h0000008E);
-    check("el CRC de la respuesta es correcto",
+    check("a write gets a response", captured_valid == 1'b1);
+    check("control_config takes the written value", control_config == 16'h008E);
+    check("the response carries the KLV header", resp_hdr == 8'hFF);
+    check("the response is key 4, length 10", resp_keylen == 8'h4A);
+    check("the response echoes the operation", resp_op == OP_WRITE);
+    check("the response says OK", resp_status == ST_OK);
+    check("the high address byte is zero", resp_addr_h == 8'h00);
+    check("the response echoes the address", resp_addr == REG_CONFIG);
+    check("the response carries the applied value", resp_value == 32'h0000008E);
+    check("the response CRC is correct",
           resp_crc_rx == response_crc(OP_WRITE, ST_OK, REG_CONFIG, 32'h0000008E));
 
     //------------------------------------------------------------------
-    // 3. Lectura de la configuración
+    // 3. Read the configuration back
     //------------------------------------------------------------------
     send_frame(OP_READ, REG_CONFIG, 32'h00000000);
-    check("una lectura devuelve lo escrito", resp_value == 32'h0000008E);
-    check("la lectura contesta OK", resp_status == ST_OK);
-    check("la lectura repite su operacion", resp_op == OP_READ);
+    check("a read returns what was written", resp_value == 32'h0000008E);
+    check("the read answers OK", resp_status == ST_OK);
+    check("the read echoes its operation", resp_op == OP_READ);
 
     //------------------------------------------------------------------
-    // 4. La configuración se enmascara a dieciséis bits, y se dice
+    // 4. The configuration is masked to sixteen bits, and says so
     //------------------------------------------------------------------
     send_frame(OP_WRITE, REG_CONFIG, 32'hDEADBEEF);
     wait_apply;
-    check("solo los dieciseis bits bajos llegan al control",
+    check("only the low sixteen bits reach the control",
           control_config == 16'hBEEF);
-    check("la respuesta informa el valor enmascarado",
+    check("the response reports the masked value",
           resp_value == 32'h0000BEEF);
 
-    // El byte alto es tan real como el bajo. Los bits 8-15 no los lee todavía
-    // ningún controlador, pero el registro los guarda y los devuelve: es la
-    // diferencia entre un bit libre y un bit que no existe.
+    // The high byte is as real as the low one. No controller reads bits 8-15
+    // yet, but the register stores and returns them: that is the
+    // difference between a free bit and a bit that does not exist.
     send_frame(OP_WRITE, REG_CONFIG, 32'h00000100);
     wait_apply;
-    check("un bit del byte alto se guarda", control_config == 16'h0100);
-    check("y vuelve en la respuesta", resp_value == 32'h00000100);
+    check("a bit in the high byte is stored", control_config == 16'h0100);
+    check("and it comes back in the response", resp_value == 32'h00000100);
 
-    // Se deja en algo conocido para el resto de la prueba.
+    // Left at a known value for the rest of the test.
     send_frame(OP_WRITE, REG_CONFIG, 32'h00000002);
     wait_apply;
-    check("control_config se puede volver a escribir", control_config == 16'h0002);
+    check("control_config can be written again", control_config == 16'h0002);
 
     //------------------------------------------------------------------
-    // 5. Telemetría: marcha, selección y divisor
+    // 5. Telemetry: run, selection and divider
     //------------------------------------------------------------------
-    // La selección se escribe primero y la marcha después, que es el orden
-    // que usa la interfaz: con la telemetría corriendo la selección se
-    // rechaza, y por buenas razones (ver más abajo).
+    // The selection is written first and the run bit second, the order the
+    // host uses: with telemetry running the selection is rejected, for good
+    // reasons (see below).
     send_frame(OP_WRITE, REG_TELEM_SEL, 32'h00001FFF);
     wait_apply;
-    check("la seleccion completa se aplica", telem_sel == 13'h1FFF);
-    check("la seleccion contesta OK", resp_status == ST_OK);
-    check("la respuesta trae la seleccion escrita", resp_value == 32'h00001FFF);
+    check("the full selection is applied", telem_sel == 13'h1FFF);
+    check("the selection answers OK", resp_status == ST_OK);
+    check("the response carries the written selection", resp_value == 32'h00001FFF);
 
-    // Trece bits y nada más: lo que sobra se enmascara y se contesta
-    // enmascarado, para que una seleccion que no cabe vuelva visiblemente
-    // cambiada en vez de recortada en silencio.
+    // Thirteen bits and no more: anything else is masked and echoed
+    // masked, so a selection that does not fit comes back visibly changed
+    // rather than silently trimmed.
     send_frame(OP_WRITE, REG_TELEM_SEL, 32'hFFFFFFFF);
     wait_apply;
-    check("la seleccion se enmascara a trece bits", telem_sel == 13'h1FFF);
-    check("y se contesta enmascarada", resp_value == 32'h00001FFF);
+    check("the selection is masked to thirteen bits", telem_sel == 13'h1FFF);
+    check("and the masked value is echoed", resp_value == 32'h00001FFF);
 
-    // El divisor sale de la selección, no del anfitrión.
+    // The divider comes from the selection, not from the host.
     send_frame(OP_READ, REG_TELEM_DIV, 32'h00000000);
-    check("las trece senales dan divisor 194", resp_value == 32'd194);
+    check("all thirteen signals give divider 194", resp_value == 32'd194);
 
     send_frame(OP_WRITE, REG_TELEM_DIV, 32'd50);
-    check("el divisor no se puede escribir", resp_status == ST_READ_ONLY);
-    check("y sigue siendo el que dicta la seleccion", resp_value == 32'd194);
+    check("the divider cannot be written", resp_status == ST_READ_ONLY);
+    check("and it is still the selection that dictates it", resp_value == 32'd194);
 
     send_frame(OP_WRITE, REG_STREAM, 32'h00000001);
-    check("la telemetria arranca", resp_status == ST_OK);
+    check("telemetry starts", resp_status == ST_OK);
     wait_apply;
-    check("la marcha llega al dominio del lazo", telem_run == 1'b1);
+    check("the run bit reaches the loop domain", telem_run == 1'b1);
 
-    // Con la telemetría corriendo la selección queda congelada: cambiarla a
-    // mitad de camino le daría al anfitrión filas de dos largos distintos sin
-    // ninguna forma de notarlo. Hay que parar primero.
+    // With telemetry running the selection is frozen: changing it midway
+    // would give the host rows of two different lengths with
+    // no way to notice. It has to be stopped first.
     send_frame(OP_WRITE, REG_TELEM_SEL, 32'h00000001);
-    check("la seleccion se rechaza en marcha", resp_status == ST_BUSY);
-    check("y no cambia nada", telem_sel == 13'h1FFF);
-    check("la respuesta trae la seleccion vigente", resp_value == 32'h00001FFF);
+    check("the selection is rejected while running", resp_status == ST_BUSY);
+    check("and nothing changes", telem_sel == 13'h1FFF);
+    check("the response carries the current selection", resp_value == 32'h00001FFF);
 
     send_frame(OP_WRITE, REG_STREAM, 32'h00000002);
-    check("un valor mayor que 1 se rechaza", resp_status == ST_RANGE);
-    check("la respuesta trae la marcha que quedo", resp_value == 32'h00000001);
+    check("a value greater than 1 is rejected", resp_status == ST_RANGE);
+    check("the response carries the run bit that stuck", resp_value == 32'h00000001);
 
     send_frame(OP_READ, REG_STREAM, 32'h00000000);
-    check("la marcha se puede leer", resp_value == 32'h00000001);
+    check("the run bit can be read", resp_value == 32'h00000001);
 
-    // Parada, la selección se vuelve a poder escribir.
+    // Stopped, the selection can be written again.
     send_frame(OP_WRITE, REG_STREAM, 32'h00000000);
     wait_apply;
-    check("la telemetria para", telem_run == 1'b0);
+    check("telemetry stops", telem_run == 1'b0);
     send_frame(OP_WRITE, REG_TELEM_SEL, 32'h00000104);
     wait_apply;
-    check("parada, la seleccion se vuelve a escribir", telem_sel == 13'h104);
+    check("stopped, the selection can be written again", telem_sel == 13'h104);
     send_frame(OP_READ, REG_TELEM_DIV, 32'h00000000);
-    check("dos senales del ADC dan divisor 28", resp_value == 32'd28);
+    check("two ADC signals give divider 28", resp_value == 32'd28);
 
-    // El contador de filas perdidas cruza desde el dominio del lazo.
+    // The dropped-row counter crosses from the loop domain.
     telem_drops = 16'd7;
-    repeat (600) @(posedge clk_loop);   // el muestreo del cruce es de 1 ms
+    repeat (600) @(posedge clk_loop);   // the crossing is sampled every 1 ms
     send_frame(OP_READ, REG_TELEM_DRP, 32'h00000000);
-    check("las filas perdidas se pueden leer", resp_value == 32'd7);
+    check("the dropped-row counter can be read", resp_value == 32'd7);
     send_frame(OP_WRITE, REG_TELEM_DRP, 32'd0);
-    check("las filas perdidas no se escriben", resp_status == ST_READ_ONLY);
+    check("the dropped-row counter cannot be written", resp_status == ST_READ_ONLY);
 
-    // Se deja la selección completa puesta para las pruebas que siguen.
+    // Leave the full selection in place for the tests that follow.
     send_frame(OP_WRITE, REG_TELEM_SEL, 32'h00001FFF);
     wait_apply;
 
@@ -510,182 +481,183 @@ module tb_uart_rx_decoder ();
     //------------------------------------------------------------------
     send_frame(OP_WRITE, REG_I_SC_REF, 32'h12345678);
     wait_apply;
-    check("i_sc_ref se aplica", i_sc_ref == 32'h12345678);
-    check("la respuesta trae la referencia escrita", resp_value == 32'h12345678);
+    check("i_sc_ref is applied", i_sc_ref == 32'h12345678);
+    check("the response carries the written reference", resp_value == 32'h12345678);
 
     send_frame(OP_READ, REG_I_SC_REF, 32'h00000000);
-    check("i_sc_ref se puede leer", resp_value == 32'h12345678);
+    check("i_sc_ref can be read", resp_value == 32'h12345678);
 
     send_frame(OP_WRITE, REG_I_BAT_REF, 32'hFFFFFF00);
     wait_apply;
-    check("i_bat_ref acepta un valor negativo", i_bat_ref == 32'hFFFFFF00);
+    check("i_bat_ref accepts a negative value", i_bat_ref == 32'hFFFFFF00);
 
     send_frame(OP_WRITE, REG_V_SC_REF, 32'h00C00000);
     wait_apply;
-    check("v_sc_ref se aplica", v_sc_ref == 32'h00C00000);
+    check("v_sc_ref is applied", v_sc_ref == 32'h00C00000);
 
     //------------------------------------------------------------------
-    // 7. Rampa de la referencia del bus
+    // 7. Bus reference ramp
     //------------------------------------------------------------------
-    // Sigue siendo el limitador de pendiente de esta referencia y de ninguna
-    // otra: la reescritura del protocolo no debía tocarla.
-    // El paso de la rampa es 0.001 en Q12.20, es decir ~1049 por ciclo del
-    // lazo. Se usa un objetivo chico (0x00080000, medio volt) para que la
-    // rampa termine en unos 500 ciclos en vez de 10.000: lo que se comprueba
-    // es que no salta y que llega, y eso no depende de la distancia.
+    // It rate-limits this reference and no
+    // another: the protocol rewrite was not meant to touch it.
+    // The ramp step is 0.001 in Q12.20, about 1049 per loop cycle. A small
+    // target (0x00080000, half a volt) is used so the ramp finishes in about
+    // 500 cycles instead of 10000: what is checked is that it does not jump
+    // and that it arrives, and neither depends on the distance.
     send_frame(OP_WRITE, REG_V_BUS_REF, 32'h00080000);
-    check("la lectura del bus devuelve el objetivo, no la rampa",
+    check("reading the bus returns the target, not the ramp",
           resp_value == 32'h00080000);
     repeat (5) @(posedge clk_loop);
-    check("v_bus_ref no salta de inmediato", v_bus_ref < 32'h00080000);
+    check("v_bus_ref does not jump immediately", v_bus_ref < 32'h00080000);
     repeat (250) @(posedge clk_loop);
     check("v_bus_ref esta a medio camino",
           v_bus_ref > 32'h00020000 && v_bus_ref < 32'h00070000);
     repeat (400) @(posedge clk_loop);
-    check("v_bus_ref llego al objetivo", v_bus_ref == 32'h00080000);
+    check("v_bus_ref reached its target", v_bus_ref == 32'h00080000);
 
     //------------------------------------------------------------------
     // 8. Direcciones retiradas
     //------------------------------------------------------------------
-    // Tres registros de identificación existieron y ya no: la versión de
-    // protocolo (0x70), las capacidades (0x72) y el identificador de
-    // compilación (0x71). El 0x70 se reutilizó para el estado y se prueba más
-    // abajo; los otros dos tienen que rechazarse como cualquier dirección
-    // desconocida, y no contestar algo por inercia.
+    // Three identification registers used to exist and no longer do:
+    // protocol (0x70), the capabilities (0x72) and the build
+    // 0x70 was reused for the status and is tested below; the other two must
+    // be rejected like any address
+    // unknown address, and not answer something out of habit.
     //
-    // El de compilación se sacó porque era un número puesto a mano que nadie
-    // mantenía al día, y un número viejo miente peor de lo que informa una
-    // dirección que no existe.
+    // The build register went because it was a hand-maintained number nobody
+    // kept current, and a stale number misleads more than a missing address
+    // informs.
     send_frame(OP_READ, 8'h71, 32'h00000000);
-    check("el identificador de compilacion ya no es una direccion",
+    check("the build identifier is no longer an address",
           resp_status == ST_BAD_ADDR);
 
     send_frame(OP_READ, 8'h72, 32'h00000000);
-    check("las capacidades ya no son una direccion",
+    check("the capabilities register is no longer an address",
           resp_status == ST_BAD_ADDR);
 
     //------------------------------------------------------------------
-    // 9. Ganancias del Super-Twisting
+    // 9. Super-twisting gains
     //------------------------------------------------------------------
-    // Eran parámetros de control_subsystem, o sea que mover un número costaba
-    // una compilación. Lo que se comprueba acá es que ahora se puedan escribir,
-    // que arranquen en el juego sin desacoplamiento, y que una ganancia
-    // negativa se rechace: en el Super-Twisting las dos son positivas por
-    // construcción, y con el signo cambiado el control empuja para el lado
-    // contrario del deslizamiento.
-    check("lambda del convertidor 1 arranca en 0.1", lambda_sc == LAMBDA_RST);
-    check("alpha del convertidor 1 arranca en 100",  alpha_sc  == ALPHA_RST );
-    check("lambda del convertidor 2 arranca en 0.1", lambda_bat == LAMBDA_RST);
-    check("alpha del convertidor 2 arranca en 100",  alpha_bat  == ALPHA_RST );
+    // What is checked here is that the gains can be written,
+    // that they start on the undecoupled set, and that a negative gain is
+    // rejected: in the super-twisting both are positive by
+    // construction, and with the sign flipped the control pushes the wrong
+    // wrong way off the sliding surface.
+    check("converter 1 lambda starts at GAIN_LAMBDA_RST", lambda_sc == LAMBDA_RST);
+    check("converter 1 alpha starts at GAIN_ALPHA_RST",  alpha_sc  == ALPHA_RST );
+    check("converter 2 lambda starts at GAIN_LAMBDA_RST", lambda_bat == LAMBDA_RST);
+    check("converter 2 alpha starts at GAIN_ALPHA_RST",  alpha_bat  == ALPHA_RST );
 
-    // Los cuatro valores del juego con desacoplamiento, uno por registro, para
-    // comprobar de paso que no hay dos direcciones cableadas al mismo destino.
+    // The four values of the decoupled set, one per register, which also
+    // checks that no two addresses are wired to the same destination.
     send_frame(OP_WRITE, REG_LAMBDA_SC, 32'h0001FA4);
-    check("se acepta lambda del convertidor 1", resp_status == ST_OK);
+    check("converter 1 lambda is accepted", resp_status == ST_OK);
     send_frame(OP_WRITE, REG_ALPHA_SC, 32'h00278D0);
     send_frame(OP_WRITE, REG_LAMBDA_BT, 32'h0000A60);
     send_frame(OP_WRITE, REG_ALPHA_BT, 32'h00067C2);
     wait_apply;
 
-    check("lambda del convertidor 1 llego al control", lambda_sc  == 32'h0001FA4);
-    check("alpha del convertidor 1 llego al control",  alpha_sc   == 32'h00278D0);
-    check("lambda del convertidor 2 llego al control", lambda_bat == 32'h0000A60);
-    check("alpha del convertidor 2 llego al control",  alpha_bat  == 32'h00067C2);
+    check("converter 1 lambda reached the control", lambda_sc  == 32'h0001FA4);
+    check("converter 1 alpha reached the control",  alpha_sc   == 32'h00278D0);
+    check("converter 2 lambda reached the control", lambda_bat == 32'h0000A60);
+    check("converter 2 alpha reached the control",  alpha_bat  == 32'h00067C2);
 
     send_frame(OP_READ, REG_ALPHA_SC, 32'h00000000);
-    check("una ganancia se lee de vuelta", resp_value == 32'h00278D0);
+    check("a gain reads back", resp_value == 32'h00278D0);
 
-    // Negativa: se rechaza y se contesta lo que quedó, no lo que se pidió.
+    // Negative: rejected, and what is echoed is what stayed, not what was asked.
     send_frame(OP_WRITE, REG_LAMBDA_SC, 32'hFFFFF800);
-    check("una ganancia negativa se rechaza", resp_status == ST_RANGE);
-    check("y la respuesta trae la que sigue vigente",
+    check("a negative gain is rejected", resp_status == ST_RANGE);
+    check("and the response carries the one still in force",
           resp_value == 32'h0001FA4);
     wait_apply;
-    check("una ganancia negativa no llega al control", lambda_sc == 32'h0001FA4);
+    check("a negative gain does not reach the control", lambda_sc == 32'h0001FA4);
 
     //------------------------------------------------------------------
-    // 10. Ganancias en uso
+    // 10. Gains in use
     //------------------------------------------------------------------
-    // El 0x20 es lo que se pidio; el 0x24 es lo que esta pasando. Con la ley
-    // adaptiva apagada dan lo mismo, y con la ley encendida el 0x20 queda
-    // guardado sin efecto mientras el 0x24 sigue a la ley. Aca se comprueba
-    // que sean dos cosas separadas de verdad: se mueve el valor del lazo sin
-    // tocar ningun registro, y solo el 0x24 lo refleja.
-    // Valores deliberadamente distintos de los que quedaron en el 0x20-0x23:
-    // si las dos direcciones estuvieran cableadas al mismo registro, con
-    // valores iguales la prueba pasaria igual y no diria nada.
+    // 0x20 is what was asked for; 0x24 is what is happening. With the
+    // adaptive law off they agree; with it on, 0x20 is stored without effect
+    // while 0x24 follows the law. This checks they really are two separate
+    // things: the loop value is moved without touching any register, and only
+    // 0x24 reflects it.
+    //
+    // The values are deliberately different from the ones left in 0x20-0x23:
+    // if both addresses were wired to the same register, equal values would
+    // let the test pass while saying nothing.
     lam_sc_live = 32'h00111111;
     alp_sc_live = 32'h00222222;
     lam_bt_live = 32'h00333333;
     alp_bt_live = 32'h00444444;
-    // El aviso del monitor cruza cada 256 ciclos del lazo, mas los dos
-    // flip-flops del otro lado.
+    // The monitor toggle crosses every 256 loop cycles, plus the two
+    // flip-flops on the far side.
     repeat (300) @(posedge clk_loop);
 
     send_frame(OP_READ, 8'h24, 32'h00000000);
-    check("hay registro de lambda en uso del convertidor 1",
+    check("converter 1 lambda in use has a register",
           resp_status == ST_OK);
-    check("y trae lo que el lazo esta usando", resp_value == 32'h00111111);
+    check("and it carries what the loop is using", resp_value == 32'h00111111);
 
     send_frame(OP_READ, 8'h25, 32'h00000000);
-    check("alpha en uso del convertidor 1", resp_value == 32'h00222222);
+    check("converter 1 alpha in use", resp_value == 32'h00222222);
     send_frame(OP_READ, 8'h26, 32'h00000000);
-    check("lambda en uso del convertidor 2", resp_value == 32'h00333333);
+    check("converter 2 lambda in use", resp_value == 32'h00333333);
     send_frame(OP_READ, 8'h27, 32'h00000000);
-    check("alpha en uso del convertidor 2", resp_value == 32'h00444444);
+    check("converter 2 alpha in use", resp_value == 32'h00444444);
 
-    // La consigna no se movio: son dos cosas distintas, no dos nombres de la
-    // misma. El 0x20 quedo en 0x0001FA4 de la seccion anterior.
+    // The setpoint did not move: they are two different things, not two names
+    // for one. 0x20 was left at 0x0001FA4 by the previous section.
     send_frame(OP_READ, REG_LAMBDA_SC, 32'h00000000);
-    check("la consigna del 0x20 siguio donde estaba",
+    check("the 0x20 setpoint stayed where it was",
           resp_value == 32'h0001FA4);
 
-    // Y no se puede escribir lo que el control esta usando.
+    // And what the control is using cannot be written.
     send_frame(OP_WRITE, 8'h24, 32'h00000001);
-    check("las ganancias en uso son de solo lectura",
+    check("the gains in use are read only",
           resp_status == ST_READ_ONLY);
-    check("y la escritura no cambia lo que reportan",
+    check("and a write does not change what they report",
           resp_value == 32'h00111111);
 
-    // Y siguen al lazo cuando el lazo se mueve, que es para lo que existen.
+    // And they follow the loop when it moves, which is what they exist for.
     lam_sc_live = 32'h00555555;
     repeat (300) @(posedge clk_loop);
     send_frame(OP_READ, 8'h24, 32'h00000000);
-    check("siguen al lazo cuando la ganancia cambia sola",
+    check("they follow the loop when the gain moves on its own",
           resp_value == 32'h00555555);
 
     //------------------------------------------------------------------
-    // 11. Registro de estado
+    // 11. Status register
     //------------------------------------------------------------------
-    // Refleja las llaves del PWM. La interfaz lo usa para no dejar cambiar de
-    // superficie con los convertidores conmutando. Entre cambiar la llave y
-    // leerla hay que darle tiempo a los dos flip-flops del sincronizador; el
-    // viaje de la trama ya son miles de ciclos, así que alcanza de sobra.
+    // Reflects the PWM switches. The host uses it to prevent a surface change
+    // while the converters are switching. Between changing a switch and
+    // reading it, the two synchroniser flip-flops need time; the
+    // the frame's own round trip is already thousands of cycles, so this is
+    // ample.
     pwm_enable = 2'b00;
     send_frame(OP_READ, REG_STATUS, 32'h00000000);
-    check("hay registro de estado", resp_status == ST_OK);
-    check("con las dos llaves abajo el estado es cero", resp_value == 32'h00000000);
+    check("there is a status register", resp_status == ST_OK);
+    check("with both switches down the status is zero", resp_value == 32'h00000000);
 
     pwm_enable = 2'b01;
     send_frame(OP_READ, REG_STATUS, 32'h00000000);
-    check("la llave del convertidor 1 aparece en el bit 0",
+    check("the converter 1 switch appears in bit 0",
           resp_value == 32'h00000001);
 
     pwm_enable = 2'b10;
     send_frame(OP_READ, REG_STATUS, 32'h00000000);
-    check("la llave del convertidor 2 aparece en el bit 1",
+    check("the converter 2 switch appears in bit 1",
           resp_value == 32'h00000002);
 
     pwm_enable = 2'b11;
     send_frame(OP_READ, REG_STATUS, 32'h00000000);
-    check("las dos llaves arriba dan los dos bits", resp_value == 32'h00000003);
-    check("y el resto de la palabra queda en cero", resp_value[31:2] == 30'b0);
+    check("both switches up give both bits", resp_value == 32'h00000003);
+    check("and the rest of the word stays zero", resp_value[31:2] == 30'b0);
 
-    // Es de sólo lectura: la placa no deja que la interfaz invente el estado
-    // de una llave física.
+    // Read only: the board does not let the host invent the state of a
+    // physical switch.
     send_frame(OP_WRITE, REG_STATUS, 32'h00000000);
-    check("el estado no se puede escribir", resp_status == ST_READ_ONLY);
-    check("y la escritura no cambia lo que reporta", resp_value == 32'h00000003);
+    check("the status cannot be written", resp_status == ST_READ_ONLY);
+    check("and a write does not change what it reports", resp_value == 32'h00000003);
 
     pwm_enable = 2'b00;
 
@@ -693,75 +665,75 @@ module tb_uart_rx_decoder ();
     // 12. Rechazos
     //------------------------------------------------------------------
     send_frame(OP_WRITE, 8'h55, 32'h000000FF);
-    check("una direccion desconocida se rechaza", resp_status == ST_BAD_ADDR);
-    check("y no toca el registro 0", control_config == 16'h0002);
+    check("an unknown address is rejected", resp_status == ST_BAD_ADDR);
+    check("and it does not touch register 0", control_config == 16'h0002);
 
     send_frame(OP_READ, 8'h55, 32'h00000000);
-    check("leer una direccion desconocida tambien se rechaza",
+    check("reading an unknown address is rejected too",
           resp_status == ST_BAD_ADDR);
 
     send_frame(8'h7F, REG_CONFIG, 32'h00000000);
-    check("una operacion desconocida se rechaza", resp_status == ST_BAD_OP);
-    check("y tampoco toca el registro 0", control_config == 16'h0002);
+    check("an unknown operation is rejected", resp_status == ST_BAD_OP);
+    check("and it does not touch register 0 either", control_config == 16'h0002);
 
     //------------------------------------------------------------------
-    // 13. CRC malo: no se aplica y no se contesta
+    // 13. Bad CRC: not applied, not answered
     //------------------------------------------------------------------
     send_bad_frame(OP_WRITE, REG_CONFIG, 32'h000000FF);
     wait_apply;
-    check("una trama con CRC malo no se aplica", control_config == 16'h0002);
-    check("una trama con CRC malo no se contesta", captured_valid == 1'b0);
+    check("a frame with a bad CRC is not applied", control_config == 16'h0002);
+    check("a frame with a bad CRC gets no response", captured_valid == 1'b0);
 
-    // Y la siguiente trama buena sí, es decir la FSM no quedó trabada.
+    // And the next good frame does work, i.e. the FSM did not lock up.
     send_frame(OP_WRITE, REG_CONFIG, 32'h0000000A);
     wait_apply;
-    check("la FSM se recupera de un CRC malo", control_config == 16'h000A);
+    check("the FSM recovers from a bad CRC", control_config == 16'h000A);
 
     //------------------------------------------------------------------
-    // 14. Ruido en la línea RX
+    // 14. Noise on the RX line
     //------------------------------------------------------------------
-    // El motivo de todo esto. Con el protocolo viejo cada uno de estos bytes
-    // era una orden: 0x00 detenia la transmision, 0x07 la arrancaba, 0x0B
-    // empezaba a escribir la referencia del bus con lo que viniera detras.
-    captured_valid = 1'b0;   // la respuesta legitima anterior no cuenta
+    // The reason for all of this. Under the old protocol each of these bytes
+    // was a command: 0x00 stopped transmission, 0x07 started it, 0x0B began
+    // writing the bus reference with whatever followed.
+    captured_valid = 1'b0;   // the earlier legitimate response does not count
     send_byte(8'h00); send_byte(8'h07); send_byte(8'h0B); send_byte(8'h1F);
     send_byte(8'h04); send_byte(8'h0F); send_byte(8'h03); send_byte(8'hFF);
     wait_apply;
-    check("el ruido no cambia la seleccion", telem_sel == 13'h1FFF);
-    check("el ruido no cambia la configuracion", control_config == 16'h000A);
-    check("el ruido no cambia las referencias", i_sc_ref == 32'h12345678);
-    check("el ruido no genera respuestas", captured_valid == 1'b0);
+    check("the noise does not change the selection", telem_sel == 13'h1FFF);
+    check("the noise does not change the configuration", control_config == 16'h000A);
+    check("the noise does not change the references", i_sc_ref == 32'h12345678);
+    check("the noise generates no responses", captured_valid == 1'b0);
 
-    // Un sincronismo suelto seguido de basura tampoco.
+    // A stray sync byte followed by rubbish does not either.
     captured_valid = 1'b0;
     send_byte(SYNC); send_byte(8'h01); send_byte(8'h00);
     send_byte(8'h00); send_byte(8'h00); send_byte(8'h00);
     send_byte(8'hFF); send_byte(8'h00); send_byte(8'h00);
     wait_apply;
-    check("un sincronismo con CRC inventado no se aplica",
+    check("a sync byte with a made-up CRC is not applied",
           control_config == 16'h000A);
-    check("un sincronismo con CRC inventado no se contesta",
+    check("a sync byte with a made-up CRC gets no response",
           captured_valid == 1'b0);
 
-    // Y después de todo eso una trama legítima sigue funcionando.
+    // And after all that a legitimate frame still works.
     send_frame(OP_WRITE, REG_CONFIG, 32'h0000000C);
     wait_apply;
-    check("una trama valida despues del ruido se aplica",
+    check("a valid frame after the noise is applied",
           control_config == 16'h000C);
 
     //------------------------------------------------------------------
     // 15. Trama truncada
     //------------------------------------------------------------------
-    // Se cortan seis bytes y se deja correr el timeout de 100 ms.
+    // Six bytes are cut short and the 100 ms timeout is allowed to run.
     captured_valid = 1'b0;
     send_byte(SYNC); send_byte(OP_WRITE); send_byte(REG_CONFIG);
     send_byte(8'h00); send_byte(8'h00); send_byte(8'h00);
-    repeat (6000) @(posedge clk_50);   // 120 us: no alcanza el timeout
-    check("una trama a medias no se aplica todavia", control_config == 16'h000C);
-    #101_000_000;                      // 101 ms: ahora si
+    repeat (6000) @(posedge clk_50);   // 120 us: not enough to hit the timeout
+    check("a half frame is not applied yet", control_config == 16'h000C);
+    #101_000_000;                      // 101 ms: now it does
     send_frame(OP_WRITE, REG_CONFIG, 32'h00000011);
     wait_apply;
-    check("la FSM se recupera de una trama truncada",
+    check("the FSM recovers from a truncated frame",
           control_config == 16'h0011);
 
     //------------------------------------------------------------------
@@ -771,20 +743,20 @@ module tb_uart_rx_decoder ();
     repeat (4) @(posedge clk_loop);
     reset_n = 1'b1;
     repeat (4) @(posedge clk_loop);
-    check("control_config se limpia con el reset", control_config == 16'h0000);
-    check("la telemetria se para con el reset", telem_run == 1'b0);
+    check("control_config clears on reset", control_config == 16'h0000);
+    check("telemetry stops on reset", telem_run == 1'b0);
 
     send_frame(OP_WRITE, REG_STREAM, 32'h00000001);
     wait_apply;
-    check("la FSM sigue viva despues del reset", telem_run == 1'b1);
+    check("the FSM is still alive after the reset", telem_run == 1'b1);
 
     //------------------------------------------------------------------
     // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" RX DECODER: %0d/%0d APROBADOS", pass_count, total_tests);
-    if (fail_count > 0) $display(" *** %0d FALLIDOS ***", fail_count);
-    else $display(" TODOS LOS TESTS APROBADOS");
+    $display(" RX DECODER: %0d/%0d PASSED", pass_count, total_tests);
+    if (fail_count > 0) $display(" *** %0d FAILED ***", fail_count);
+    else $display(" ALL TESTS PASSED");
     $display("========================================");
     $stop;
   end

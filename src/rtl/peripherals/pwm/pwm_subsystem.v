@@ -1,45 +1,16 @@
-//======================================================================
+// PWM for both converters.
 //
-// @file       pwm_subsystem.v
-// @brief      Subsistema de generación de PWM que controla las dos etapas
-//             de potencia del convertidor.
+// Holds one pwm_generator per converter, each producing the complementary
+// low-side and high-side signals with dead time, and routes them to the output
+// pins. A disabled converter has its outputs forced low.
 //
-// @author     Benjamín Gubkien
-// @date       2025-06-27
-//
-//======================================================================
-
-
-//======================================================================
-// @module    pwm_subsystem
-// @brief     Genera y dirige las señales PWM para dos convertidores.
-//
-// @details
-// Este módulo encapsula la lógica de generación de PWM para los dos
-// convertidores del sistema. Recibe los valores de ciclo de trabajo calculados
-// por el subsistema de control y utiliza dos instancias del `pwm_generator`
-// para crear las señales complementarias (low-side y high-side) con tiempo
-// muerto para cada convertidor.
-//
-// Además, este subsistema se encarga de la asignación final de estas señales
-// a los pines de salida físicos, basándose en las señales de habilitación
-// correspondientes. Si un PWM está deshabilitado, su pin de salida se
-// mantendrá en bajo.
-//
-// @port      pwm_clk          	- Entrada, Reloj de alta frecuencia para los generadores PWM.
-// @port      duty_clk            - Reloj de 250 kHz de las entradas de duty registradas.
-// @port      reset_n             - Reset global; liberacion local sincronizada a pwm_clk.
-// @port      duty_cycle_1     	- Entrada, Ciclo de trabajo de 12 bits para el convertidor 1.
-// @port      duty_cycle_2     	- Entrada, Ciclo de trabajo de 12 bits para el convertidor 2.
-// @port      pwm_1_enable      	- Entrada, Habilitación para las salidas del PWM 1.
-// @port      pwm_2_enable      	- Entrada, Habilitación para las salidas del PWM 2.
-// @port      pwm_1_active_led  	- Salida,  Señal para un LED que indica si el PWM 1 está activo.
-// @port      pwm_2_active_led  	- Salida,  Señal para un LED que indica si el PWM 2 está activo.
-// @port      pwm_1_low     		- Salida,  Señal para el pin físico de la llave inferior del convertidor 1.
-// @port      pwm_1_high    		- Salida,  Señal para el pin físico de la llave superior del convertidor 1.
-// @port      pwm_2_low     		- Salida,  Señal para el pin físico de la llave inferior del convertidor 2.
-// @port      pwm_2_high    		- Salida,  Señal para el pin físico de la llave superior del convertidor 2.
-//======================================================================
+//   duty_clk           Clock the duty cycles arrive on.
+//   reset_n            Active low.
+//   pwm_clk            PWM counter clock.
+//   duty_cycle_1, _2   Duty cycles, ufix12.
+//   pwm_1_enable, _2   Output enables, from the board switches.
+//   pwm_*_active_led   Lit while that converter is switching.
+//   pwm_*_low, _high   Low-side and high-side gate signals.
 
 `timescale 1ns / 1ps
 
@@ -62,9 +33,9 @@ module pwm_subsystem (
     output pwm_2_high
 );
 
-  //----------- Wires Internos para las señales PWM generadas -----------
-  wire pwm1A, pwm1B;  // Salidas del generador PWM 1
-  wire pwm2A, pwm2B;  // Salidas del generador PWM 2
+  //----------- Internal PWM wires -----------
+  wire pwm1A, pwm1B;  // PWM generator 1 outputs
+  wire pwm2A, pwm2B;  // PWM generator 2 outputs
 
   // reset_n is generated at 50 MHz. Only these two reset synchronizer FFs
   // may see its asynchronous release; all PWM state receives local release.
@@ -114,7 +85,7 @@ module pwm_subsystem (
   end
 
   //--------------------------------------------------------------------
-  // Instanciación de los Generadores PWM
+  // PWM generators
   //--------------------------------------------------------------------
 
   pwm_generator PWM_1_INST (
@@ -136,9 +107,9 @@ module pwm_subsystem (
   );
 
   //--------------------------------------------------------------------
-  // Asignación de las señales PWM a los pines de salida
+  // Route the PWM signals to the output pins.
   //--------------------------------------------------------------------
-  // Si el PWM está deshabilitado, la salida se fuerza a 0.
+  // A disabled converter is forced low.
 
   // Convertidor 1
   assign pwm_1_high = (pwm_1_enable) ? pwm1B : 1'b0;  // High-side (1-D1)

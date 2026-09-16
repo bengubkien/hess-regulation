@@ -1,70 +1,50 @@
-//======================================================================
+// Freezes the selected signals at one instant of the control loop and hands
+// them to the packer as successive KLV packets.
 //
-// @file       telemetry_sequencer.v
-// @brief      Congela las señales seleccionadas en un instante del lazo y las
-//             va entregando al empaquetador como paquetes KLV sucesivos.
+// Two properties, and both belong to this module:
 //
-// @author     bengubkien
-// @date       2026-08-29
+//   1. The board sets the sampling instant. A divided counter off the 250 kHz
+//      loop clock marks the tick; the host does not request samples, it
+//      receives them. The divider comes from telemetry_planner and is
+//      published in register 0x03, so the PC rebuilds t[n] = n * div / 250000
+//      with no timestamp on the wire.
 //
-//======================================================================
-
-
-//======================================================================
-// @module    telemetry_sequencer
-// @brief     Muestreo por hardware y serialización de una fila de telemetría.
+//      Host timestamps were no use: the USB adapter delivers bytes in batches
+//      and holds each one between 1 and 16 ms, so the arrival time of a batch
+//      says nothing about when its contents were measured.
 //
-// @details
-// Este módulo es el que hace que la telemetría sirva para un experimento y no
-// sólo para mirar un gráfico. Dos propiedades, y las dos son suyas:
+//   2. The whole row freezes on the same edge. On the tick, row_c (the whole
+//      packed row, combinational over the live signals) is copied to row_q in
+//      one non-blocking assignment. What goes out afterwards is that snapshot,
+//      even if it takes half a millisecond to leave. Reading each signal as it
+//      was transmitted would have mixed instants hundreds of microseconds
+//      apart inside one row, which is exactly what ruins a transient.
 //
-// 1.  **El instante de muestreo lo fija la placa.** Un contador dividido del
-//     reloj del lazo de 250 kHz marca el tic; el anfitrión no pide muestras,
-//     las recibe. El divisor sale de `telemetry_planner` y se publica en el
-//     registro 0x03, así que la PC reconstruye t[n] = n * div / 250000 sin
-//     ningún sello de tiempo en el cable.
+// The one thing not frozen here is the ADC sampling itself: adc_channel_* live
+// in the 50 MHz domain and are read without a synchroniser.
 //
-//     Los sellos de tiempo del anfitrión no servían: el adaptador USB entrega
-//     los bytes en lotes y retiene cada uno entre 1 y 16 ms, de modo que la
-//     hora de llegada de un lote no dice nada de cuándo se midió lo que trae.
+// Dropped rows
+// ------------
+// If a tick arrives while the previous row is still going out, the new one is
+// discarded and counted in drops (register 0x04). It is not queued or delayed:
+// delaying a row would shift the host's time axis, which assumes consecutive
+// rows, and would do it without a trace.
 //
-// 2.  **Toda la fila se congela en el mismo flanco.** En el tic se copia
-//     `row_c` — la fila entera ya compactada, combinacional sobre las señales
-//     vivas — a `row_q`, en una sola asignación no bloqueante. Lo que sale por
-//     el cable después es esa foto, aunque tarde medio milisegundo en salir.
-//     Leer cada señal en el momento de transmitirla habría mezclado instantes
-//     separados por cientos de microsegundos dentro de una misma fila, que es
-//     justo lo que arruina un transitorio.
+// With the margin telemetry_planner leaves this should never happen. The
+// counter exists so that can be demonstrated rather than assumed: the host
+// reads it after an export and warns if it is not zero.
 //
-// El único dato de las señales del ADC que no se congela acá es su propio
-// muestreo: `adc_channel_*` viven en el dominio de 50 MHz y se leen sin
-// sincronizador, como ya lo hacía el empaquetador. Es una exposición que
-// existía antes de este módulo y no cambia con él.
-//
-//----------------------------------------------------------------------
-// Filas perdidas
-//----------------------------------------------------------------------
-// Si llega un tic con la fila anterior todavía saliendo, la nueva se descarta
-// y se cuenta en `drops` (registro 0x04). No se encola ni se retrasa: retrasar
-// una fila correría el eje temporal del anfitrión, que supone filas
-// consecutivas, y lo haría sin dejar rastro.
-//
-// Con el margen que deja `telemetry_planner` esto no debería ocurrir nunca. El
-// contador existe para poder demostrarlo en vez de suponerlo: la interfaz lo
-// lee al terminar una exportación y avisa si no es cero.
-//
-// @port      clk          - Entrada,  1-bit, Reloj del lazo de control (250 kHz).
-// @port      reset_n      - Entrada,  1-bit, Reset síncrono activo en bajo.
-// @port      enable       - Entrada,  1-bit, Telemetría en marcha (registro 0x01).
-// @port      sel          - Entrada, 13-bit, Máscara de señales, ya en este dominio.
-// @port      take         - Entrada,  1-bit, El empaquetador tomó el paquete ofrecido.
-// @port      s_1 a d_2    - Entrada,        Las trece señales, con su ancho nativo.
-// @port      chunk_packet - Salida,  96-bit, Paquete KLV completo, cabecera incluida.
-// @port      chunk_len    - Salida,   8-bit, Bytes del paquete, cabecera incluida.
-// @port      chunk_valid  - Salida,   1-bit, Hay un paquete esperando ser tomado.
-// @port      div          - Salida,   8-bit, El divisor en uso, para el registro 0x03.
-// @port      drops        - Salida,  16-bit, Filas descartadas por atraso, saturado.
-//======================================================================
+//   clk           Control loop clock, 250 kHz.
+//   reset_n       Synchronous, active low.
+//   enable        Telemetry running, register 0x01.
+//   sel           Signal mask, already in this domain.
+//   take          The packer took the offered packet.
+//   s_1 .. d_2    The thirteen signals, at their native widths.
+//   chunk_packet  Complete KLV packet, header included.
+//   chunk_len     Packet length in bytes, header included.
+//   chunk_valid   A packet is waiting to be taken.
+//   div           The divider in use, for register 0x03.
+//   drops         Rows discarded through lateness, saturating.
 
 `timescale 1ns / 1ps
 
@@ -75,7 +55,7 @@ module telemetry_sequencer (
     input      [   12:0] sel         ,
     input                take        ,
 
-    // Las trece señales del orden canónico. Ver `telemetry_planner`.
+    // The thirteen signals in canonical order. See telemetry_planner.
     input signed [31:0]  s_1         ,
     input signed [31:0]  s_2         ,
     input        [15:0]  i_sc        ,
@@ -98,18 +78,17 @@ module telemetry_sequencer (
 );
 
   localparam integer N_SIGNALS  = 13 ;
-  //: Palabras de 16 bits que puede llegar a tener una fila: 5 señales de una
-  //: palabra más 6 de dos, en el peor caso, todas seleccionadas.
+  // Most 16-bit words a row can hold: 5 one-word signals plus 6 two-word
+  // ones, the worst case with everything selected.
   localparam integer MAX_WORDS  = 19 ;
-  //: Primera clave KLV de la telemetría. El paquete k va con la clave
-  //: FIRST_KEY + k -- es decir, la clave *es* el número de pedazo -- así que
-  //: la clave dice qué parte de la fila es esta y el anfitrión, que conoce la
-  //: máscara, sabe qué señales hay adentro. No hace falta ningún
-  //: identificador dentro del valor.
+  // First telemetry KLV key. Packet k carries key FIRST_KEY + k, so the key
+  // is the chunk number: it says which part of the row this is, and the host,
+  // which knows the mask, knows what is inside. No identifier is needed in
+  // the value.
   localparam [3:0] FIRST_KEY = 4'd0;
 
   //------------------------------------------------------------------
-  // Plan de empaquetado
+  // Packing plan
   //------------------------------------------------------------------
   wire [ 4:0] n_words    ;
   wire [ 2:0] n_chunks   ;
@@ -132,12 +111,12 @@ module telemetry_sequencer (
   );
 
   //------------------------------------------------------------------
-  // Las trece señales, en un bus indexable por el orden canónico
+  // The thirteen signals, on a bus indexed by the canonical order
   //------------------------------------------------------------------
-  // Las de 16 bits ocupan la mitad baja de su ranura y la alta se ignora. Un
-  // bus plano en vez de un arreglo para que el índice variable del lazo de
-  // abajo sea una selección de parte y no dependa de cómo trate cada
-  // herramienta a un arreglo de wires.
+  // The 16-bit ones sit in the low half of their slot and the high half is
+  // ignored. A flat bus rather than an array so the loop's variable index is a
+  // part select and does not depend on how each tool treats an array of
+  // wires.
   wire [N_SIGNALS*32-1:0] vals;
 
   assign vals = {
@@ -157,14 +136,14 @@ module telemetry_sequencer (
   };
 
   //------------------------------------------------------------------
-  // La fila compactada, combinacional
+  // The packed row, combinational
   //------------------------------------------------------------------
-  // Cada señal seleccionada se escribe en la posición que le dio el plan. Las
-  // de 32 bits van con la palabra alta primero, que es el orden de red que usa
-  // el resto del protocolo.
+  // Each selected signal is written at the position the plan gave it. The
+  // 32-bit ones go high word first, the network order the rest of the protocol
+  // uses.
   //
-  // Las posiciones no seleccionadas quedan en cero y nunca se transmiten: el
-  // largo de cada paquete sale del plan, no de este vector.
+  // Unselected positions stay zero and are never transmitted: each packet's
+  // length comes from the plan, not from this vector.
   reg [MAX_WORDS*16-1:0] row_c;
   reg [MAX_WORDS*16-1:0] row_q = {(MAX_WORDS*16){1'b0}};
 
@@ -173,10 +152,10 @@ module telemetry_sequencer (
 
   always @(*) begin
     row_c = {(MAX_WORDS*16){1'b0}};
-    // Con valor de arranque: sin él `p` conserva el de la vuelta anterior en
-    // las señales no seleccionadas y Quartus infiere un latch. El resultado no
-    // cambia -- se escribe antes de cada lectura -- pero un latch en un bloque
-    // combinacional es una advertencia que hay que poder mirar y descartar.
+    // Given a starting value: without one, p keeps the previous iteration's
+    // value on unselected signals and Quartus infers a latch. The result does
+    // not change, since it is written before each read, but a latch in a
+    // combinational block is a warning you then have to look at and dismiss.
     p = 5'd0;
     for (i = 0; i < N_SIGNALS; i = i + 1) begin
       if (sel[i]) begin
@@ -192,7 +171,7 @@ module telemetry_sequencer (
   end
 
   //------------------------------------------------------------------
-  // Tic de muestreo
+  // Sampling tick
   //------------------------------------------------------------------
   reg [7:0] div_cnt = 8'b0;
   wire      tick           ;
@@ -200,23 +179,23 @@ module telemetry_sequencer (
   assign tick = (div_cnt >= div - 8'd1);
 
   //------------------------------------------------------------------
-  // Entrega de los paquetes de la fila
+  // Handing out the row's packets
   //------------------------------------------------------------------
   reg       busy = 1'b0;
   reg [2:0] k    = 3'd0;
 
-  // Flanco de arranque. El contador de filas perdidas se limpia acá y no
-  // cuando `enable` cae, porque el anfitrión lo lee justo después de parar:
-  // limpiarlo al parar hacía que leyera cero siempre, que es exactamente el
-  // caso que el contador existe para delatar.
+  // Start edge. The dropped-row counter is cleared here and not when enable
+  // falls, because the host reads it just after stopping: clearing it on stop
+  // would make it read zero every time, which is exactly the case the counter
+  // exists to catch.
   reg  enable_q = 1'b0;
   wire enable_rise;
 
   assign enable_rise = enable & ~enable_q;
 
-  // El paquete en curso es el último de la fila y el empaquetador acaba de
-  // tomarlo: en este mismo ciclo el secuenciador queda libre, así que un tic
-  // que caiga acá arranca una fila nueva en vez de contarse como perdida.
+  // The current packet is the row's last and the packer has just taken it: the
+  // sequencer is free this same cycle, so a tick landing here starts a new row
+  // instead of counting as a drop.
   wire last_taken;
   wire free_now  ;
 
@@ -232,21 +211,21 @@ module telemetry_sequencer (
       div_cnt <=  8'b0;
       drops   <= 16'b0;
     end else if (!enable) begin
-      // Parada: se suelta la fila a medias y el divisor, pero el contador de
-      // filas perdidas se conserva. Es lo que el anfitrión viene a leer.
+      // Stop: the half-finished row and the divider are dropped, but the
+      // dropped-row counter is kept. That is what the host comes to read.
       busy    <= 1'b0;
       k       <= 3'd0;
       div_cnt <= 8'b0;
     end else begin
-      // Cada corrida empieza su cuenta de cero. En este ciclo `busy` acaba de
-      // volver a cero, así que no hay ninguna pérdida que contar y la limpieza
-      // no puede pisar un incremento.
+      // Each run starts its count from zero. busy has just gone back to zero
+      // this cycle, so there is no drop to count and the clear cannot
+      // overwrite an increment.
       if (enable_rise) drops <= 16'b0;
       div_cnt <= tick ? 8'b0 : div_cnt + 8'd1;
 
-      // Avance del paquete. Va antes que el tic a propósito: si los dos caen
-      // en el mismo ciclo, la asignación del tic es la que queda, que es lo
-      // que arranca la fila nueva sin perder un período.
+      // Packet advance. Deliberately before the tick: if both land in the
+      // same cycle the tick's assignment wins, which starts the new row
+      // without losing a period.
       if (busy && take) begin
         if (k == n_chunks - 3'd1) busy <= 1'b0       ;
         else                      k    <= k + 3'd1   ;
@@ -254,11 +233,11 @@ module telemetry_sequencer (
 
       if (tick) begin
         if (!free_now) begin
-          // Saturado en vez de dar la vuelta: un contador que volvió a cero se
-          // lee como una corrida limpia, que es la lectura equivocada.
+          // Saturating rather than wrapping: a counter back at zero reads as
+          // a clean run, which is the wrong conclusion.
           if (drops != 16'hFFFF) drops <= drops + 16'd1;
         end else if (n_chunks != 3'd0) begin
-          row_q <= row_c;  // la foto: toda la fila, un solo flanco
+          row_q <= row_c;  // the snapshot: the whole row, one edge
           k     <= 3'd0  ;
           busy  <= 1'b1  ;
         end
@@ -267,26 +246,27 @@ module telemetry_sequencer (
   end
 
   //------------------------------------------------------------------
-  // Armado del paquete KLV en curso
+  // Building the current KLV packet
   //------------------------------------------------------------------
-  // Cinco ranuras de 16 bits, tomadas de la fila congelada a partir de la
-  // primera palabra del paquete. Las que caen más allá del largo del paquete
-  // no se transmiten -- `chunk_len` las deja afuera -- pero se fuerzan a cero
-  // para que no queden indefinidas en simulación.
+  // Five 16-bit slots taken from the frozen row, starting at the packet's
+  // first word. Slots past the packet length are not transmitted, since
+  // chunk_len excludes them, but are forced to zero so they are not undefined
+  // in simulation.
   wire [4:0] first_word;
   wire [2:0] this_words;
 
   assign first_word = chunk_first[5*k+:5];
   assign this_words = chunk_words[3*k+:3];
 
-  // La fila entra como argumento y no se lee desde adentro de la función. Es
-  // deliberado: en una asignación continua la sensibilidad la dan las señales
-  // que aparecen en la expresión, y una función que lee `row_q` a escondidas
-  // deja la asignación sin re-evaluar cuando la foto cambia sin que cambie `k`.
-  // Eso pasa en la primera fila de cada arranque, donde `k` ya vale cero — la
-  // simulación entregaba el paquete anterior y la síntesis, que aplana la
-  // función en lógica combinacional, no. Una discrepancia entre las dos es
-  // peor que un error: hace pasar los bancos de prueba sobre hardware roto.
+  // The row is passed as an argument rather than read inside the function.
+  // That is deliberate: a continuous assignment takes its sensitivity from the
+  // signals in the expression, so a function reading row_q behind its back
+  // leaves the assignment unevaluated when the snapshot changes but k does
+  // not. That happens on the first row of every start, where k is already
+  // zero: simulation delivered the previous packet and synthesis, which
+  // flattens the function into combinational logic, did not. A mismatch
+  // between the two is worse than a bug, because it passes the testbenches on
+  // broken hardware.
   function [15:0] slot;
     input [MAX_WORDS*16-1:0] row;
     input [4:0]              index;
@@ -297,7 +277,7 @@ module telemetry_sequencer (
 
   assign chunk_packet = {
       8'hFF                                ,
-      FIRST_KEY + {1'b0, k}, {this_words, 1'b0},  // clave y largo del valor
+      FIRST_KEY + {1'b0, k}, {this_words, 1'b0},  // key and value length
       slot(row_q, first_word        )       ,
       slot(row_q, first_word + 5'd1 )       ,
       slot(row_q, first_word + 5'd2 )       ,
@@ -305,7 +285,7 @@ module telemetry_sequencer (
       slot(row_q, first_word + 5'd4 )
   };
 
-  // Dos de cabecera más dos bytes por palabra.
+  // Two header bytes plus two bytes per word.
   assign chunk_len   = {4'b0, this_words, 1'b0} + 8'd2;
   assign chunk_valid = busy                            ;
 

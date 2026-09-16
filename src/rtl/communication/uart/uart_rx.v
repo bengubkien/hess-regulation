@@ -1,48 +1,20 @@
-//======================================================================
+// Parameterisable UART receiver, 8-N-1.
 //
-// @file       uart_rx.v
-// @brief      Implementa un receptor UART parametrizable para comunicación serie.
+// Reception starts on a falling edge of serial_data. Two things make it
+// robust: the input goes through a two-flip-flop synchroniser, and each bit is
+// sampled at the centre of its period rather than at an edge.
 //
-// @author     Nandland
-// @date       2024-05-21
+// When a full byte has arrived it appears on received_byte with a one-cycle
+// pulse on data_valid.
 //
-//======================================================================
-
-
-//======================================================================
-// @module    uart_rx
-// @brief     Receptor UART parametrizable para comunicación serie asíncrona.
+// From Nandland.
 //
-// @details
-// Este módulo implementa una máquina de estados para recibir un byte de 8 bits
-// a través de una línea serie. El formato de la trama es el estándar 8-N-1:
-// - 1 bit de inicio (Start Bit)
-// - 8 bits de datos (Data Bits)
-// - Sin bit de paridad (No Parity)
-// - 1 bit de parada (Stop Bit)
-//
-// La recepción se inicia al detectar un flanco de bajada en `serial_data`. Para
-// asegurar una lectura robusta, el módulo realiza dos acciones clave:
-// 1.  Sincronización de entrada: La señal `serial_data` se pasa a través de
-//     un sincronizador de doble flip-flop para prevenir problemas de metaestabilidad.
-// 2.  Muestreo en el centro del bit: En lugar de muestrear en los flancos,
-//     el módulo espera hasta el centro de cada período de bit para leer su valor,
-//     minimizando errores por ruido o desfase.
-//
-// Cuando se ha recibido un byte completo y válido, el dato se presenta en
-// `received_byte` y se emite un pulso de un ciclo de reloj en `data_valid`.
-//
-// @param     CLKS_PER_BIT - Define cuántos ciclos del reloj del sistema (`clk`)
-//            dura un bit de la UART. Se calcula como:
-//            Frecuencia(clk) / Baud_Rate.
-//            Ejemplo: Para un reloj de 50 MHz y 115200 baudios,
-//            CLKS_PER_BIT = 50,000,000 / 115200 ≈ 434.
-//
-// @port      clk        	 	- Entrada, 1-bit,  Reloj del sistema.
-// @port      serial_data   - Entrada, 1-bit,  La línea de entrada serie física. Debe estar en '1' en estado de reposo.
-// @port      data_valid    - Salida,  1-bit,  "Data Valid". Un pulso de un ciclo indica que un nuevo byte válido está disponible en `received_byte`.
-// @port      received_byte	- Salida,  8-bit,  El byte de 8 bits recibido. Su valor es válido únicamente durante el pulso de `data_valid`.
-//======================================================================
+//   CLKS_PER_BIT   Clock cycles per UART bit: f(clk) / baud rate. At 50 MHz
+//                  and 115200 baud that is 434.
+//   clk            Clock.
+//   serial_data    The serial input line. Idles high.
+//   data_valid     One-cycle pulse when a new byte is ready.
+//   received_byte  The received byte, valid during that pulse.
 
 `timescale 1ns / 1ps
 
@@ -56,41 +28,41 @@ module uart_rx #(
 );
 
   //------------------------------------------------------------------
-  // Definición de los estados de la máquina de estados principal (FSM)
+  // FSM states
   //------------------------------------------------------------------
-  localparam s_IDLE         = 3'b000;  // Estado de reposo, esperando un bit de inicio.
-  localparam s_RX_START_BIT = 3'b001;  // Verificación y temporización del bit de inicio.
-  localparam s_RX_DATA_BITS = 3'b010;  // Muestreo secuencial de los 8 bits de datos.
-  localparam s_RX_STOP_BIT  = 3'b011;  // Verificación y temporización del bit de parada.
-  localparam s_CLEANUP      = 3'b100;  // Estado para presentar los datos y generar el pulso de salida.
+  localparam s_IDLE         = 3'b000;  // idle, waiting for a start bit
+  localparam s_RX_START_BIT = 3'b001;  // checking and timing the start bit
+  localparam s_RX_DATA_BITS = 3'b010;  // sampling the eight data bits
+  localparam s_RX_STOP_BIT  = 3'b011;  // checking and timing the stop bit
+  localparam s_CLEANUP      = 3'b100;  // present the data and raise the output pulse
 
   //------------------------------------------------------------------
-  // Registros internos para el estado, contadores y datos
+  // Internal state, counters and data
   //------------------------------------------------------------------
-  reg       r_Rx_Data_R   = 1'b1  ;  // Primer registro del sincronizador de entrada.
-  reg       r_Rx_Data     = 1'b1  ;  // Segundo registro del sincronizador (señal sincronizada).
-  reg [8:0] r_Clock_Count = 0     ;  // Contador de ciclos de reloj para temporizar cada bit.
-  reg [2:0] r_Bit_Index   = 0     ;  // Índice del bit de datos que se está recibiendo (0 a 7).
-  reg [7:0] r_Rx_Byte     = 0     ;  // Buffer para ensamblar el byte recibido.
-  reg       r_Rx_DV       = 0     ;  // Registro interno para la señal de dato válido.
-  reg [2:0] r_SM_Main     = s_IDLE;  // Estado actual de la FSM.
+  reg       r_Rx_Data_R   = 1'b1  ;  // first synchroniser stage
+  reg       r_Rx_Data     = 1'b1  ;  // second synchroniser stage
+  reg [8:0] r_Clock_Count = 0     ;  // clock cycles, to time each bit
+  reg [2:0] r_Bit_Index   = 0     ;  // which data bit, 0 to 7
+  reg [7:0] r_Rx_Byte     = 0     ;  // assembles the received byte
+  reg       r_Rx_DV       = 0     ;  // internal data_valid
+  reg [2:0] r_SM_Main     = s_IDLE;  // current FSM state
 
   //------------------------------------------------------------------
-  // Sincronizador de doble flip-flop para la entrada serie
+  // Two-flip-flop synchroniser for the serial input
   //------------------------------------------------------------------
-  // Esto previene la metaestabilidad al pasar la señal asíncrona serial_data
-  // al dominio de reloj del sistema clk.
+  // Guards against metastability bringing the asynchronous serial_data input
+  // into the clk domain.
   always @(posedge clk) begin
     r_Rx_Data_R <= serial_data;
     r_Rx_Data   <= r_Rx_Data_R;
   end
 
   //------------------------------------------------------------------
-  // Máquina de estados principal que controla el proceso de recepción
+  // Receive FSM
   //------------------------------------------------------------------
   always @(posedge clk) begin
     case (r_SM_Main)
-      // Espera la detección de un flanco de bajada (bit de inicio).
+      // Wait for a falling edge, the start bit.
       s_IDLE: begin
         r_Rx_DV       <= 1'b0;
         r_Clock_Count <= 0   ;
@@ -103,11 +75,11 @@ module uart_rx #(
         end
       end
 
-      // Verifica que el bit de inicio sigue en bajo en el centro del bit.
+      // Check the start bit is still low at the centre of the bit.
       s_RX_START_BIT: begin
         if (r_Clock_Count == (CLKS_PER_BIT - 1) / 2) begin
           if (r_Rx_Data == 1'b0) begin
-            r_Clock_Count <= 0             ;  // Resetea el contador para el próximo bit.
+            r_Clock_Count <= 0             ;  // reset the counter for the next bit
             r_SM_Main     <= s_RX_DATA_BITS;
           end else begin
             r_SM_Main <= s_IDLE;  // Falso bit de inicio, vuelve a esperar.
@@ -118,7 +90,7 @@ module uart_rx #(
         end
       end
 
-      // Muestrea cada bit de datos en su punto medio.
+      // Sample each data bit at its midpoint.
       s_RX_DATA_BITS: begin
         if (r_Clock_Count < CLKS_PER_BIT - 1) begin
           r_Clock_Count <= r_Clock_Count  + 9'd1;
@@ -127,7 +99,7 @@ module uart_rx #(
           r_Clock_Count          <= 0        ;
           r_Rx_Byte[r_Bit_Index] <= r_Rx_Data;
 
-          // Comprueba si ya se han recibido todos los bits.
+          // Check whether every bit has arrived.
           if (r_Bit_Index < 7) begin
             r_Bit_Index <= r_Bit_Index    + 3'd1;
             r_SM_Main   <= s_RX_DATA_BITS    ;
@@ -138,27 +110,27 @@ module uart_rx #(
         end
       end
 
-      // Espera la duración del bit de parada y verifica que la línea esté en alto.
+      // Wait out the stop bit and check the line is high.
       s_RX_STOP_BIT: begin
         if (r_Clock_Count < CLKS_PER_BIT - 1) begin
           r_Clock_Count <= r_Clock_Count + 9'd1;
           r_SM_Main     <= s_RX_STOP_BIT    ;
         end else begin
-          // El bit de parada debe ser '1'. Si la línea no está en alto la trama
-          // no es válida (típicamente ruido conmutado acoplado a la línea RX) y
-          // se descarta sin generar data_valid.
+          // The stop bit must be 1. If the line is not high the frame is
+          // invalid, usually switching noise coupled into RX, and it is
+          // discarded without raising data_valid.
           r_Rx_DV       <= (r_Rx_Data == 1'b1);
           r_Clock_Count <= 0        ;
           r_SM_Main     <= s_CLEANUP;
         end
       end
 
-      // Presenta el byte recibido en la salida y genera el pulso de data_valid.
+      // Present the received byte and raise data_valid.
       s_CLEANUP: begin
         r_SM_Main     <= s_IDLE;
         r_Rx_DV       <= 1'b0  ;
-        // r_Rx_DV todavía refleja el veredicto del bit de parada: una trama
-        // rechazada no debe dejar su byte en la salida.
+        // r_Rx_DV still holds the stop bit's verdict: a rejected frame must
+        // not leave its byte on the output.
         if (r_Rx_DV) received_byte <= r_Rx_Byte;
       end
 
@@ -169,7 +141,7 @@ module uart_rx #(
   end
 
   //------------------------------------------------------------------
-  // Asignación de la salida de dato válido
+  // data_valid output
   //------------------------------------------------------------------
   assign data_valid = r_Rx_DV;
 

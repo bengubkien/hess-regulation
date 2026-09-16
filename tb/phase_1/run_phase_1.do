@@ -1,5 +1,9 @@
 # Phase 1 — Leaf Module Testbenches
-# Run from the project root: do tb/phase_1/run_phase1.do
+# Run from the project root:
+#   vsim -c -do "do tb/phase_1/run_phase_1.do; quit -f"
+#
+# No quit here: run_all.do sources this, and quitting would abandon the
+# phases that follow.
 
 # Create work library
 vlib work
@@ -54,6 +58,8 @@ foreach tb {tb_scalers tb_iir_filter tb_pwm_generator tb_pwm_updates tb_feedforw
     echo "  Running TB: $tb"
     echo "============================================="
     vsim -c $tb
+    # This bench may end in $finish, which would exit vsim and abandon the
+    # rest of the list. onfinish stop makes it behave like $stop.
+    onfinish stop
     run -all
 }
-quit -f

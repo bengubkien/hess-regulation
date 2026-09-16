@@ -1,35 +1,25 @@
-//======================================================================
+// Checks klv_packer and klv_tx together:
 //
-// @file       tb_klv_transmitter.v
-// @brief      Banco de pruebas de la integración klv_packer + klv_tx.
+//   - a telemetry row chunk is assembled, acknowledged exactly once and sent;
+//   - a register response displaces telemetry, goes out exactly once, and does
+//     not go out again after a long gap;
+//   - a packet already under way cannot be corrupted from outside.
 //
-//======================================================================
-//
-// Valida la integración de los módulos klv_packer y klv_tx:
-//
-//   - un pedazo de fila de telemetría se arma, se acusa una sola vez y se
-//     serializa byte a byte;
-//   - la respuesta del banco de registros desplaza a la telemetría, sale
-//     exactamente una vez y no vuelve a salir después de un hueco largo;
-//   - un paquete que ya arrancó no se puede corromper desde afuera.
-//
-// El secuenciador no se instancia: su interfaz se emula con registros, que es
-// lo que permite forzar acá los casos de borde (nada listo, dato cambiando a
-// mitad de transmisión) que en el módulo real dependen del divisor.
-//
-//======================================================================
+// The sequencer is emulated here, which allows forcing edge cases (nothing
+// ready, data changing mid-transmission) that depend on the divider in the
+// real module.
 
 `timescale 1ns / 1ps
 
 module tb_klv_transmitter;
 
   //--------------------------------------------------------------------
-  // Parámetros
+  // Parameters
   //--------------------------------------------------------------------
   parameter CLK_PERIOD = 20; // 50 MHz
 
   //--------------------------------------------------------------------
-  // Señales del DUT
+  // DUT signals
   //--------------------------------------------------------------------
   reg         clk;
   reg         reset_n;
@@ -40,7 +30,7 @@ module tb_klv_transmitter;
   reg  [95:0] resp_packet;
   wire        resp_ack;
 
-  // Interfaz emulada del secuenciador
+  // Emulated sequencer interface
   reg  [95:0] chunk_packet;
   reg  [ 7:0] chunk_len;
   reg         chunk_valid;
@@ -54,12 +44,12 @@ module tb_klv_transmitter;
   wire        uart_data_valid;
   wire [7:0]  klv_tx_byte;
 
-  // Emulación UART para el handshake de klv_tx
+  // UART emulation for the klv_tx handshake
   reg uart_tx_active;
   reg uart_tx_done;
 
   //--------------------------------------------------------------------
-  // Infraestructura de pruebas
+  // Test harness
   //--------------------------------------------------------------------
   integer pass_count = 0;
   integer fail_count = 0;
@@ -74,17 +64,17 @@ module tb_klv_transmitter;
       total_tests = total_tests + 1;
       if (condition) begin
         pass_count = pass_count + 1;
-        $display("[APROBADO] %0s", name);
+        $display("[PASS] %0s", name);
       end else begin
         fail_count = fail_count + 1;
-        $display("[FALLIDO] %0s", name);
+        $display("[FAIL] %0s", name);
       end
     end
   endtask
 
-  // Todo el estímulo se mueve en el flanco de bajada, lejos del de subida que
-  // muestrea el DUT. Soltado sobre el flanco activo, `pack_trigger` se puede
-  // ver un ciclo de más y el empaquetador arma dos paquetes donde el banco
+  // All stimulus moves on the falling edge, away from the rising one that
+  // the DUT samples. Released on the active edge, pack_trigger can be
+  // see one cycle too many and the packer builds two packets where the bench
   // esperaba uno.
   task uart_byte;
     begin
@@ -108,13 +98,13 @@ module tb_klv_transmitter;
     end
   endtask
 
-  // Cuenta los pulsos de acuse hacia el secuenciador: tiene que haber uno por
-  // paquete tomado, ni más ni menos.
+  // Counts acknowledgement pulses to the sequencer: there must be exactly one
+  // per packet taken, no more and no less.
   always @(negedge clk)
     if (reset_n && chunk_take) take_count = take_count + 1;
 
   //--------------------------------------------------------------------
-  // Instanciación del DUT
+  // DUT
   //--------------------------------------------------------------------
   klv_packer PACKER (
     .clk            (clk),
@@ -147,17 +137,17 @@ module tb_klv_transmitter;
   );
 
   //--------------------------------------------------------------------
-  // Generación del clock
+  // Clock
   //--------------------------------------------------------------------
   initial clk = 1'b0;
   always #(CLK_PERIOD/2) clk = ~clk;
 
   //--------------------------------------------------------------------
-  // Secuencia de pruebas
+  // Test sequence
   //--------------------------------------------------------------------
   initial begin
     $display("========================================");
-    $display(" Fase 1.8: Transmisor KLV");
+    $display(" Phase 1.8: KLV transmitter");
     $display("========================================");
 
     reset_n = 1'b0;
@@ -167,7 +157,7 @@ module tb_klv_transmitter;
     resp_packet = 96'h0;
     uart_tx_active = 1'b0;
     uart_tx_done = 1'b0;
-    // Un pedazo de fila cualquiera: clave 0, cinco palabras (diez bytes).
+    // An ordinary row chunk: key 0, five words, ten bytes.
     chunk_packet = {8'hFF, 8'h0A, 16'h1111, 16'h3333, 16'h4444, 16'h2222, 16'h5555};
     chunk_len    = 8'd12;
     chunk_valid  = 1'b0;
@@ -175,19 +165,20 @@ module tb_klv_transmitter;
     reset_n = 1'b1;
 
     //------------------------------------------------------------------
-    // Test 1: un pedazo de fila sale entero
+    // Test 1: a row chunk goes out whole
     //------------------------------------------------------------------
-    $display("  Empaquetando un pedazo de fila (clave 0)...");
+    $display("  Packing a row chunk (key 0)...");
     telem_run   = 1'b1;
     chunk_valid = 1'b1;
-    // Dos ciclos: en el primero el selector pasa a telemetría y en el segundo
-    // se arma. `command_case` se lee un ciclo más tarde de lo que se escribe.
+    // Two cycles: the selector moves to telemetry in the first and the
+    // packet is built in the second. command_case is read one cycle after it
+    // is written.
     trigger_for(2);
     check("Packer initiated send", send_trigger == 1'b1);
     check("Packet length is 12 bytes", klv_packet_len == 8'd12);
-    check("el secuenciador recibe un solo acuse", take_count == 1);
+    check("the sequencer gets exactly one acknowledgement", take_count == 1);
 
-    // Test 2: Handshake de serialización
+    // Test 2: serialisation handshake
     $display("  Verifying Serialization...");
     wait(uart_data_valid);
     check("First byte ready (Header 0xFF)", klv_tx_byte == 8'hFF);
@@ -195,153 +186,156 @@ module tb_klv_transmitter;
     uart_byte();
 
     wait(uart_data_valid);
-    check("Segundo byte listo (key/length 0x0A)", klv_tx_byte == 8'h0A);
+    check("Second byte ready (key/length 0x0A)", klv_tx_byte == 8'h0A);
 
-    check("Paquete KLV: clave 0, cinco palabras",
+    check("KLV packet: key 0, five words",
           klv_packet == {8'hFF, 8'h0A, 16'h1111, 16'h3333, 16'h4444,
                          16'h2222, 16'h5555});
 
     //------------------------------------------------------------------
-    // Test 2b: el paquete en vuelo no se puede corromper
+    // Test 2b: the in-flight packet cannot be corrupted
     //------------------------------------------------------------------
-    // El secuenciador cambia lo que ofrece en cuanto se le acusa el paquete.
-    // Si klv_tx leyera `klv_packet` en vez de la copia que hizo al arrancar,
-    // el resto de los bytes saldrían del paquete nuevo y la fila quedaría
-    // mezclada. Se cambia la oferta a mitad de camino y se comprueba que los
-    // bytes que faltan son los del paquete original.
+    // The sequencer changes what it offers as soon as the packet is
+    // acknowledged. If klv_tx read klv_packet instead of the copy it made at
+    // the start,
+    // the remaining bytes would come from the new packet and the row would
+    // mixed. The offer is changed midway and the remaining bytes are checked
+    // to be from the original packet.
     chunk_packet = {8'hFF, 8'h1A, 16'hAAAA, 16'hBBBB, 16'hCCCC, 16'hDDDD, 16'hEEEE};
 
     uart_byte();  // byte 2
     wait(uart_data_valid);
-    check("byte 3 sigue siendo del paquete original", klv_tx_byte == 8'h11);
+    check("byte 3 is still from the original packet", klv_tx_byte == 8'h11);
     uart_byte();
     wait(uart_data_valid);
-    check("byte 4 sigue siendo del paquete original", klv_tx_byte == 8'h11);
+    check("byte 4 is still from the original packet", klv_tx_byte == 8'h11);
     uart_byte();
     wait(uart_data_valid);
-    check("byte 5 sigue siendo del paquete original", klv_tx_byte == 8'h33);
+    check("byte 5 is still from the original packet", klv_tx_byte == 8'h33);
 
-    // Se completa el paquete acusando byte a byte. Antes esto se saltaba
-    // forzando TX_GEN.byte_index, pero un force/release sobre un registro que
-    // la propia FSM maneja no se resuelve igual en todos los simuladores y
-    // dejaba la secuencia colgada.
+    // The packet is finished by acknowledging byte by byte. Forcing
+    // TX_GEN.byte_index instead is not resolved the same way by every
+    // simulator, because the FSM drives that register itself.
     tx_guard = 0;
     while (packet_tx_done !== 1'b1 && tx_guard < 20) begin
       uart_byte();
       tx_guard = tx_guard + 1;
     end
-    check("Finalización de transmisión", packet_tx_done == 1'b1);
+    check("Transmission complete", packet_tx_done == 1'b1);
 
     //------------------------------------------------------------------
-    // Test 2c: sin nada listo no se arma nada
+    // Test 2c: with nothing ready, nothing is built
     //------------------------------------------------------------------
-    // Entre una fila y la siguiente pasan decenas de ciclos del lazo con el
-    // transmisor libre. El empaquetador tiene que quedarse quieto, no repetir
-    // el último paquete.
+    // Tens of loop cycles pass between one row and the next with the
+    // transmitter free. The packer must stay still and not repeat
+    // the last packet.
     chunk_valid  = 1'b0;
     take_count   = 0;
     trigger_for(10);
-    check("sin pedazo listo no se acusa nada", take_count == 0);
-    check("sin pedazo listo no se dispara el envio", send_trigger == 1'b0);
+    check("with no chunk ready nothing is acknowledged", take_count == 0);
+    check("with no chunk ready no send is triggered", send_trigger == 1'b0);
     chunk_valid  = 1'b1;
     chunk_packet = {8'hFF, 8'h0A, 16'h1111, 16'h3333, 16'h4444, 16'h2222, 16'h5555};
 
     //------------------------------------------------------------------
-    // Test 3: la respuesta del banco de registros
+    // Test 3: the register bank response
     //------------------------------------------------------------------
-    // El decodificador la entrega armada de punta a punta. El empaquetador
-    // sólo la copia, la acusa y le da prioridad sobre la telemetría.
-    $display("  Respuesta del banco de registros...");
+    // The decoder hands it over fully assembled. The packer
+    // only copies it, acknowledges it and gives it priority over telemetry.
+    $display("  Register bank response...");
     pack_trigger = 1'b0;
     resp_packet  = {8'hFF, 8'h4A, 8'h01, 8'h00, 8'h00, 8'h00,
                     32'h0000008E, 8'h34, 8'h12};
     resp_req     = 1'b1;
-    repeat (4) @(posedge clk);   // deja cruzar el pedido los dos flip-flops
+    repeat (4) @(posedge clk);   // let the request cross the two flip-flops
 
-    // El disparo se pulsa, no se sostiene: sostenido, el empaquetador arma un
-    // paquete por ciclo y send_trigger se queda en alto sin flancos.
+    // The trigger is pulsed, not held: held, the packer builds one packet per
+    // cycle and send_trigger stays high with no edges.
     trigger_for(2);
     repeat (2) @(posedge clk);
-    check("la respuesta desplaza a la telemetria",
+    check("the response displaces telemetry",
           klv_packet == {8'hFF, 8'h4A, 8'h01, 8'h00, 8'h00, 8'h00,
                          32'h0000008E, 8'h34, 8'h12});
-    check("la respuesta ocupa 12 bytes", klv_packet_len == 8'd12);
-    check("el empaquetador acusa la respuesta", resp_ack == 1'b1);
+    check("the response takes 12 bytes", klv_packet_len == 8'd12);
+    check("the packer acknowledges the response", resp_ack == 1'b1);
 
-    // Disparo único: aunque el pedido siga en alto y se vuelva a disparar, la
-    // respuesta no puede salir de nuevo. Lo que sale es telemetría, y el
-    // acuse sigue en pie porque el decodificador todavía no retiró el pedido.
+    // Sent once: even with the request still high and the trigger repeated,
+    // the response cannot go out again. What goes out is telemetry, and the
+    // acknowledgement stands because the decoder has not withdrawn the
+    // request yet.
     trigger_for(6);
-    check("la respuesta no se repite mientras sigue acusada",
+    check("the response is not repeated while still acknowledged",
           klv_packet[87:80] == 8'h0A);
-    check("el acuse sigue en pie hasta que baje el pedido", resp_ack == 1'b1);
+    check("the acknowledgement stands until the request falls", resp_ack == 1'b1);
 
-    // Retirado el pedido, el acuse baja.
+    // With the request withdrawn, the acknowledgement falls.
     resp_req = 1'b0;
     repeat (6) @(posedge clk);
-    check("el acuse baja con el pedido", resp_ack == 1'b0);
+    check("the acknowledgement falls with the request", resp_ack == 1'b0);
 
     //------------------------------------------------------------------
-    // Test 4: la respuesta no se repite despues de un hueco largo
+    // Test 4: the response is not repeated after a long gap
     //------------------------------------------------------------------
-    // El caso real, y el que la guarda del acuse sola no cubre: mientras el
-    // paquete sale por la UART, pack_trigger se queda en bajo unos 130 us y
-    // command_case no se actualiza. El acuse, en cambio, se retira en unos
-    // 12 us. Si al liberarse el transmisor command_case siguiera apuntando a
-    // la respuesta, saldria una segunda copia con datos viejos.
-    $display("  Hueco largo entre paquetes...");
+    // The real case, and the one the acknowledgement guard alone does not
+    // cover: while the packet goes out over the UART, pack_trigger stays low
+    // for about 130 us and command_case is not updated. The acknowledgement,
+    // by contrast, is withdrawn in about 12 us. If command_case still pointed
+    // at the response when the transmitter frees up, a second copy would go
+    // out with stale data.
+    $display("  Long gap between packets...");
     resp_packet = {8'hFF, 8'h4A, 8'h02, 8'h00, 8'h00, 8'h13,
                    32'h01800000, 8'h56, 8'h78};
     resp_req    = 1'b1;
     repeat (4) @(posedge clk);
-    trigger_for(2);                       // el transmisor se ocupa
-    check("la segunda respuesta sale",
+    trigger_for(2);                       // the transmitter becomes busy
+    check("the second response goes out",
           klv_packet == {8'hFF, 8'h4A, 8'h02, 8'h00, 8'h00, 8'h13,
                          32'h01800000, 8'h56, 8'h78});
 
-    // El decodificador cierra el handshake mientras el paquete todavia viaja.
+    // The decoder closes the handshake while the packet is still travelling.
     resp_req = 1'b0;
     repeat (10) @(posedge clk);
-    check("el acuse ya se retiro", resp_ack == 1'b0);
+    check("the acknowledgement has been withdrawn", resp_ack == 1'b0);
 
-    // Hueco largo, y recien despues se libera el transmisor.
+    // A long gap, and only then is the transmitter freed.
     repeat (400) @(posedge clk);
     chunk_packet = {8'hFF, 8'h2A, 16'h9999, 16'h8888, 16'h7777, 16'h6666, 16'h5555};
     trigger_for(6);
-    check("al liberarse el transmisor sale telemetria, no la respuesta vieja",
+    check("when the transmitter frees up, telemetry goes out, not the stale response",
           klv_packet[87:80] == 8'h2A);
 
     //------------------------------------------------------------------
-    // Test 5: con la telemetria parada no sale telemetria
+    // Test 5: with telemetry stopped, no telemetry goes out
     //------------------------------------------------------------------
-    // El registro 0x01 en cero tiene que callar el enlace, que es lo que le
-    // deja la UART entera a una exportación que todavía no arrancó.
+    // Register 0x01 at zero must silence the link, which is what
+    // leaves the whole UART to an export that has not started.
     //
-    // Puede colarse un paquete: `command_case` se lee un ciclo más tarde de lo
-    // que se escribe, así que el primer disparo después de la parada todavía
-    // ve la selección vieja. En la placa entera ni siquiera ese: el mismo bit
-    // apaga el secuenciador, que baja `chunk_valid`, y el `if` de la rama no
-    // arma nada. Acá `chunk_valid` está forzado en alto justamente para probar
-    // el peor caso — una oferta rancia que el empaquetador debería ignorar.
+    // One packet can slip through: command_case is read one cycle after it
+    // is written, so the first trigger after the stop still sees the old
+    // selection. On the whole board not even that: the same bit
+    // switches off the sequencer, which lowers chunk_valid, and the branch's
+    // if does not
+    // builds nothing. Here chunk_valid is forced high precisely to test the
+    // worst case: a stale offer the packer should ignore.
     telem_run  = 1'b0;
     take_count = 0;
     trigger_for(10);
-    check("parada, a lo sumo se cuela el paquete en vuelo", take_count <= 1);
+    check("stopped, at most the in-flight packet slips through", take_count <= 1);
 
     take_count = 0;
     trigger_for(10);
-    check("parada, ya no se arma nada mas", take_count == 0);
-    check("parada, no se dispara ningun envio", send_trigger == 1'b0);
+    check("stopped, nothing more is built", take_count == 0);
+    check("stopped, no send is triggered", send_trigger == 1'b0);
 
     //------------------------------------------------------------------
     // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" KLV TX: %0d/%0d APROBADOS", pass_count, total_tests);
+    $display(" KLV TX: %0d/%0d PASSED", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FALLIDOS ***", fail_count);
+      $display(" *** %0d FAILED ***", fail_count);
     else
-      $display(" TODOS LOS TESTS APROBADOS");
+      $display(" ALL TESTS PASSED");
     $display("========================================");
     $stop;
   end

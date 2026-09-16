@@ -1,37 +1,18 @@
-//======================================================================
-//
-// @file       tb_processing_subsystem.v
-// @brief      Testbench del subsistema de procesamiento de señales.
-//
-// @author     bengubkien
-// @date       2026-03-27
-//
-//======================================================================
+// Checks the processing subsystem end to end: raw ADC counts in, scaled and
+// filtered fixed-point values out, on all five channels.
 
-//======================================================================
-// @module    tb_processing_subsystem
-// @brief     Verifica la cadena completa de adquisición: ADC -> Escalado -> Filtrado.
-//
-// @details
-// Valida el procesamiento de las 5 señales críticas del sistema (i_sc, v_bus,
-// i_bat, v_sc, v_bat) asegurando:
-// 1. Correcta conversión de valores crudos de 12 bits a punto fijo (sfix32_En20).
-// 2. Estabilización de los filtros IIR y limpieza de estados en reset.
-// 3. Verificación de precisión contra valores calculados para media y fondo de escala.
-//
-//======================================================================
 `timescale 1 ns / 1 ns
 
 module tb_processing_subsystem ();
 
   //--------------------------------------------------------------------
-  // Parámetros
+  // Parameters
   //--------------------------------------------------------------------
-  parameter CLK_PERIOD = 4000; // 4 us (reloj de 250kHz)
+  parameter CLK_PERIOD = 4000; // 4 us, the 250 kHz clock
   parameter Q20 = 1 << 20;
 
   //--------------------------------------------------------------------
-  // Señales del DUT
+  // DUT signals
   //--------------------------------------------------------------------
   reg                clk;
   reg                reset_n;
@@ -39,7 +20,7 @@ module tb_processing_subsystem ();
   wire signed [31:0] i_sc_filt, v_bus_filt, i_bat_filt, v_sc_filt, v_bat_filt;
 
   //--------------------------------------------------------------------
-  // Infraestructura de pruebas
+  // Test harness
   //--------------------------------------------------------------------
   integer pass_count = 0;
   integer fail_count = 0;
@@ -52,16 +33,16 @@ module tb_processing_subsystem ();
       total_tests = total_tests + 1;
       if (condition) begin
         pass_count = pass_count + 1;
-        $display("[APROBADO] %0s", name);
+        $display("[PASS] %0s", name);
       end else begin
         fail_count = fail_count + 1;
-        $display("[FALLIDO] %0s", name);
+        $display("[FAIL] %0s", name);
       end
     end
   endtask
 
   //--------------------------------------------------------------------
-  // Instanciación del DUT
+  // DUT
   //--------------------------------------------------------------------
   processing_subsystem DUT (
     .clk           (clk),
@@ -79,21 +60,21 @@ module tb_processing_subsystem ();
   );
 
   //--------------------------------------------------------------------
-  // Generación de reloj
+  // Clock
   //--------------------------------------------------------------------
   initial clk = 1'b0;
   always #(CLK_PERIOD/2) clk = ~clk;
 
   //--------------------------------------------------------------------
-  // Secuencia de prueba
+  // Test sequence
   //--------------------------------------------------------------------
   initial begin
     $display("========================================");
-    $display(" Fase 3.1: Subsistema de procesamiento");
+    $display(" Phase 3.1: Processing subsystem");
     $display("========================================");
 
     //------------------------------------------------------------------
-    // Prueba 1: Reset — todas las salidas deben ser cero (estado del filtro borrado)
+    // Test 1: reset, every output must be zero and the filter state cleared
     //------------------------------------------------------------------
     reset_n = 1'b0;
     ch1_raw = 12'd2048;
@@ -106,7 +87,7 @@ module tb_processing_subsystem ();
     check("Reset: v_bus_filt = 0", v_bus_filt == 32'sd0);
 
     //------------------------------------------------------------------
-    // Prueba 2: Aplicar ADC de media escala, esperar estabilización del filtro
+    // Test 2: apply a half-scale ADC code and let the filter settle
     //------------------------------------------------------------------
     reset_n = 1'b1;
     ch1_raw = 12'd2048;
@@ -114,8 +95,8 @@ module tb_processing_subsystem ();
     ch3_raw = 12'd2048;
     ch4_raw = 12'd2048;
     ch5_raw = 12'd2048;
-    $display("  Aplicando ADC de media escala (2048) a todos los canales...");
-    repeat (200) @(posedge clk); // Dejar que los filtros se estabilicen
+    $display("  Applying a half-scale ADC code (2048) to every channel...");
+    repeat (200) @(posedge clk); // let the filters settle
 
     $display("  i_sc_filt  = %0d", i_sc_filt);
     $display("  v_bus_filt = %0d (%0dV)", v_bus_filt, v_bus_filt / Q20);
@@ -125,53 +106,53 @@ module tb_processing_subsystem ();
 
     // Verificaciones a media escala (ADC=2048).
     //
-    // Aqui se comprueba que cada canal quede en un rango fisico plausible, no
-    // un valor exacto: las cifras exactas dependen de la calibracion, que se
-    // mide contra un instrumento de referencia y cambia con cada ajuste. Fijar
-    // los numeros hacia que este banco fallara despues de cada recalibracion
-    // aunque el diseno estuviera bien; la aritmetica del escalador se verifica
-    // en tb_scalers, y aqui solo interesa que el canal correcto llegue al
-    // filtro correcto con un valor razonable.
+    // This checks each channel lands in a plausible physical range rather
+    // than on an exact value: the exact figures depend on the calibration,
+    // which is measured against a reference instrument and changes with every
+    // adjustment. Fixing the numbers made this bench fail after each
+    // recalibration even when the design was fine. The scaler arithmetic is
+    // verified in tb_scalers; here all that matters is that the right channel
+    // reaches the right filter with a sensible value.
     //
-    // A media escala los canales de corriente quedan cerca de cero (el sensor
-    // es bipolar y esta centrado) y los de tension cerca de la mitad de su
-    // fondo de escala.
-    check("i_sc a media escala: corriente cerca de cero",
+    // At half scale the current channels sit near zero, since the sensor is
+    // bipolar and centred, and the voltage channels near half their full
+    // scale.
+    check("i_sc at half scale: current near zero",
           i_sc_filt > -2097152 && i_sc_filt < 2097152);          // +/- 2 A
-    check("i_bat a media escala: corriente cerca de cero",
+    check("i_bat at half scale: current near zero",
           i_bat_filt > -2097152 && i_bat_filt < 2097152);        // +/- 2 A
-    check("v_bus a media escala: tension entre 30 y 55 V",
+    check("v_bus at half scale: voltage between 30 and 55 V",
           v_bus_filt > 31457280 && v_bus_filt < 57671680);
-    check("v_sc a media escala: tension entre 10 y 22 V",
+    check("v_sc at half scale: voltage between 10 and 22 V",
           v_sc_filt > 10485760 && v_sc_filt < 23068672);
-    check("v_bat a media escala: tension entre 10 y 22 V",
+    check("v_bat at half scale: voltage between 10 and 22 V",
           v_bat_filt > 10485760 && v_bat_filt < 23068672);
 
     //------------------------------------------------------------------
-    // Prueba 3: Cambiar un canal, verificar que solo esa salida cambie
+    // Test 3: change one channel and check only that output moves
     //------------------------------------------------------------------
     ch2_raw = 12'd4095; // Max voltage on bus
     repeat (200) @(posedge clk);
-    $display("  v_bus a escala completa: %0d (%0dV)", v_bus_filt, v_bus_filt / Q20);
-    check("v_bus aumenta a escala completa ADC", v_bus_filt > 30 * Q20);
+    $display("  v_bus at full scale: %0d (%0dV)", v_bus_filt, v_bus_filt / Q20);
+    check("v_bus rises to the ADC full scale", v_bus_filt > 30 * Q20);
 
     //------------------------------------------------------------------
-    // Prueba 4: Reset en el medio de la operación borra el estado del filtro
+    // Test 4: reset mid-operation clears the filter state
     //------------------------------------------------------------------
     reset_n = 1'b0;
     repeat (3) @(posedge clk);
-    check("Reset en medio de la operación: todos los filtros se borran",
+    check("Reset mid-operation: every filter clears",
           i_sc_filt == 32'sd0 && v_bus_filt == 32'sd0);
 
     //------------------------------------------------------------------
     // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" Subsistema de procesamiento: %0d/%0d APROBADO", pass_count, total_tests);
+    $display(" Processing subsystem: %0d/%0d PASSED", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FALLOS ***", fail_count);
+      $display(" *** %0d FAILED ***", fail_count);
     else
-      $display(" TODOS LOS TESTS APROBADOS");
+      $display(" ALL TESTS PASSED");
     $display("========================================");
     $stop;
   end

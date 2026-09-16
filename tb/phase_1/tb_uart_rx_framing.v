@@ -1,43 +1,27 @@
-//======================================================================
+// Frame validation for the UART receiver: only frames with a valid stop bit
+// are accepted.
 //
-// @file       tb_uart_rx_framing.v
-// @brief      Testbench de validación de trama para el receptor UART.
-//
-// @author     bengubkien
-// @date       2026-08-18
-//
-//======================================================================
+// The receiver used not to check the stop bit, so any noise burst with the
+// right shape became a byte. This bench injects frames directly onto the
+// serial line rather than through a loopback, so a deliberately broken stop
+// bit can be produced.
 
-//======================================================================
-// @module    tb_uart_rx_framing
-// @brief     Verifica que solo se acepten tramas con bit de parada válido.
-//
-// @details
-// El receptor no comprobaba el bit de parada: cualquier ráfaga de ruido con
-// forma de byte generaba un data_valid y el decodificador la trataba como un
-// comando. Con el convertidor conmutando a 20 kHz eso alcanzaba para cambiar
-// la señal transmitida o dejar colgada la FSM de referencias.
-//
-// Este banco inyecta tramas directamente sobre la línea serie (no en lazo
-// cerrado con el transmisor) para poder construir tramas mal formadas.
-//
-//======================================================================
 `timescale 1 ns / 1 ns
 
 module tb_uart_rx_framing ();
 
   //--------------------------------------------------------------------
-  // Parámetros
+  // Parameters
   //--------------------------------------------------------------------
   parameter CLK_PERIOD   = 20;                        // 50 MHz
   parameter CLKS_PER_BIT = 54;                        // 921600 baudios
   parameter BIT_PERIOD   = CLKS_PER_BIT * CLK_PERIOD; // 1080 ns
 
   //--------------------------------------------------------------------
-  // Señales del DUT
+  // DUT signals
   //--------------------------------------------------------------------
   reg        clk = 1'b0;
-  reg        serial_line = 1'b1;   // la línea en reposo está en alto
+  reg        serial_line = 1'b1;   // the line idles high
   wire       data_valid;
   wire [7:0] received_byte;
 
@@ -45,7 +29,7 @@ module tb_uart_rx_framing ();
   reg        clear_dv = 1'b0;
 
   //--------------------------------------------------------------------
-  // Infraestructura de prueba
+  // Test harness
   //--------------------------------------------------------------------
   integer pass_count  = 0;
   integer fail_count  = 0;
@@ -66,36 +50,36 @@ module tb_uart_rx_framing ();
     end
   endtask
 
-  // Inyecta una trama completa. stop_level = 1 produce una trama válida.
+  // Inject a whole frame. stop_level = 1 makes it valid.
   task send_frame;
     input [7:0] b;
     input       stop_level;
     integer i;
     begin
-      // Se baja en el flanco de bajada y no justo despues del de subida: el
-      // proceso que lleva dv_seen despierta en el mismo flanco que esta tarea
-      // y el orden entre los dos no esta definido, asi que bajandolo ahi el
-      // borrado se pierde segun el simulador. Con Icarus se perdia, y la
-      // trama rechazada de la prueba 2 aparecia con el dv_seen de la 1.
+      // Cleared on the falling edge, not just after the rising one: the
+      // process driving dv_seen wakes on the same edge as this task and the
+      // order between them is undefined, so clearing it there is lost on some
+      // simulators, and test 2's rejected frame shows up with test 1's
+      // dv_seen.
       clear_dv = 1'b1;
       @(posedge clk);
       @(negedge clk);
       clear_dv = 1'b0;
-      serial_line = 1'b0;                 // bit de inicio
+      serial_line = 1'b0;                 // start bit
       #(BIT_PERIOD);
       for (i = 0; i < 8; i = i + 1) begin
         serial_line = b[i];
         #(BIT_PERIOD);
       end
-      serial_line = stop_level;           // bit de parada
+      serial_line = stop_level;           // stop bit
       #(BIT_PERIOD);
-      serial_line = 1'b1;                 // vuelta al reposo
+      serial_line = 1'b1;                 // back to idle
       #(2 * BIT_PERIOD);
     end
   endtask
 
   //--------------------------------------------------------------------
-  // Instanciación del DUT
+  // DUT
   //--------------------------------------------------------------------
   uart_rx #(.CLKS_PER_BIT(CLKS_PER_BIT)) DUT (
     .clk           (clk),
@@ -106,51 +90,51 @@ module tb_uart_rx_framing ();
 
   always #(CLK_PERIOD / 2) clk = ~clk;
 
-  // received_byte se actualiza un ciclo después de data_valid, así que se
-  // registra el pulso y el byte se comprueba una vez terminada la trama.
+  // received_byte updates one cycle after data_valid, so it is
+  // records the pulse, and the byte is checked once the frame is done.
   always @(posedge clk) begin
     if (clear_dv) dv_seen <= 1'b0;
     else if (data_valid) dv_seen <= 1'b1;
   end
 
   //--------------------------------------------------------------------
-  // Secuencia de pruebas
+  // Test sequence
   //--------------------------------------------------------------------
   initial begin
     $display("========================================");
-    $display(" Fase 1.8: Validación de trama UART RX");
+    $display(" Phase 1.8: UART RX frame validation");
     $display("========================================");
 
     #(4 * BIT_PERIOD);
 
     // Prueba 1: trama bien formada
-    $display("  Trama válida 0xA5 (bit de parada en alto)...");
+    $display("  Valid frame 0xA5 (stop bit high)...");
     send_frame(8'hA5, 1'b1);
-    check("se acepta una trama válida", dv_seen == 1'b1);
-    check("el byte recibido es 0xA5", received_byte == 8'hA5);
+    check("a valid frame is accepted", dv_seen == 1'b1);
+    check("the received byte is 0xA5", received_byte == 8'hA5);
 
-    // Prueba 2: bit de parada en bajo -> trama inválida
-    $display("  Trama con bit de parada en bajo (0x3C)...");
+    // Test 2: stop bit low -> invalid frame
+    $display("  Frame with the stop bit low (0x3C)...");
     send_frame(8'h3C, 1'b0);
-    check("se rechaza una trama sin bit de parada", dv_seen == 1'b0);
-    check("received_byte no cambia tras una trama rechazada",
+    check("a frame with no stop bit is rejected", dv_seen == 1'b0);
+    check("received_byte does not change after a rejected frame",
           received_byte == 8'hA5);
 
-    // Prueba 3: el receptor sigue operativo tras rechazar una trama
-    $display("  Trama válida 0x09 después del rechazo...");
+    // Test 3: the receiver still works after rejecting a frame
+    $display("  Valid frame 0x09 after the rejection...");
     send_frame(8'h09, 1'b1);
-    check("el receptor se recupera tras una trama inválida", dv_seen == 1'b1);
-    check("el byte recibido es 0x09", received_byte == 8'h09);
+    check("the receiver recovers after an invalid frame", dv_seen == 1'b1);
+    check("the received byte is 0x09", received_byte == 8'h09);
 
     //------------------------------------------------------------------
     // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" Trama UART RX: %0d/%0d APROBADOS", pass_count, total_tests);
+    $display(" UART RX framing: %0d/%0d PASSED", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FALLIDOS ***", fail_count);
+      $display(" *** %0d FAILED ***", fail_count);
     else
-      $display("TODAS LAS PRUEBAS APROBADOS");
+      $display("ALL TESTS PASSED");
     $display("========================================");
     $stop;
   end

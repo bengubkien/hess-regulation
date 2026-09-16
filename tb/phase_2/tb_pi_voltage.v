@@ -1,37 +1,20 @@
-//======================================================================
+// Measures Kp and Ki of the supercapacitor voltage loop directly.
 //
-// @file       tb_pi_voltage.v
-// @brief      Testbench del PI de tension de supercapacitores.
+// This loop is deliberately slow: the thesis (section 5.4.1) specifies
+// dynamics on the order of minutes so the lithium batteries are not stressed.
+// That is why it is not checked closed loop: reaching steady state would mean
+// simulating minutes, and a test of a few thousand cycles can only show that
+// the output moves, not that the gains are right.
 //
-// @author     bengubkien
-// @date       2026-08-19
+// So the controller characteristic is measured open loop, which can be checked
+// exactly:
 //
-//======================================================================
+//   - proportional step:  output(t=0) = Kp * error
+//   - integral ramp:      output grows at Ki * error
+//
+// Design values: Kp = 0.5, Ki = 0.05. Quantising ki_ts in Q24 with Ts = 4 us
+// gives 0.0447, the nearest integer.
 
-//======================================================================
-// @module    tb_pi_voltage
-// @brief     Mide directamente Kp y Ki del lazo externo de tension de SC.
-//
-// @details
-// Este lazo es deliberadamente lento: la tesina (seccion 5.4.1) especifica
-// una dinamica "del orden de los minutos" para no maltratar las baterias de
-// litio. Por eso no se verifica en lazo cerrado: alcanzar el regimen
-// permanente exigiria simular minutos de tiempo, y una prueba de unos pocos
-// miles de ciclos solo puede comprobar que la salida se mueve, no que las
-// ganancias sean las correctas.
-//
-// La version anterior hacia exactamente eso y daba 6/6 sobre un controlador
-// que tenia la ganancia proporcional truncada a cero y la salida escalada
-// 1024 veces. Aqui se mide la caracteristica del controlador en lazo abierto,
-// que es lo que si se puede verificar con exactitud:
-//
-//   - escalon proporcional:  salida(t=0) = Kp * error
-//   - rampa integral:        d(salida)/dt = Ki * error
-//
-// Valores de diseno: Kp = 0.5, Ki = 0.05 (la cuantizacion de ki_ts en Q24
-// con Ts = 4 us da 0.0447, el entero mas proximo).
-//
-//======================================================================
 `timescale 1 ns / 1 ns
 
 module tb_pi_voltage ();
@@ -48,7 +31,7 @@ module tb_pi_voltage ();
   parameter real KI_DIS = 3.0 / 16777216.0 / TS;   // ki_ts / 2^24 / Ts = 0.0447
 
   //--------------------------------------------------------------------
-  // Senales del DUT
+  // DUT signals
   //--------------------------------------------------------------------
   reg                clk = 1'b0;
   reg                reset_n;
@@ -74,15 +57,15 @@ module tb_pi_voltage ();
       total_tests = total_tests + 1;
       if (condition) begin
         pass_count = pass_count + 1;
-        $display("[APROBADO] %0s", name);
+        $display("[PASS] %0s", name);
       end else begin
         fail_count = fail_count + 1;
-        $display("[FALLIDO] %0s", name);
+        $display("[FAIL] %0s", name);
       end
     end
   endtask
 
-  // Deja el integrador en cero y aplica un error constante
+  // Leave the integrator at zero and apply a constant error
   task aplicar_error;
     input signed [31:0] err_q20;
     begin
@@ -110,11 +93,11 @@ module tb_pi_voltage ();
   always #(CLK_PERIOD / 2) clk = ~clk;
 
   //--------------------------------------------------------------------
-  // Secuencia de pruebas
+  // Test sequence
   //--------------------------------------------------------------------
   initial begin
     $display("========================================");
-    $display(" Fase 2.2: PI de tension de SC");
+    $display(" Phase 2.2: Supercapacitor voltage PI");
     $display("========================================");
 
     //------------------------------------------------------------------
@@ -127,60 +110,60 @@ module tb_pi_voltage ();
     check("Reset: control_action = 0", control_action == 32'sd0);
 
     //------------------------------------------------------------------
-    // Prueba 2: ganancia proporcional
+    // Test 2: proportional gain
     //------------------------------------------------------------------
-    // Con el integrador en cero, la salida inmediata es Kp * error.
+    // With the integrator at zero, the immediate output is Kp * error.
     aplicar_error(32'sd1 * Q20);              // error = 1.0 V
     salida_ini = control_action;
-    kp_medido  = salida_ini / 1048576.0;      // el error es de 1.0 V
-    $display("  Kp medido = %f  (diseno %f)", kp_medido, KP_DIS);
-    check("Ganancia proporcional = 0.5",
+    kp_medido  = salida_ini / 1048576.0;      // the error is 1.0 V
+    $display("  Kp measured = %f  (design %f)", kp_medido, KP_DIS);
+    check("Proportional gain = 0.5",
           kp_medido > 0.49 && kp_medido < 0.51);
 
     //------------------------------------------------------------------
-    // Prueba 3: ganancia integral
+    // Test 3: integral gain
     //------------------------------------------------------------------
-    // Manteniendo el error, la salida crece a razon de Ki * error.
+    // Holding the error, the output grows at Ki * error.
     n = 100000;                               // 100000 * 4 us = 0.4 s
     repeat (n) @(posedge clk);
     salida_fin = control_action;
     ki_medido  = ((salida_fin - salida_ini) / 1048576.0) / (n * TS);
-    $display("  Ki medido = %f  (diseno %f)", ki_medido, KI_DIS);
-    check("Ganancia integral ~ 0.045",
+    $display("  Ki measured = %f  (design %f)", ki_medido, KI_DIS);
+    check("Integral gain ~ 0.045",
           ki_medido > KI_DIS * 0.98 && ki_medido < KI_DIS * 1.02);
 
     //------------------------------------------------------------------
-    // Prueba 4: la dinamica es del orden de los minutos
+    // Test 4: the dynamics are on the order of minutes
     //------------------------------------------------------------------
-    // Con 1 V de error la referencia de corriente debe tardar mas de un
-    // minuto en recorrer 10 A. Si alguien reintroduce el recorte de salida
-    // equivocado (x1024) esta comprobacion lo detecta de inmediato.
-    $display("  Tiempo para 10 A con 1 V de error: %f s", 10.0 / ki_medido);
-    check("Dinamica lenta: mas de 60 s para 10 A", (10.0 / ki_medido) > 60.0);
+    // With 1 V of error the current reference must take more than a minute to
+    // travel 10 A. If the wrong output scaling (x1024) is reintroduced, this
+    // check catches it immediately.
+    $display("  Time to 10 A with 1 V of error: %f s", 10.0 / ki_medido);
+    check("Slow dynamics: more than 60 s to reach 10 A", (10.0 / ki_medido) > 60.0);
 
     //------------------------------------------------------------------
     // Prueba 5: signo
     //------------------------------------------------------------------
     aplicar_error(-32'sd1 * Q20);             // error = -1.0 V
-    check("Error negativo produce accion negativa", control_action < 0);
+    check("A negative error gives a negative action", control_action < 0);
 
     //------------------------------------------------------------------
-    // Prueba 6: reset en medio de la operacion
+    // Test 6: reset mid-operation
     //------------------------------------------------------------------
     reset_n = 1'b0;
     repeat (2) @(posedge clk);
-    check("Reset durante la operacion: control_action = 0",
+    check("Reset during operation: control_action = 0",
           control_action == 32'sd0);
 
     //------------------------------------------------------------------
     // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" PI de tension: %0d/%0d APROBADOS", pass_count, total_tests);
+    $display(" Voltage PI: %0d/%0d PASSED", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FALLIDOS ***", fail_count);
+      $display(" *** %0d FAILED ***", fail_count);
     else
-      $display(" TODOS LOS TESTS APROBADOS");
+      $display(" ALL TESTS PASSED");
     $display("========================================");
     $stop;
   end

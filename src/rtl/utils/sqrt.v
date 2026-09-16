@@ -1,46 +1,21 @@
-//======================================================================
+// Fixed-point square root, 32-bit, combinational.
 //
-// @file       sqrt.v
-// @brief      Módulo de raíz cuadrada segmentada (pipelined sqrt).
+// Non-restoring square root. HDL Coder output with the pipeline registers
+// removed by hand, so regenerating from the model undoes that.
 //
-// @author     bengubkien
-// @date       2026-03-26
+// It used to be 28 stages advancing one per control loop cycle. At 250 kHz
+// that is 112 us of dead time inside the loop, which leaves the super-twisting
+// with no usable gain. Removing the registers is safe because the algorithm is
+// feed-forward, each stage reading only the one before it, so without
+// registers it is a combinational graph with no feedback. The timing budget is
+// large: 4 us of period for a path that synthesises in hundreds of
+// nanoseconds.
 //
-//======================================================================
-
-//======================================================================
-// @module    Sqrt
-// @brief     Calcula la raíz cuadrada de un número de 32 bits en punto fijo.
+// Doing this also let stc.v drop three 28-deep chains of 32-bit registers that
+// existed only to align lambda and the sign with this output.
 //
-// @details
-// Implementa un algoritmo de raíz cuadrada sin resta (non-restoring), ahora
-// puramente combinacional.
-//
-// Venía segmentado en 28 etapas, y avanzaba una etapa por ciclo del lazo de
-// control. Como ese lazo corre a 250 kHz, la latencia efectiva no eran 28
-// ciclos de reloj rápido sino 28 ciclos de 4 us: 112 us de retardo muerto
-// dentro del lazo. Medido en tb_stc_current, eso deja al Super-Twisting sin
-// ninguna ganancia utilizable, porque en 112 us la corriente del inductor ya
-// se movió más de 13 A y el control todavía no vio su propia acción.
-//
-// Quitar los registros es legítimo porque el algoritmo es de avance puro: cada
-// etapa lee sólo la anterior, así que sin registros queda un grafo
-// combinacional sin realimentación. Y el presupuesto de tiempo es enorme: hay
-// 4 us de período para un camino que sintetiza en el orden de cientos de
-// nanosegundos. La alternativa era llevar el pipeline al reloj de 82 MHz, que
-// obliga a cruzar dominios con un bus de 32 bits y a agregar un reloj a este
-// módulo y a los dos que lo contienen.
-//
-// Efecto secundario: stc.v ya no necesita sus tres cadenas de 28 registros de
-// 32 bits para alinear lambda y el signo con esta salida, lo que ahorra unos
-// 2700 flip-flops por instancia del controlador.
-//
-// @note Este archivo salió de HDL Coder y esta transformación se hizo encima.
-//       Regenerarlo desde Simulink la deshace.
-//
-// @port      din    - Entrada, 32-bit (sfix32_En20), Dato de entrada.
-// @port      dout   - Salida , 32-bit (sfix32_En20), Raíz cuadrada calculada.
-//======================================================================
+//   din   Input, sfix32_En20.
+//   dout  Square root, sfix32_En20.
 
 `timescale 1 ns / 1 ns
 

@@ -1,136 +1,95 @@
-//======================================================================
+// The whole communication chain: UART in and out, plus KLV framing.
 //
-// @file       communication_subsystem.v
-// @brief      Subsistema completo de comunicación que maneja el protocolo
-//             UART y el empaquetado/desempaquetado de datos KLV.
+//   1. uart_rx receives bytes on uart_rx_pin.
+//   2. uart_rx_decoder checks the nine-byte command frames, applies the writes
+//      to the control register bank and prepares the response.
+//   3. telemetry_sequencer freezes the selected signals and hands out packets;
+//      klv_packer chooses between those and the register response.
+//   4. klv_tx serialises the packet and uart_tx sends it on uart_tx_pin.
 //
-// @author     bengubkien
-// @date       2025-06-24
+// The two directions are not symmetric, and do not need to be:
 //
-// @copyright  Copyright (c) 2024, Tu Empresa S.A. Todos los derechos reservados.
+//   PC -> board   Fixed nine-byte frame with a sync byte and CRC-16/MODBUS.
+//                 These are commands: a corrupt one changes the state of a
+//                 live converter, so it is checked before being applied.
 //
-// @note       Este subsistema opera en múltiples dominios de reloj y gestiona
-//             la interfaz física UART, así como el protocolo de datos KLV.
+//   board -> PC   KLV packets. Telemetry is thousands of samples a second and
+//                 a corrupt one is a spike on a plot, which the host's range
+//                 and continuity checks catch. The exception is key 4, the
+//                 register response, which carries its own CRC because it is
+//                 also control information.
 //
-//======================================================================
-
-
-//======================================================================
-// @module    communication_subsystem
-// @brief     Gestiona la recepción y transmisión de datos y comandos.
+//   clk             50 MHz, for the UART logic.
+//   loop_clk        Control loop clock, for decoding and packing.
+//   enable          Subsystem enable. Tied to 1 at the top level, since
+//                   communication is the only way the control is configured.
+//                   The port is kept so a testbench can reset the subsystem.
+//   uart_rx_pin     Serial in, from ARDUINO_IO[0].
+//   uart_tx_pin     Serial out, to ARDUINO_IO[1].
 //
-// @details
-// Este módulo encapsula toda la cadena de comunicación del sistema. Sus
-// responsabilidades incluyen:
-// 1.  Recepción física (UART): Recibe bytes serie a través del pin `uart_rx_pin`.
-// 2.  Decodificación de protocolo: Verifica las tramas de comando de nueve
-//     bytes, aplica las escrituras al banco de registros del control y prepara
-//     la respuesta correspondiente. Ver `uart_rx_decoder`.
-// 3.  Empaquetado de datos (KLV): Arma los paquetes de telemetría y copia las
-//     respuestas del banco de registros. Ver `klv_packer`.
-// 4.  Gestión de transmisión: Serializa el paquete KLV y lo envía byte a byte
-//     al transmisor UART.
-// 5.  Transmisión física (UART): Envía los bytes serie a través del pin `uart_tx_pin`.
+//   adc_channel_1..5  Raw ADC data to send.
+//   s_1_live, s_2_live  Sliding surfaces, sfix32_En20.
+//   d_1, d_2        Duty cycles, ufix12.
+//   pwm_enable      PWM switches (SW[1:0]). Only published in status register
+//                   0x70 so the host can see which stages are switching.
 //
-// El subsistema interactúa con el resto del diseño a través de una interfaz de
-// alto nivel, exponiendo las referencias actualizadas y aceptando los datos a
-// transmitir, mientras oculta la complejidad del protocolo UART/KLV.
-//
-// Las dos direcciones del enlace no son simétricas y no tienen por qué serlo:
-//
-//   PC  -> placa   trama fija de 9 bytes con sincronismo y CRC-16/MODBUS.
-//                  Son comandos: uno corrompido cambia el estado de un
-//                  convertidor energizado, así que se verifica antes de
-//                  aplicarlo.
-//
-//   placa -> PC    paquetes KLV como siempre. La telemetría son miles de
-//                  muestras por segundo y una corrupta es un pico en un
-//                  gráfico; el chequeo de rango y el de continuidad del
-//                  anfitrión alcanzan. La excepción es la clave 4, la
-//                  respuesta del banco de registros, que sí lleva CRC propio
-//                  porque también es información de control.
-//
-// @port      clk         		  - Entrada, Reloj principal de 50 MHz para la lógica UART.
-// @port      loop_clk          - Entrada, Reloj del lazo de control para la lógica de decodificación y empaquetado.
-// @port      enable      		  - Entrada, Habilitación general del subsistema de comunicación. Cableada a 1
-//                                        en el nivel superior: las comunicaciones son el único camino de
-//                                        configuración del control, así que apagarlas no es un modo de
-//                                        operación útil. Se conserva el puerto para poder resetear el
-//                                        subsistema desde un testbench.
-// @port      uart_rx_pin       - Entrada, Pin físico de recepción UART (desde ARDUINO_IO[0]).
-// @port      uart_tx_pin       - Salida,  Pin físico de transmisión UART (hacia ARDUINO_IO[1]).
-//
-// @portgroup Datos desde el sistema (para empaquetar y enviar)
-// @port      adc_channel_1 a adc_channel_5  - Entrada, Datos crudos del ADC para enviar.
-// @port      s_1_live, s_2_live             - Entrada, Superficies de deslizamiento, sfix32_En20.
-// @port      d_1, d_2                       - Entrada, Ciclos de trabajo, ufix12.
-// @port      pwm_enable        - Entrada, Llaves físicas de habilitación del PWM (SW[1:0]). Sólo se
-//                                         publican en el registro de estado 0x70, para que la interfaz
-//                                         pueda ver si hay etapas conmutando. No intervienen acá.
-//
-// @portgroup Referencias y configuración hacia el sistema
-// @port      i_sc_ref a v_bus_ref 				- Salida,  Nuevas referencias de control decodificadas desde UART.
-// @port      lambda_sc a alpha_bat            - Salida,  Ganancias del Super-Twisting, registros 0x20-0x23,
-//                                                        en sfix32_En12. Antes eran parámetros de
-//                                                        control_subsystem y cambiar una costaba compilar.
-// @port      control_config                    - Salida,  Palabra de configuración del control recibida por UART (16 bits).
-//======================================================================
+//   i_sc_ref..v_bus_ref  References decoded from UART.
+//   lambda_sc..alpha_bat Super-twisting gains, registers 0x20-0x23, sfix32_En12.
+//   control_config       Control configuration word decoded from UART.
 
 `timescale 1ns / 1ps
 
 module communication_subsystem (
-    // Entradas de control y reloj
+    // Clocks and enable
     input clk,
     input loop_clk,
     input enable,
 
-    // Interfaz física UART
+    // UART pins
     input  uart_rx_pin,
     output uart_tx_pin,
 
-    // Datos de entrada para transmitir
+    // Data to transmit
     input [11:0] adc_channel_1,
     input [11:0] adc_channel_2,
     input [11:0] adc_channel_3,
     input [11:0] adc_channel_4,
     input [11:0] adc_channel_5,
 
-    // Variables internas del control, para la telemetría seleccionable.
-    // Vienen del dominio del lazo, que es donde corre el secuenciador, así que
-    // no cruzan nada.
+    // Internal control variables, for selectable telemetry. They come from
+    // the loop domain, where the sequencer runs, so nothing crosses.
     input signed [31:0] s_1_live,
     input signed [31:0] s_2_live,
     input        [11:0] d_1,
     input        [11:0] d_2,
 
-    // Estado de la placa (para el registro 0x70)
+    // Board status, for register 0x70
     input [ 1:0] pwm_enable,
 
-    // Salidas de referencias actualizadas
+    // Decoded references out
     output signed [31:0] i_sc_ref,
     output signed [31:0] i_bat_ref,
     output signed [31:0] v_sc_ref,
     output signed [31:0] v_bus_ref,
 
-    // Ganancias que el control tiene efectivamente en uso (registros
-    // 0x24-0x27). Entran desde el lazo y cruzan al dominio de clk_50
-    // dentro del decodificador.
+    // The gains the control actually has in use, registers 0x24-0x27. They
+    // come from the loop and cross into clk_50 inside the decoder.
     input signed [31:0] lambda_sc_live,
     input signed [31:0] alpha_sc_live,
     input signed [31:0] lambda_bat_live,
     input signed [31:0] alpha_bat_live,
 
-    // Ganancias del Super-Twisting recibidas por UART
+    // Super-twisting gains received over UART
     output signed [31:0] lambda_sc,
     output signed [31:0] alpha_sc,
     output signed [31:0] lambda_bat,
     output signed [31:0] alpha_bat,
 
-    // Configuración del control recibida por UART
+    // Control configuration from UART
     output [15:0] control_config
 );
 
-  // Wires internos para interconectar los módulos
+  // Internal wires
   wire wr;
   wire [7:0] wr_data;
   wire [7:0] rd_data;
@@ -141,7 +100,7 @@ module communication_subsystem (
   wire [12:0] telem_sel;
   wire [95:0] wr_stream_klv;
 
-  // Del secuenciador al empaquetador: un pedazo de fila por vez.
+  // Sequencer to packer: one row chunk at a time.
   wire [95:0] chunk_packet;
   wire [ 7:0] chunk_len;
   wire        chunk_valid;
@@ -151,18 +110,18 @@ module communication_subsystem (
   wire uart_tx_active;
   wire uart_tx_done;
 
-  // Respuesta del banco de registros: el decodificador la arma entera y el
-  // empaquetador la copia. Sólo el pedido y el acuse cruzan de dominio, y cada
-  // uno lo hace por dos flip-flops del lado que lo recibe.
+  // Register bank response: the decoder assembles it whole and the packer
+  // copies it. Only the request and the acknowledgement cross domains, each
+  // through two flip-flops on the receiving side.
   wire [95:0] resp_packet;
   wire resp_req;
   wire resp_ack;
 
   //--------------------------------------------------------------------
-  // Instanciación de los módulos de comunicación
+  // Submodules
   //--------------------------------------------------------------------
 
-  // Receptor UART
+  // UART receiver
   uart_rx #(
       .CLKS_PER_BIT(54)
   ) UART_RX_INST (
@@ -172,7 +131,7 @@ module communication_subsystem (
       .received_byte(rd_data)
   );
 
-  // Decodificador de UART y gestión de referencias
+  // Command decoder and register bank
   uart_rx_decoder RX_DECODER_INST (
       .clk(loop_clk),
       .clk_50(clk),
@@ -201,17 +160,16 @@ module communication_subsystem (
       .alpha_bat_live(alpha_bat_live)
   );
 
-  // Secuenciador de telemetría: congela las señales seleccionadas en un
-  // instante del lazo y las entrega de a un paquete.
+  // Telemetry sequencer: freezes the selected signals at one
+  // loop instant and hands them out a packet at a time.
   //
-  // El orden de los canales del ADC lo fija acquisition_subsystem:
-  // 1=i_sc, 2=v_bus, 3=i_bat, 4=v_sc, 5=v_bat (igual que en
-  // processing_subsystem).
+  // acquisition_subsystem fixes the ADC channel order: 1=i_sc, 2=v_bus,
+  // 3=i_bat, 4=v_sc, 5=v_bat, the same as in processing_subsystem.
   //
-  // Los canales del ADC son de 12 bits y los puertos del secuenciador de 16:
-  // la extensión con ceros se hace explícita. Sin ella los cuatro bits altos
-  // de cada muestra quedan sin conectar (z en simulación, atados a masa por el
-  // sintetizador). Lo mismo con los ciclos de trabajo.
+  // The ADC channels are 12 bits and the sequencer ports are 16, so the zero
+  // extension is written out. Without it the top four bits of each sample are
+  // unconnected: z in simulation, tied low by the synthesiser. Same for the
+  // duty cycles.
   telemetry_sequencer TELEMETRY_SEQ_INST (
       .clk(loop_clk),
       .reset_n(enable),
@@ -240,7 +198,7 @@ module communication_subsystem (
       .drops(telem_drops)
   );
 
-  // Empaquetador de datos en formato KLV para transmisión
+  // KLV packer
   klv_packer KLV_PACKER_INST (
       .clk(loop_clk),
       .reset_n(enable),
@@ -274,7 +232,7 @@ module communication_subsystem (
     end
   end
 
-  // Gestor de transmisión del paquete KLV
+  // KLV packet transmitter
   klv_tx KLV_TX_INST (
       .clk(clk),
       .reset_n(enable),

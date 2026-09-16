@@ -1,106 +1,84 @@
-//======================================================================
+// Turns a signal selection into a packing plan: how many packets, which words
+// each one carries, and how many loop cycles apart samples can be taken.
 //
-// @file       telemetry_planner.v
-// @brief      Traduce la selección de señales en un plan de empaquetado:
-//             cuántos paquetes, qué palabras lleva cada uno y cada cuántos
-//             ciclos del lazo se puede tomar una muestra.
+// Telemetry no longer has one packet per combination of signals. The host
+// sends a thirteen-bit mask (register 0x02) and the board builds the packets
+// itself. This module decides how. It touches no data, only the mask.
 //
-// @author     bengubkien
-// @date       2026-08-29
+// It is instantiated twice on purpose:
 //
-//======================================================================
-
-
-//======================================================================
-// @module    telemetry_planner
-// @brief     Función combinacional pura: máscara de señales -> plan.
+//   - in telemetry_sequencer, loop domain, to build the packets;
+//   - in uart_rx_decoder, clk_50 domain, to answer register 0x03 (the divider)
+//     without crossing domains.
 //
-// @details
-// La telemetría dejó de tener un paquete por combinación de señales. Ahora la
-// interfaz manda una máscara de trece bits (registro 0x02) y la placa arma
-// sola los paquetes. Este módulo es la parte que decide *cómo*: no toca datos,
-// sólo la máscara.
+// Two instances of a combinational module cannot disagree. A hand-duplicated
+// function could, and the disagreement would be the host rebuilding its time
+// axis with a period the board is not using: silent, and fatal to the
+// measurement.
 //
-// Se instancia dos veces a propósito:
+// Canonical order
+// ---------------
+// The order signals travel in on the wire. Not the order the host displays
+// them in, nor the CSV column order: it is chosen so the greedy packing does
+// not waste room.
 //
-//   - en `telemetry_sequencer`, dominio del lazo, para armar los paquetes;
-//   - en `uart_rx_decoder`, dominio de clk_50, para contestar el registro
-//     0x03 (el divisor) sin cruzarlo de dominio.
+//   index  signal     words  source
+//   -----  --------   -----  -----------------------------------------
+//     0    s_1          2    converter 1 (SC) surface, En20
+//     1    s_2          2    converter 2 (LFP) surface, En20
+//     2    i_sc         1    raw ADC count, channel 1
+//     3    alpha_1      2    STC 1 gain in use, En12
+//     4    lambda_1     2    STC 1 gain in use, En12
+//     5    i_bat        1    raw ADC count, channel 3
+//     6    alpha_2      2    STC 2 gain in use, En12
+//     7    lambda_2     2    STC 2 gain in use, En12
+//     8    v_bus        1    raw ADC count, channel 2
+//     9    v_sc         1    raw ADC count, channel 4
+//    10    v_bat        1    raw ADC count, channel 5
+//    11    d_1          1    duty cycle 1, ufix12
+//    12    d_2          1    duty cycle 2, ufix12
 //
-// Dos instancias de un módulo combinacional no pueden discrepar. Una función
-// duplicada a mano, sí — y la discrepancia sería que el anfitrión reconstruye
-// el eje temporal con un período que la placa no está usando, que es un error
-// silencioso y que arruina la medición entera.
+// Two-word (32-bit) and one-word (16-bit) signals alternate. With the five ADC
+// channels grouped at the front, the greedy packing left one-word holes in
+// three consecutive packets and the full selection needed five; interleaved
+// they fit in four, the arithmetic minimum (19 words / 5 per packet). Checked
+// by enumerating all 8191 selections: none exceeds four packets. See
+// tb_telemetry_planner.
 //
-//----------------------------------------------------------------------
-// Orden canónico
-//----------------------------------------------------------------------
-// El orden en el que las señales viajan por el cable. No es el orden en que la
-// interfaz las muestra ni el de las columnas del CSV: está elegido para que el
-// empaquetado glotón no desperdicie lugar.
+// A value is never split across two packets, which is what lets the host drop
+// an incomplete row without keeping half a number.
 //
-//   índice  señal      palabras  origen
-//   ------  ---------  --------  ------------------------------------------
-//     0     s_1           2      superficie del convertidor 1 (SC), En20
-//     1     s_2           2      superficie del convertidor 2 (LFP), En20
-//     2     i_sc          1      cuenta cruda del ADC, canal 1
-//     3     alpha_1       2      ganancia en uso del STC 1, En12
-//     4     lambda_1      2      ganancia en uso del STC 1, En12
-//     5     i_bat         1      cuenta cruda del ADC, canal 3
-//     6     alpha_2       2      ganancia en uso del STC 2, En12
-//     7     lambda_2      2      ganancia en uso del STC 2, En12
-//     8     v_bus         1      cuenta cruda del ADC, canal 2
-//     9     v_sc          1      cuenta cruda del ADC, canal 4
-//    10     v_bat         1      cuenta cruda del ADC, canal 5
-//    11     d_1           1      ciclo de trabajo 1, ufix12
-//    12     d_2           1      ciclo de trabajo 2, ufix12
+// Sample divider
+// --------------
+// The board sets the sampling instant, not the PC. The divider comes from here
+// and is published in register 0x03; the host rebuilds t[n] = n * div / 250k.
 //
-// Las señales de dos palabras (32 bits) y las de una (16 bits) van
-// intercaladas. Con las cinco del ADC juntas adelante, el empaquetado glotón
-// dejaba huecos de una palabra en tres paquetes seguidos y la selección
-// completa necesitaba cinco; intercaladas entran en cuatro, que es el mínimo
-// aritmético (19 palabras / 5 por paquete). Comprobado por enumeración
-// exhaustiva de las 8191 selecciones posibles: ninguna pasa de cuatro
-// paquetes. Ver `tb_telemetry_planner`.
+// The budget is the wire: 921600 baud, 8N1, ten bits per byte, about 92600
+// bytes/s. A byte takes ~10.9 us, and roughly one loop cycle is lost between
+// packets while the packer notices the transmitter is free. So a row costs
 //
-// Un valor nunca se parte entre dos paquetes. Es lo que hace que el anfitrión
-// pueda descartar una fila incompleta sin quedarse con medio número.
+//     units = 2*words + 2*packets + 1*packets
+//             \______/  \________/  \________/
+//               data     headers      gaps
 //
-//----------------------------------------------------------------------
-// Divisor de muestreo
-//----------------------------------------------------------------------
-// La placa fija el instante de muestreo, no la PC. El divisor sale de acá y se
-// publica en el registro 0x03; el anfitrión reconstruye t[n] = n * div / 250k.
+// and the divider is 31/8 = 3.875 loop cycles per unit, the 250 kHz period
+// divided by 65 % of the wire bandwidth. That 35 % margin is what keeps the
+// sequencer's dropped-row count at zero: without it, one row's packet would
+// still be going out when the next row's tick arrives, and the host's time
+// axis, which assumes consecutive rows, would drift unnoticed.
 //
-// El presupuesto es el del cable: 921600 baudios, 8N1, diez bits por byte, son
-// unos 92600 bytes/s. Un byte tarda ~10.9 us y entre paquete y paquete se
-// pierde alrededor de un ciclo del lazo mientras el empaquetador se entera de
-// que el transmisor quedó libre. Así que el costo de una fila se estima como
+// The floor of 16 is prudence rather than the wire: a single-signal selection
+// would give 20, and there is no reason to sample faster than that.
 //
-//     unidades = 2*palabras + 2*paquetes + 1*paquetes
-//                \_________/  \_________/  \_________/
-//                   datos      cabeceras     huecos
-//
-// y el divisor como 31/8 = 3.875 ciclos del lazo por unidad, que es el período
-// de 250 kHz dividido por el 65% del ancho de banda del cable. Ese 35% de
-// margen es el que hace que la cuenta de filas perdidas del secuenciador se
-// quede en cero: sin margen, el paquete de una fila todavía estaría saliendo
-// cuando vence el tic de la siguiente, y el eje temporal del anfitrión — que
-// supone filas consecutivas — se correría sin que nadie se entere.
-//
-// El piso de 16 no lo impone el cable sino la prudencia: una selección de una
-// sola señal daría 20, y no hay razón para muestrear más rápido que eso.
-//
-// @port      sel          - Entrada, 13-bit, Máscara de señales seleccionadas.
-// @port      n_words      - Salida,   5-bit, Palabras de 16 bits de una fila (0-19).
-// @port      n_chunks     - Salida,   3-bit, Paquetes que ocupa una fila (0-4).
-// @port      n_bytes      - Salida,   8-bit, Bytes en el cable por fila, cabeceras incluidas.
-// @port      chunk_first  - Salida,  20-bit, Cuatro campos de 5 bits: primera palabra de cada paquete.
-// @port      chunk_words  - Salida,  12-bit, Cuatro campos de 3 bits: palabras de cada paquete.
-// @port      word_pos     - Salida,  65-bit, Trece campos de 5 bits: dónde cae cada señal en la fila.
-// @port      wide         - Salida,  13-bit, Qué señales ocupan dos palabras. Constante.
-// @port      div          - Salida,   8-bit, Divisor del reloj del lazo para el período de muestreo.
-//======================================================================
+//   sel          Selected signal mask.
+//   n_words      16-bit words in a row, 0-19.
+//   n_chunks     Packets a row occupies, 0-4.
+//   n_bytes      Bytes on the wire per row, headers included.
+//   chunk_first  Four 5-bit fields: first word of each packet.
+//   chunk_words  Four 3-bit fields: words in each packet.
+//   word_pos     Thirteen 5-bit fields: where each signal falls in the row.
+//   wide         Which signals take two words. Constant.
+//   div          Loop clock divider for the sampling period.
 
 `timescale 1ns / 1ps
 
@@ -117,32 +95,31 @@ module telemetry_planner (
 );
 
   //------------------------------------------------------------------
-  // Parámetros del formato
+  // Format parameters
   //------------------------------------------------------------------
-  // El campo de longitud del KLV es de 4 bits y el camino interno del paquete
-  // es de 96 bits: doce bytes en total, dos de cabecera y diez de datos. Diez
-  // bytes son cinco palabras de 16 bits.
+  // The KLV length field is 4 bits and the internal packet path is 96 bits:
+  // twelve bytes, two of header and ten of data. Ten bytes is five 16-bit
+  // words.
   localparam integer MAX_CHUNK_WORDS = 5 ;
   localparam integer N_SIGNALS       = 13;
 
-  //: Divisor mínimo. Ver el comentario de cabecera.
+  // Minimum divider. See the header.
   localparam [7:0] DIV_FLOOR = 8'd16;
 
   //------------------------------------------------------------------
-  // Ancho de cada señal, en palabras de 16 bits
+  // Width of each signal, in 16-bit words
   //------------------------------------------------------------------
-  // Las de 32 bits (superficies y ganancias) ocupan dos; las cuentas del ADC y
-  // los ciclos de trabajo, una. Se transmiten con su ancho nativo: convertir
-  // todo a 32 bits costaría casi el doble de cable para no agregar un solo bit
-  // de información.
+  // The 32-bit ones (surfaces and gains) take two words; ADC counts and duty
+  // cycles take one. They go at their native width: promoting everything to
+  // 32 bits would cost nearly twice the wire for not one extra bit of
+  // information.
   //
-  // Se publica además como la máscara constante `wide`, para que el
-  // secuenciador no tenga que repetir la tabla: una segunda copia del ancho de
-  // cada señal es exactamente la clase de duplicación que después queda
-  // desactualizada de un lado solo.
+  // Also published as the constant mask `wide`, so the sequencer does not have
+  // to repeat the table. A second copy of each signal's width is exactly the
+  // kind of duplication that goes stale on one side only.
   //
-  //                índice  12 11 10  9  8  7  6  5  4  3  2  1  0
-  //                señal   d2 d1 vb vs vB l2 a2 ib l1 a1 is s2 s1
+  //                index   12 11 10  9  8  7  6  5  4  3  2  1  0
+  //                signal  d2 d1 vb vs vB l2 a2 ib l1 a1 is s2 s1
   assign wide = 13'b0_0_0_0_0_1_1_0_1_1_0_1_1;
 
   function [2:0] words_of;
@@ -152,30 +129,30 @@ module telemetry_planner (
         0, 1      : words_of = 3'd2;  // s_1, s_2
         3, 4      : words_of = 3'd2;  // alpha_1, lambda_1
         6, 7      : words_of = 3'd2;  // alpha_2, lambda_2
-        default   : words_of = 3'd1;  // ADC y ciclos de trabajo
+        default   : words_of = 3'd1;  // ADC counts and duty cycles
       endcase
     end
   endfunction
 
   //------------------------------------------------------------------
-  // Empaquetado glotón
+  // Greedy packing
   //------------------------------------------------------------------
-  // Se recorre el orden canónico una vez. Cada señal seleccionada entra en el
-  // paquete en curso si le queda lugar; si no, se cierra el paquete y se abre
-  // uno nuevo. Nada se parte y nada se reordena, así que el anfitrión puede
-  // repetir la misma cuenta con la misma máscara y llegar al mismo plan.
+  // Walk the canonical order once. Each selected signal goes into the current
+  // packet if it fits; otherwise that packet is closed and a new one opened.
+  // Nothing is split and nothing is reordered, so the host can repeat the same
+  // calculation from the same mask and reach the same plan.
   integer i        ;
   reg [2:0] size   ;
-  reg [4:0] w      ;  // palabra en curso dentro de la fila
-  reg [2:0] fill   ;  // palabras ya puestas en el paquete en curso
-  reg [2:0] k      ;  // paquete en curso
+  reg [4:0] w      ;  // current word within the row
+  reg [2:0] fill   ;  // words already in the current packet
+  reg [2:0] k      ;  // current packet
 
   always @(*) begin
     chunk_first = 20'b0;
     chunk_words = 12'b0;
     word_pos    = 65'b0;
-    // Ver la nota de `p` en telemetry_sequencer: sin valor de arranque queda
-    // un latch inferido sobre una variable temporal.
+    // See the note on `p` in telemetry_sequencer: without a starting value
+    // this infers a latch on a temporary.
     size        =  3'd0;
     w           =  5'd0;
     fill        =  3'd0;
@@ -196,8 +173,8 @@ module telemetry_planner (
       end
     end
 
-    // El último paquete se cierra fuera del lazo. Con la máscara en cero no
-    // hay ninguno que cerrar, que es el caso de la telemetría detenida.
+    // The last packet is closed outside the loop. With the mask at zero there
+    // is none to close, which is telemetry stopped.
     if (fill != 3'd0) begin
       chunk_words[3*k+:3] = fill;
       k                   = k + 3'd1;
@@ -205,16 +182,16 @@ module telemetry_planner (
 
     n_words  = w;
     n_chunks = k;
-    // Ocho bits justos de cada lado: 2*19 + 2*4 = 46 entra de sobra, pero
-    // el término izquierdo se escribía con nueve y Quartus lo truncaba.
-    n_bytes  = {2'b0, w, 1'b0} + {4'b0, k, 1'b0};  // 2*palabras + 2*paquetes
+    // Eight bits on each side: 2*19 + 2*4 = 46 fits easily, but the left
+    // term used to be written with nine and Quartus truncated it.
+    n_bytes  = {2'b0, w, 1'b0} + {4'b0, k, 1'b0};  // 2*words + 2*packets
   end
 
   //------------------------------------------------------------------
-  // Divisor
+  // Divider
   //------------------------------------------------------------------
-  // unidades = 2*palabras + 3*paquetes, y div = ceil(unidades * 31 / 8).
-  // El 31 es 32-1, así que la multiplicación es un desplazamiento y una resta.
+  // units = 2*words + 3*packets, and div = ceil(units * 31 / 8). 31 is 32-1,
+  // so the multiply is a shift and a subtract.
   reg [15:0] units;
   reg [15:0] scaled;
 

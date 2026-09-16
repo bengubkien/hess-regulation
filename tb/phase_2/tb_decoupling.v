@@ -1,35 +1,19 @@
-//======================================================================
+// Checks the diffeomorphic decoupling.
 //
-// @file       tb_decoupling.v
-// @brief      Testbench del desacoplamiento difeomórfico.
+// Expected values are computed here in reals from the same plant constants.
+// The tolerance covers the En8 and En20 truncation; it is not there to hide
+// errors, and sits a couple of orders of magnitude below any difference that
+// would matter.
 //
-// @author     bengubkien
-// @date       2026-08-27
-//
-//======================================================================
+//   1. Channel 1 at the operating point, where the result can be checked by
+//      hand.
+//   2. Channel 1 with the sign of w reversed.
+//   3. Channel 2 with w_1 at zero.
+//   4. Channel 2 with w_1 non-zero, which exercises the cross term. Without
+//      it, this case and the previous one would agree.
+//   5. Both limits: v_bus below its minimum, and the channel 2 denominator at
+//      its singularity.
 
-//======================================================================
-// @module    tb_decoupling
-// @brief     Verifica las dos ecuaciones, el acoplamiento cruzado y los topes.
-//
-// @details
-// Los valores esperados se calculan acá con reales, a partir de las mismas
-// ecuaciones del subsistema de Simulink, y se comparan contra el resultado en
-// punto fijo con una tolerancia. La tolerancia existe porque el DUT trabaja en
-// En8 y En20 con truncamiento; no es para tapar errores, y está puesta un par
-// de órdenes de magnitud por debajo de las diferencias que importarían.
-//
-// Lo que se comprueba:
-// 1. El canal 1 en el punto de operación, donde el resultado se puede
-//    escribir a mano: u_1 = -L*w_1/v_bus.
-// 2. Que el signo de w se propague a u.
-// 3. El canal 2 con w_1 = 0, o sea sin acoplamiento cruzado.
-// 4. El canal 2 con w_1 distinto de cero, que es lo que ejercita el término
-//    cruzado. Sin él, este caso y el anterior darían lo mismo.
-// 5. Los dos topes: v_bus por debajo del mínimo y el denominador del canal 2
-//    en la vecindad de su singularidad (i_sc = 26.4 A a 48 V).
-//
-//======================================================================
 `timescale 1ns / 1ps
 
 module tb_decoupling;
@@ -43,7 +27,7 @@ module tb_decoupling;
   localparam real Q12 = 4096.0;
   localparam real Q8  = 256.0;
 
-  // Deben coincidir con los parametros del DUT.
+  // Must match the DUT parameters.
   localparam real W1 = 262144.0;   // 2^18
   localparam real W2 = 8192.0;     // 2^13
 
@@ -82,7 +66,7 @@ module tb_decoupling;
         $display("[PASS] %0s  (%.6f)", name, got);
       end else begin
         fail_count = fail_count + 1;
-        $display("[FAIL] %0s  obtenido %.6f, esperado %.6f", name, got, want);
+        $display("[FAIL] %0s  got %.6f, expected %.6f", name, got, want);
       end
     end
   endtask
@@ -98,15 +82,15 @@ module tb_decoupling;
         $display("[PASS] %0s", name);
       end else begin
         fail_count = fail_count + 1;
-        $display("[FAIL] %0s  obtenido %b, esperado %b", name, got, want);
+        $display("[FAIL] %0s  got %b, expected %b", name, got, want);
       end
     end
   endtask
 
-  // Conversion de los reales del banco a los formatos del DUT.
+  // Convert the bench's reals into the DUT's formats.
   function signed [31:0] to_en20; input real x; begin to_en20 = $rtoi(x * Q20); end endfunction
-  // w se pasa en unidades fisicas y el banco lo normaliza, igual que hace el
-  // control: w_gorro = w / 2^W_SHIFT, saturado en +/-1.
+  // w is given in physical units and the bench normalises it, as the control
+  // does: w_hat = w / 2^W_SHIFT, saturated to +/-1.
   function signed [20:0] to_what;
     input real w; input real scale;
     real n;
@@ -121,14 +105,14 @@ module tb_decoupling;
   real ru1, ru2, exp1, exp2, den2, cross;
   real fw1, fw2, fib, fis, fvb;
 
-  // Aplica las ecuaciones de Simulink con los topes del DUT.
+  // Apply the Simulink equations with the DUT's limits.
   task expect_for;
     input real vw1; input real vw2;
     input real vib; input real vis; input real vvb;
     real vb_c, d2_c;
     begin
-      // El banco replica la saturacion de w_gorro, porque el DUT no puede ver
-      // un w mayor que 2^W_SHIFT.
+      // The bench replicates the w_hat saturation, because the DUT cannot see
+      // a w larger than 2^W_SHIFT.
       if (vw1 >  W1) vw1 =  W1;
       if (vw1 < -W1) vw1 = -W1;
       if (vw2 >  W2) vw2 =  W2;
@@ -145,9 +129,9 @@ module tb_decoupling;
       cross = exp1 * vib / C_BUS;
       exp2  = (vw2 - cross) / d2_c;
 
-      // El DUT niega las dos salidas: nuestro d es el complemento del u de
-      // Simulink. El termino cruzado de arriba usa exp1 sin negar, que es lo
-      // que hace el DUT.
+      // The DUT negates both outputs: our d is the complement of Simulink's
+      // u. The cross term above uses exp1 un-negated, which is what the DUT
+      // does.
       exp1 = -exp1;
       exp2 = -exp2;
 
@@ -174,55 +158,55 @@ module tb_decoupling;
 
   initial begin
     $display("========================================");
-    $display(" Desacoplamiento difeomorfico");
+    $display(" Diffeomorphic decoupling");
     $display("========================================");
 
-    // 1. Canal 1 en el punto de operacion.
-    //    -200e-6 * 240000 / 48 = -1.0  -> satura justo en el limite
+    // 1. Channel 1 at the operating point.
+    //    -200e-6 * 240000 / 48 = -1.0  -> saturates exactly at the limit
     apply(240000.0, 0.0, 0.0, 0.0, 48.0);
-    check_real("canal 1: -L*w_1/v_bus en el punto de operacion", ru1, exp1, 0.002);
+    check_real("channel 1: -L*w_1/v_bus at the operating point", ru1, exp1, 0.002);
 
-    //    La mitad de w_1 da la mitad del ciclo de trabajo.
+    //    Half of w_1 gives half the duty cycle.
     apply(120000.0, 0.0, 0.0, 0.0, 48.0);
-    check_real("canal 1: la mitad de w_1 da la mitad de u_1", ru1, exp1, 0.002);
+    check_real("channel 1: half of w_1 gives half of u_1", ru1, exp1, 0.002);
 
     // 2. Signo.
     apply(-120000.0, 0.0, 0.0, 0.0, 48.0);
-    check_real("canal 1: w_1 negativo da u_1 positivo", ru1, exp1, 0.002);
+    check_real("channel 1: a negative w_1 gives a positive u_1", ru1, exp1, 0.002);
 
-    // 3. Canal 2 sin acoplamiento cruzado (w_1 = 0, asi u_1 = 0).
+    // 3. Channel 2 with no cross coupling (w_1 = 0, so u_1 = 0).
     apply(0.0, -5000.0, 3.0, 5.0, 48.0);
-    check_real("canal 2 sin cruce", ru2, exp2, 0.002);
-    check_bit("y sin topes actuando", |clamped, 1'b0);
+    check_real("channel 2 with no cross term", ru2, exp2, 0.002);
+    check_bit("and with no limits acting", |clamped, 1'b0);
 
-    // 4. Con w_1 distinto de cero: aparece el termino cruzado.
-    //    Se comprueba ademas que el resultado difiera del caso 3, porque si el
-    //    termino cruzado no estuviera cableado los dos darian lo mismo.
+    // 4. With w_1 non-zero the cross term appears. Also checked that the
+    //    result differs from case 3, because if the cross term were not wired
+    //    the two would agree.
     apply(120000.0, -5000.0, 3.0, 5.0, 48.0);
-    check_real("canal 2 con el termino cruzado", ru2, exp2, 0.002);
+    check_real("channel 2 with the cross term", ru2, exp2, 0.002);
     if (cross < 0.0) cross = -cross;
-    check_bit("el termino cruzado no es despreciable", (cross > 100.0), 1'b1);
+    check_bit("the cross term is not negligible", (cross > 100.0), 1'b1);
 
     // 5. Topes.
     apply(120000.0, -5000.0, 3.0, 5.0, 1.0);   // bus casi descargado
-    check_bit("v_bus por debajo del minimo activa su tope", clamped[0], 1'b1);
-    check_real("y el canal 1 sigue acotado", ru1, exp1, 0.002);
+    check_bit("v_bus below the minimum hits its limit", clamped[0], 1'b1);
+    check_real("and channel 1 stays bounded", ru1, exp1, 0.002);
 
     //    Singularidad del canal 2: i_sc = k_2*v_bus*C_bus/L_SC = 26.4 A a 48 V.
     apply(0.0, -5000.0, 3.0, 26.4, 48.0);
-    check_bit("el denominador del canal 2 activa su tope cerca de la singularidad",
+    check_bit("the channel 2 denominator hits its limit near the singularity",
               clamped[1], 1'b1);
-    check_real("y el canal 2 sigue acotado", ru2, exp2, 0.002);
+    check_real("and channel 2 stays bounded", ru2, exp2, 0.002);
 
-    //    Y lejos de ella no actua.
+    //    And away from it the limit does not act.
     apply(0.0, -5000.0, 3.0, 5.0, 48.0);
-    check_bit("lejos de la singularidad el tope no actua", clamped[1], 1'b0);
+    check_bit("away from the singularity the limit does not act", clamped[1], 1'b0);
 
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" decoupling: %0d/%0d APROBADOS", pass_count, total_tests);
-    if (fail_count == 0) $display(" TODOS LOS TESTS APROBADOS");
-    else                 $display(" %0d TESTS FALLIDOS", fail_count);
+    $display(" Decoupling: %0d/%0d PASSED", pass_count, total_tests);
+    if (fail_count == 0) $display(" ALL TESTS PASSED");
+    else                 $display(" %0d TESTS FAILED", fail_count);
     $display("========================================");
     $stop;
   end

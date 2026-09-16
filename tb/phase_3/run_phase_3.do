@@ -1,5 +1,9 @@
 # Phase 3 — Subsystem Integration Testbenches
-# Run from the project root: do tb/phase_3/run_phase3.do
+# Run from the project root:
+#   vsim -c -do "do tb/phase_3/run_phase_3.do; quit -f"
+#
+# No quit here: run_all.do sources this, and quitting would abandon the
+# phases that follow.
 
 # Create work library
 vlib work
@@ -44,16 +48,18 @@ vlog src/rtl/communication/communication_subsystem.v
 
 # Compile testbenches
 vlog tb/phase_3/tb_processing_subsystem.v
-vlog tb/phase_3/tb_control_subsystem.v
 vlog tb/phase_3/tb_communication_subsystem.v
 vlog tb/phase_3/tb_pwm_subsystem.v
 vlog tb/phase_3/tb_telemetry_cdc.v
 
 # Run each testbench sequentially in the current vsim session
-foreach tb {tb_processing_subsystem tb_communication_subsystem tb_control_subsystem tb_pwm_subsystem tb_telemetry_cdc} {
+foreach tb {tb_processing_subsystem tb_communication_subsystem tb_pwm_subsystem tb_telemetry_cdc} {
     echo "============================================="
     echo "  Running TB: $tb"
     echo "============================================="
     vsim -c work.$tb
+    # This bench may end in $finish, which would exit vsim and abandon the
+    # rest of the list. onfinish stop makes it behave like $stop.
+    onfinish stop
     run -all
 }

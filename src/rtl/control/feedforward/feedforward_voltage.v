@@ -1,48 +1,16 @@
-//======================================================================
+// Feedforward component of the duty cycle, from the input and output voltages.
 //
-// @file       feedforward_voltage.v
-// @brief      Calcula la componente de prealimentación (feedforward) del
-//             ciclo de trabajo basándose en las tensiones de entrada y salida.
+// For a boost converter the ideal ratio is V_out / V_in = 1 / (1 - D), so:
 //
-// @author     
-// @date       2024-05-21
+//   D_feedforward = 1 - (v_sc / v_bus_ref)
 //
-// @note       Este módulo es puramente combinacional e implementa una división
-//             para calcular la relación de conversión de tensión.
+// Combinational, using a fixed-point division. Guards against division by zero
+// and saturates the result. With enable low the output is zero.
 //
-//======================================================================
-
-
-//======================================================================
-// @module    feedforward_voltage
-// @brief     Calculador de la componente de prealimentación (feedforward) del ciclo de trabajo.
-//
-// @details
-// Este módulo implementa una estrategia de control por prealimentación para
-// mejorar la respuesta dinámica del convertidor. Calcula la componente del
-// ciclo de trabajo (D) que teóricamente se necesita para alcanzar la tensión
-// de salida deseada, basándose en la tensión de entrada.
-//
-// Para un convertidor elevador, la relación ideal es:
-//   V_salida / V_entrada = 1 / (1 - D)
-//
-// Despejando D, la ecuación que este módulo implementa es:
-//   D_feedforward = 1 - (V_entrada / V_salida_ref)
-//
-// Donde `V_entrada` es `v_sc` y `V_salida_ref` es `v_bus_ref`.
-//
-// El módulo realiza esta operación usando aritmética de punto fijo y una
-// división combinacional. Incluye lógica de protección para evitar la división
-// por cero y satura el resultado si este excede los límites representables.
-//
-// La salida puede ser deshabilitada a través de la entrada `enable`, en cuyo
-// caso la componente de feedforward será cero.
-//
-// @port      v_sc           	- Entrada, 32-bit, Tensión de entrada del convertidor (ej. supercapacitor) en formato sfix32_En20.
-// @port      v_bus_ref      	- Entrada, 32-bit, Tensión de salida de referencia (bus DC) en formato sfix32_En20.
-// @port      enable          - Entrada, 1-bit,  Habilita la salida de feedforward (1: Habilitado, 0: Salida es cero).
-// @port      control_action  - Salida,  12-bit, Componente de prealimentación del ciclo de trabajo en formato ufix12_En12.
-//======================================================================
+//   v_sc            Converter input voltage, sfix32_En20.
+//   v_bus_ref       Output voltage reference, sfix32_En20.
+//   enable          1 enables the feedforward, 0 forces the output to zero.
+//   control_action  Feedforward duty component, ufix12_En12.
 
 `timescale 1 ns / 1 ns
 
@@ -54,68 +22,68 @@ module feedforward_voltage (
 );
 
   //------------------------------------------------------------------
-  // Señales internas
+  // Internal signals
   //------------------------------------------------------------------
-  // Lógica para el término '1 - v_sc'
-  wire signed [31:0] Data_Type_Conversion1_out1;  // v_bus_ref con formato ajustado
-  wire signed [31:0] Sum1_sub_cast;  // v_bus_ref con formato ajustado para la resta
-  wire signed [31:0] Sum1_out1;  // Numerador de la división: (v_bus_ref - v_sc)
-  wire signed [32:0] Sum1_out1_dtc;  // Numerador con extensión de signo
+  // The '1 - v_sc' term
+  wire signed [31:0] Data_Type_Conversion1_out1;  // v_bus_ref reformatted
+  wire signed [31:0] Sum1_sub_cast;  // v_bus_ref reformatted for the subtraction
+  wire signed [31:0] Sum1_out1;  // Division numerator, v_bus_ref - v_sc
+  wire signed [32:0] Sum1_out1_dtc;  // Sign-extended numerator
 
-  // Lógica de la división
-  reg signed  [31:0] Divide2_out1;  // Resultado de la división, saturado
-  reg signed  [32:0] Divide2_c;  // Resultado de la división antes de la saturación
-  reg signed  [32:0] Divide2_div_temp;  // Variable temporal para la división
+  // Division
+  reg signed  [31:0] Divide2_out1;  // Division result, saturated
+  reg signed  [32:0] Divide2_c;  // Division result before saturation
+  reg signed  [32:0] Divide2_div_temp;  // Division temporary
 
-  // Lógica de la salida
+  // Output
   wire        [11:0] Data_Type_Conversion2_out1;  // Resultado final ajustado a 12 bits
 
 
   //------------------------------------------------------------------
-  // Lógica de cálculo
+  // Calculation
   //------------------------------------------------------------------
 
-  // La ecuación implementada es D = 1 - (v_sc / v_bus_ref), que es equivalente a (v_bus_ref - v_sc) / v_bus_ref.
+  // D = 1 - (v_sc / v_bus_ref), i.e. (v_bus_ref - v_sc) / v_bus_ref.
 
-  // 1. Preparar el denominador para la división (v_bus_ref)
-  // Se ajusta el formato de punto fijo de v_bus_ref.
+  // 1. Denominator, v_bus_ref.
+  // Reformat v_bus_ref.
   assign Data_Type_Conversion1_out1 = {{15{v_bus_ref[31]}}, v_bus_ref[31:15]};
   assign Sum1_sub_cast = {Data_Type_Conversion1_out1[16:0], 15'b000000000000000};
   assign Sum1_out1 = Sum1_sub_cast - v_sc;
 
-  // 2. Calcular el numerador (v_bus_ref - v_sc)
+  // 2. Numerator: v_bus_ref - v_sc
   assign Sum1_out1_dtc = {Sum1_out1[31], Sum1_out1};
 
-  // 3. Realizar la división combinacional: (v_bus_ref - v_sc) / v_bus_ref
-  // Este bloque 'always' describe un divisor combinacional con protección contra división por cero.
+  // 3. Combinational division: (v_bus_ref - v_sc) / v_bus_ref
+  // Combinational divider with a guard against division by zero.
   always @(Data_Type_Conversion1_out1, Sum1_out1_dtc) begin
     Divide2_div_temp = 33'sh0;
-    // Protección contra división por cero
+    // Division-by-zero guard
     if (Data_Type_Conversion1_out1 == 32'sb0) begin
       if (Sum1_out1_dtc < 33'sh0) begin
-        Divide2_c = 33'sh100000000;  // Resultado mínimo si el numerador es negativo
+        Divide2_c = 33'sh100000000;  // minimum when the numerator is negative
       end else begin
-        Divide2_c = 33'sh0FFFFFFFF;  // Resultado máximo si el numerador es positivo
+        Divide2_c = 33'sh0FFFFFFFF;  // maximum when the numerator is positive
       end
     end else begin
-      // Operación de división
+      // Divide
       Divide2_div_temp = Sum1_out1_dtc / Data_Type_Conversion1_out1;
       Divide2_c = Divide2_div_temp;
     end
-    // Saturación del resultado de la división
+    // Saturate the quotient
     if ((Divide2_c[32] == 1'b0) && (Divide2_c[31] != 1'b0)) begin
-      Divide2_out1 = 32'sb01111111111111111111111111111111;  // Saturar a máximo positivo
+      Divide2_out1 = 32'sb01111111111111111111111111111111;  // saturate high
     end else if ((Divide2_c[32] == 1'b1) && (Divide2_c[31] != 1'b1)) begin
-      Divide2_out1 = 32'sb10000000000000000000000000000000;  // Saturar a mínimo negativo
+      Divide2_out1 = 32'sb10000000000000000000000000000000;  // saturate low
     end else begin
       Divide2_out1 = Divide2_c[31:0];
     end
   end
 
-  // 4. Convertir el resultado al formato de salida final (ufix12_En12)
+  // 4. Convert to the output format, ufix12_En12.
   assign Data_Type_Conversion2_out1 = Divide2_out1[14:3];
 
-  // 5. Habilitar o deshabilitar la salida de feedforward
+  // 5. Enable or disable the feedforward output.
   assign control_action = (enable) ? Data_Type_Conversion2_out1 : 12'b0000_0000_0000;
 
 endmodule

@@ -1,46 +1,28 @@
-//======================================================================
+// Signed fixed-point division, combinational and saturating:
+// quot = num / den in sfix(WIDTH, FRAC).
 //
-// @file       divider.v
-// @brief      División en punto fijo con signo, combinacional y saturada.
+// Needed by the decoupling, which divides the super-twisting action by the
+// plant input gain. That gain depends on v_bus and the currents, so it cannot
+// be folded into a constant and has to be divided out every loop cycle.
 //
-// @author     bengubkien
-// @date       2026-08-27
+// Combinational for the same reason as sqrt.v: the loop runs at 250 kHz, and
+// there are 4 us of budget for a path that synthesises in hundreds of
+// nanoseconds. Pipelining it would put dead time back into the loop.
 //
-//======================================================================
-
-//======================================================================
-// @module    divider
-// @brief     Calcula quot = num / den en formato sfix(WIDTH, FRAC).
+// Algorithm: restoring division, one quotient bit per stage. The dividend is
+// shifted left FRAC places first, which is what leaves the result in the same
+// format as the operands.
 //
-// @details
-// Hace falta para el desacoplamiento, que convierte la acción del
-// Super-Twisting (que vive en el espacio de la derivada de la superficie) en
-// un ciclo de trabajo, dividiendo por la ganancia de entrada de la planta. Esa
-// ganancia depende de v_bus y de las corrientes, así que no se puede plegar en
-// una constante: hay que dividir de verdad, en cada ciclo del lazo.
+// Does NOT guard against a zero denominator: den = 0 saturates the quotient,
+// which is bounded but meaningless. Bounding the denominator is the caller's
+// job, since only there is it known what minimum is physically sensible. See
+// decoupling.v.
 //
-// Es combinacional, por el mismo motivo que sqrt.v: el lazo corre a 250 kHz y
-// hay 4 us de presupuesto para un camino que sintetiza en cientos de
-// nanosegundos. Segmentarlo metería retardo muerto en el lazo, que es
-// justamente el defecto que se acaba de sacar del controlador.
-//
-// Algoritmo: división con restauración, un bit de cociente por etapa. El
-// dividendo se corre FRAC lugares a la izquierda antes de empezar, que es lo
-// que deja el resultado en el mismo formato que los operandos.
-//
-// @note El módulo NO protege contra denominador cero: con den = 0 el cociente
-//       satura, que es un número acotado pero sin sentido. Acotar el
-//       denominador lejos de cero es responsabilidad de quien lo instancia,
-//       porque sólo ahí se sabe qué valor mínimo es físicamente razonable.
-//       Ver decoupling.v.
-//
-// @param     WIDTH - Ancho de los operandos y del resultado.
-// @param     FRAC  - Bits fraccionarios. quot queda en el mismo formato.
-//
-// @port      num   - Entrada, WIDTH bits con signo, Numerador.
-// @port      den   - Entrada, WIDTH bits con signo, Denominador.
-// @port      quot  - Salida , WIDTH bits con signo, Cociente saturado.
-//======================================================================
+//   WIDTH  Operand and result width.
+//   FRAC   Fractional bits. quot keeps the same format.
+//   num    Numerator, signed.
+//   den    Denominator, signed.
+//   quot   Saturated quotient, signed.
 
 `timescale 1ns / 1ps
 
@@ -53,14 +35,15 @@ module divider #(
     output wire signed [WIDTH-1:0] quot
 );
 
-  localparam integer DW = WIDTH + FRAC;  // ancho del dividendo desplazado
+  localparam integer DW = WIDTH + FRAC;  // width of the shifted dividend
 
   //------------------------------------------------------------------
-  // Magnitudes y signo
+  // Magnitude and sign
   //------------------------------------------------------------------
-  // El valor más negativo no tiene opuesto representable, así que su magnitud
-  // se toma sobre un bit más y después se acota. Sin esto, -2^(WIDTH-1)
-  // negado vuelve a sí mismo y el cociente sale con el signo cambiado.
+  // The most negative value has no representable opposite, so magnitudes are
+  // taken one bit wider and clamped afterwards. Without this, negating
+  // -2^(WIDTH-1) returns itself and the quotient comes out with the wrong
+  // sign.
   wire signed [WIDTH:0] num_ext = {num[WIDTH-1], num};
   wire signed [WIDTH:0] den_ext = {den[WIDTH-1], den};
 
@@ -70,12 +53,12 @@ module divider #(
   wire sign_neg = num[WIDTH-1] ^ den[WIDTH-1];
 
   //------------------------------------------------------------------
-  // División con restauración
+  // Restoring division
   //------------------------------------------------------------------
   wire [DW-1:0] dividend = {{FRAC{1'b0}}, num_mag[WIDTH-1:0]} << FRAC;
 
-  // rem[i] es el resto antes de procesar el bit i. Se declara con un elemento
-  // de más para poder escribir la etapa 0 sin caso especial.
+  // rem[i] is the remainder before bit i is processed. One extra element so
+  // stage 0 needs no special case.
   wire [WIDTH:0] rem  [0:DW];
   wire [DW-1:0]  qbit                ;
   wire [WIDTH:0] shifted [0:DW-1]    ;
@@ -85,7 +68,7 @@ module divider #(
   genvar i;
   generate
     for (i = DW - 1; i >= 0; i = i - 1) begin : g_stage
-      // Se baja el bit siguiente del dividendo al resto.
+      // Bring the next dividend bit down into the remainder.
       assign shifted[i] = {rem[i+1][WIDTH-1:0], dividend[i]};
       assign qbit[i]    = (shifted[i] >= den_mag);
       assign rem[i]     = qbit[i] ? (shifted[i] - den_mag) : shifted[i];
@@ -93,11 +76,11 @@ module divider #(
   endgenerate
 
   //------------------------------------------------------------------
-  // Saturación y signo
+  // Saturation and sign
   //------------------------------------------------------------------
-  // El cociente crudo tiene DW bits y el resultado WIDTH: cuando la parte alta
-  // no es cero, no entra. Saturar es preferible a truncar, que devolvería un
-  // número chico justo cuando el verdadero es enorme.
+  // The raw quotient is DW bits and the result is WIDTH: if the high part is
+  // non-zero it does not fit. Saturating beats truncating, which would return
+  // a small number exactly when the true one is huge.
   localparam [WIDTH-2:0] MAG_MAX = {(WIDTH-1){1'b1}};
 
   wire overflow  = |qbit[DW-1:WIDTH-1];

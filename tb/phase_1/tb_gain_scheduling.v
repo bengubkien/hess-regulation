@@ -1,36 +1,21 @@
-//======================================================================
+// Checks proportional_gain and integral_gain.
 //
-// @file       tb_gain_scheduling.v
-// @brief      Testbench para los módulos de programación de ganancias (Kp/Ki).
-//
-// @author     bengubkien
-// @date       2026-03-27
-//
-//======================================================================
+// Verifies the polynomial response of Kp and Ki at several operating currents
+// (1.5 A to 13.5 A), and that the gain is symmetric in current polarity.
 
-//======================================================================
-// @module    tb_gain_scheduling
-// @brief     Verifica la salida de los módulos proportional_gain e integral_gain.
-//
-// @details
-// Valida la respuesta polinómica de las ganancias Kp y Ki en múltiples
-// puntos de operación de corriente (1.5A a 13.5A). Además, verifica la
-// simetría de la ganancia respecto a la polaridad de la corriente.
-//
-//======================================================================
 `timescale 1 ns / 1 ns
 
 module tb_gain_scheduling ();
 
   //--------------------------------------------------------------------
-  // Señales del DUT
+  // DUT signals
   //--------------------------------------------------------------------
   reg  signed [31:0] inductor_current;
   wire signed [31:0] kp_out;
   wire signed [31:0] ki_out;
 
   //--------------------------------------------------------------------
-  // Infraestructura de pruebas
+  // Test harness
   //--------------------------------------------------------------------
   integer pass_count = 0;
   integer fail_count = 0;
@@ -53,7 +38,7 @@ module tb_gain_scheduling ();
   endtask
 
   //--------------------------------------------------------------------
-  // Instanciación del DUT
+  // DUT
   //--------------------------------------------------------------------
   proportional_gain DUT_KP (
     .inductor_current  (inductor_current),
@@ -66,21 +51,21 @@ module tb_gain_scheduling ();
   );
 
   //--------------------------------------------------------------------
-  // Secuencia de pruebas
+  // Test sequence
   //--------------------------------------------------------------------
-  // Prueba en 5 puntos de operación de corriente: 1.5A, 4.5A, 7.5A, 10.5A, 13.5A
-  // Q20: valor * 2^20
+  // Five operating currents: 1.5, 4.5, 7.5, 10.5 and 13.5 A
+  // Q20: value * 2^20
 
   // Almacenar valores previos para verificar monotonicidad
   reg signed [31:0] prev_kp, prev_ki;
 
   initial begin
     $display("========================================");
-    $display(" Fase 1.5: Programación de ganancias (k_p/k_i)");
+    $display(" Phase 1.5: Gain scheduling (k_p/k_i)");
     $display("========================================");
 
     //------------------------------------------------------------------
-    // Prueba en cada punto de operación
+    // Test at each operating point
     //------------------------------------------------------------------
 
     // Punto 1: 1.5A
@@ -98,8 +83,8 @@ module tb_gain_scheduling ();
     $display("  I = 4.5A: k_p=%0d, k_i=%0d", kp_out, ki_out);
     check("I = 4.5A: k_p > 0", kp_out > 32'sd0);
     check("I = 4.5A: k_i > 0", ki_out > 32'sd0);
-    // k_p debería cambiar entre puntos de operación
-    check("I = 4.5A: k_p difiere de su valor a 1.5A", kp_out != prev_kp);
+    // k_p should change between operating points
+    check("I = 4.5A: k_p differs from its value at 1.5A", kp_out != prev_kp);
     prev_kp = kp_out;
     prev_ki = ki_out;
 
@@ -109,7 +94,7 @@ module tb_gain_scheduling ();
     $display("  I = 7.5A: k_p=%0d, k_i=%0d", kp_out, ki_out);
     check("I = 7.5A: k_p > 0", kp_out > 32'sd0);
     check("I = 7.5A: k_i > 0", ki_out > 32'sd0);
-    check("I = 7.5A: k_p difiere de su valor a 4.5A", kp_out != prev_kp);
+    check("I = 7.5A: k_p differs from its value at 4.5A", kp_out != prev_kp);
     prev_kp = kp_out;
 
     // Punto 4: 10.5A
@@ -125,23 +110,23 @@ module tb_gain_scheduling ();
     check("I = 13.5A: k_p > 0", kp_out > 32'sd0);
 
     //------------------------------------------------------------------
-    // Test: Simetría — la corriente negativa debe producir la misma k_p (usa |i_L|)
+    // Symmetry: a negative current must give the same k_p, since |i_L| is used
     //------------------------------------------------------------------
     inductor_current = -32'sd7864320; // -7.5A
     #20;
-    $display("  I = -7.5A: k_p=%0d (debe coincidir con +7.5A = %0d)", kp_out, prev_kp);
+    $display("  I = -7.5A: k_p=%0d (must match +7.5A = %0d)", kp_out, prev_kp);
     // prev_kp was at 7.5A
-    check("Simetría: k_p(-7.5A) == k_p(7.5A)", kp_out == prev_kp);
+    check("Symmetry: k_p(-7.5A) == k_p(7.5A)", kp_out == prev_kp);
 
     //------------------------------------------------------------------
     // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" Gain-scheduling: %0d/%0d APROBADOS", pass_count, total_tests);
+    $display(" Gain scheduling: %0d/%0d PASSED", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FALLIDOS ***", fail_count);
+      $display(" *** %0d FAILED ***", fail_count);
     else
-      $display(" TODOS LOS TESTS APROBADOS");
+      $display(" ALL TESTS PASSED");
     $display("========================================");
     $stop;
   end

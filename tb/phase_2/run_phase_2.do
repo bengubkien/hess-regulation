@@ -1,5 +1,9 @@
 # Phase 2 — Controller Testbenches
-# Run from the project root: do tb/phase_2/run_phase2.do
+# Run from the project root:
+#   vsim -c -do "do tb/phase_2/run_phase_2.do; quit -f"
+#
+# No quit here: run_all.do sources this, and quitting would abandon the
+# phases that follow.
 
 # Create work library
 vlib work
@@ -35,6 +39,8 @@ foreach tb {tb_pi_current tb_pi_voltage tb_pi_gs_voltage tb_duty_cycle_calculato
     echo "  Running TB: $tb"
     echo "============================================="
     vsim -c $tb
+    # This bench may end in $finish, which would exit vsim and abandon the
+    # rest of the list. onfinish stop makes it behave like $stop.
+    onfinish stop
     run -all
 }
-quit -f

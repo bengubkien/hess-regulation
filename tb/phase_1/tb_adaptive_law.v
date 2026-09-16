@@ -1,57 +1,35 @@
-//======================================================================
+// Checks the adaptive law: which way it adapts, its limits and its scale.
 //
-// @file       tb_adaptive_law.v
-// @brief      Testbench de la ley adaptiva de ganancias.
+// The bench exists for three concrete faults in the HDL Coder version, and
+// each has a test here so they cannot come back:
 //
-// @author     bengubkien
-// @date       2026-08-29
+//   1. It compared signed s against the tube instead of |s|, so a surface far
+//      out on the negative side drove the gain down instead of up. Covered by
+//      the symmetry test.
+//   2. The integrator increment truncated to zero, so lambda could never rise.
+//   3. The constants arrived in model units, 2^W_SHIFT larger than the control
+//      needs. Covered by instantiating both channels with their real
+//      parameters and checking lambda_0 lands on the fixed gains.
 //
-//======================================================================
+// Both channels get the same stimulus, so any difference between them comes
+// from the parameters and not from the input.
 
-//======================================================================
-// @module    tb_adaptive_law
-// @brief     Comprueba el sentido de la adaptación, los topes y la escala.
-//
-// @details
-// El banco existe por tres fallas concretas del módulo que generaba HDL
-// Coder, y cada una tiene su prueba acá para que no vuelvan:
-//
-// 1. Comparaba `s` con signo contra el tubo en vez de |s|, así que con la
-//    superficie lejos por el lado negativo la ganancia bajaba en vez de subir.
-//    Lo prueba "por el lado negativo tambien sube", que es la razón de que
-//    todas las pruebas se corran con s positivo y con s negativo.
-//
-// 2. El incremento del integrador se truncaba a cero, así que lambda no podía
-//    crecer nunca. Lo prueba "la ganancia se mueve", que compara contra el
-//    valor de arranque y no contra cero.
-//
-// 3. Las constantes venían en las unidades del modelo, que son 2^W_SHIFT veces
-//    más grandes que las que necesita el control. Se comprueba instanciando
-//    los dos canales con sus parámetros reales y verificando que lambda_0
-//    coincide con la ganancia fija que ya usa control_subsystem: 8100 para el
-//    convertidor 1 y 2656 para el 2, en En12. Si alguien reescala mal un
-//    canal, esa igualdad se rompe.
-//
-// Los dos convertidores se prueban en paralelo, con la misma superficie, para
-// que una diferencia entre ellos sea de los parámetros y no del estímulo.
-//
-//======================================================================
 `timescale 1ns / 1ps
 
 module tb_adaptive_law;
 
-  localparam CLK_PERIOD = 4000;  // 4 us, el ciclo del lazo
+  localparam CLK_PERIOD = 4000;  // 4 us, the loop period
 
   localparam real Q20 = 1048576.0;
   localparam real Q12 = 4096.0;
 
   //--------------------------------------------------------------------
-  // Constantes de los dos canales
+  // Constants for both channels
   //--------------------------------------------------------------------
-  // Salen del modelo de simulación (chart_45 y chart_37) divididas por el
-  // 2^W_SHIFT del canal, y multiplicadas por Ts para el paso del integrador.
-  // Convertidor 1 = supercapacitor = canal 2 del trabajo, W_SHIFT = 13.
-  // Convertidor 2 = batería        = canal 1 del trabajo, W_SHIFT = 18.
+  // From the simulation model (chart_45 and chart_37), divided by the
+  // the channel's 2^W_SHIFT, and multiplied by Ts for the integrator step.
+  // Converter 1 = supercapacitor  = thesis channel 2, W_SHIFT = 13.
+  // Converter 2 = battery         = thesis channel 1, W_SHIFT = 18.
   localparam signed [47:0] SC_L0   = 48'sd2123366400;
   localparam signed [47:0] SC_LMIN = 48'sd849346560 ;
   localparam signed [47:0] SC_LMAX = 48'sd67947724800;
@@ -68,26 +46,24 @@ module tb_adaptive_law;
   localparam signed [31:0] BT_EPS  = 32'sd104858    ;  // 0.1
   localparam signed [31:0] BT_ZETA = 32'sd10        ;
 
-  // Las ganancias fijas que ya usa control_subsystem en modo desacoplado.
-  // lambda_0 de cada canal tiene que dar exactamente esto.
+  // The fixed gains control_subsystem already uses in decoupled mode. Each
+  // channel's lambda_0 must land exactly on these.
   localparam signed [31:0] SC_FIXED = 32'sd8100;  // 0x1FA4
   localparam signed [31:0] BT_FIXED = 32'sd2656;  // 0x0A60
 
   reg                clk        = 1'b0;
   reg                reset      = 1'b1;
-  reg                clk_enable = 1'b1;
   reg  signed [31:0] s          = 32'sd0;
 
   wire signed [31:0] lam_sc, alp_sc, lam_bt, alp_bt;
-  wire               ce_sc, ce_bt;
 
   adaptive_law #(
       .LAMBDA_0(SC_L0), .LAMBDA_MIN(SC_LMIN), .LAMBDA_MAX(SC_LMAX),
       .STEP_OMEGA(SC_WSTP), .STEP_GAMMA(SC_GSTP),
       .EPSILON(SC_EPS), .ZETA(SC_ZETA)
   ) DUT_SC (
-      .clk(clk), .reset(reset), .clk_enable(clk_enable), .s(s),
-      .ce_out(ce_sc), .lambda(lam_sc), .alpha(alp_sc)
+      .clk(clk), .reset(reset), .s(s),
+      .lambda(lam_sc), .alpha(alp_sc)
   );
 
   adaptive_law #(
@@ -95,8 +71,8 @@ module tb_adaptive_law;
       .STEP_OMEGA(BT_WSTP), .STEP_GAMMA(BT_GSTP),
       .EPSILON(BT_EPS), .ZETA(BT_ZETA)
   ) DUT_BT (
-      .clk(clk), .reset(reset), .clk_enable(clk_enable), .s(s),
-      .ce_out(ce_bt), .lambda(lam_bt), .alpha(alp_bt)
+      .clk(clk), .reset(reset), .s(s),
+      .lambda(lam_bt), .alpha(alp_bt)
   );
 
   always #(CLK_PERIOD / 2) clk = ~clk;
@@ -122,7 +98,7 @@ module tb_adaptive_law;
 
   function signed [31:0] to_en20; input real x; begin to_en20 = $rtoi(x * Q20); end endfunction
 
-  // Mantiene s durante n ciclos y guarda cuánto se movió cada lambda.
+  // Hold s for n cycles and record how far each lambda moved.
   integer sc_before, sc_after, bt_before, bt_after;
   task hold;
     input real    value;
@@ -134,7 +110,7 @@ module tb_adaptive_law;
       sc_before = lam_sc; bt_before = lam_bt;
       repeat (n) @(negedge clk);
       sc_after = lam_sc; bt_after = lam_bt;
-      $display("    %0s (s = %0.4f): conv1 %0d -> %0d (%+0d)   conv2 %0d -> %0d (%+0d)",
+      $display("    %0s (s = %0.4f): conv1 %0d -> %0d (%0d)   conv2 %0d -> %0d (%0d)",
                label, value, sc_before, sc_after, sc_after - sc_before,
                bt_before, bt_after, bt_after - bt_before);
     end
@@ -142,119 +118,118 @@ module tb_adaptive_law;
 
   initial begin
     $display("========================================");
-    $display(" Ley adaptiva de ganancias");
+    $display(" Adaptive gain law");
     $display("========================================");
 
     //------------------------------------------------------------------
-    // 1. Arranque, y la escala
+    // 1. Startup, and the scale
     //------------------------------------------------------------------
-    // Se mira todavía en reset, antes de que la ley dé su primer paso.
+    // Read while still in reset, before the law takes its first step.
     reset = 1'b1;
     repeat (2) @(negedge clk);
 
-    $display("    en reset: conv1 lambda = %0d, conv2 lambda = %0d", lam_sc, lam_bt);
-    check("conv 1 arranca en la ganancia fija del modo desacoplado",
+    $display("    in reset: conv1 lambda = %0d, conv2 lambda = %0d", lam_sc, lam_bt);
+    check("conv 1 starts at the decoupled mode fixed gain",
           lam_sc == SC_FIXED);
-    check("conv 2 arranca en la ganancia fija del modo desacoplado",
+    check("conv 2 starts at the decoupled mode fixed gain",
           lam_bt == BT_FIXED);
-    check("conv 1: alpha es zeta por lambda", alp_sc == SC_ZETA * lam_sc);
-    check("conv 2: alpha es zeta por lambda", alp_bt == BT_ZETA * lam_bt);
+    check("conv 1: alpha is zeta times lambda", alp_sc == SC_ZETA * lam_sc);
+    check("conv 2: alpha is zeta times lambda", alp_bt == BT_ZETA * lam_bt);
 
     reset = 1'b0;
 
     //------------------------------------------------------------------
-    // 2. Fuera del tubo la ganancia sube, y se mueve de verdad
+    // 2. Outside the tube the gain rises, and it really moves
     //------------------------------------------------------------------
-    hold(1.0, 200, "fuera del tubo, positivo");
-    check("conv 1: la ganancia se mueve", sc_after != sc_before);
-    check("conv 2: la ganancia se mueve", bt_after != bt_before);
-    check("conv 1: fuera del tubo sube", sc_after > sc_before);
-    check("conv 2: fuera del tubo sube", bt_after > bt_before);
+    hold(1.0, 200, "outside the tube, positive");
+    check("conv 1: the gain moves", sc_after != sc_before);
+    check("conv 2: the gain moves", bt_after != bt_before);
+    check("conv 1: outside the tube it rises", sc_after > sc_before);
+    check("conv 2: outside the tube it rises", bt_after > bt_before);
 
     //------------------------------------------------------------------
-    // 3. Adentro del tubo baja
+    // 3. Inside the tube it falls
     //------------------------------------------------------------------
-    hold(0.0, 200, "adentro del tubo    ");
-    check("conv 1: dentro del tubo baja", sc_after < sc_before);
-    check("conv 2: dentro del tubo baja", bt_after < bt_before);
+    hold(0.0, 200, "inside the tube     ");
+    check("conv 1: inside the tube it falls", sc_after < sc_before);
+    check("conv 2: inside the tube it falls", bt_after < bt_before);
 
     //------------------------------------------------------------------
-    // 4. Simetría: la prueba que motivó todo
+    // 4. Symmetry: the test this bench was written for
     //------------------------------------------------------------------
-    // s = -1 está tan lejos del deslizamiento como s = +1. Comparando con
-    // signo en vez de |s|, este caso bajaba la ganancia.
-    hold(-1.0, 200, "fuera del tubo, NEGATIVO");
-    check("conv 1: por el lado negativo tambien sube", sc_after > sc_before);
-    check("conv 2: por el lado negativo tambien sube", bt_after > bt_before);
+    // s = -1 is as far off the sliding surface as s = +1. Compared with
+    // signed s instead of |s|, this case drove the gain down.
+    hold(-1.0, 200, "outside the tube, NEGATIVE");
+    check("conv 1: it rises on the negative side too", sc_after > sc_before);
+    check("conv 2: it rises on the negative side too", bt_after > bt_before);
 
     //------------------------------------------------------------------
-    // 5. El tubo está donde dice estar
+    // 5. The tube is where it says it is
     //------------------------------------------------------------------
-    // Los dos canales tienen tubos muy distintos: 0.0025 y 0.1. Con s = 0.01
-    // el convertidor 1 está afuera y el 2 adentro, así que sus ganancias
-    // tienen que moverse en sentidos opuestos. Es lo que distingue que cada
-    // canal use su propio epsilon de que los dos usen el mismo.
-    hold(0.01, 200, "entre los dos tubos ");
-    check("conv 1 (tubo 0.0025) ve 0.01 como afuera y sube", sc_after > sc_before);
-    check("conv 2 (tubo 0.1) ve 0.01 como adentro y baja",   bt_after < bt_before);
+    // The two channels have very different tubes, 0.0025 and 0.1. At s = 0.01
+    // converter 1 is outside and converter 2 inside, so their gains
+    // they must move in opposite directions. That is what distinguishes each
+    // channel using its own epsilon from both sharing one.
+    hold(0.01, 200, "between the two tubes");
+    check("conv 1 (tube 0.0025) sees 0.01 as outside and rises", sc_after > sc_before);
+    check("conv 2 (tube 0.1) sees 0.01 as inside and falls",   bt_after < bt_before);
 
     //------------------------------------------------------------------
     // 6. Piso
     //------------------------------------------------------------------
-    // Por debajo del piso la ley empuja hacia arriba con gamma, así que la
-    // ganancia no puede irse a cero y apagar el control sola.
-    $display("    (dejando caer las ganancias hasta el piso)");
+    // Below the floor the law pushes up with gamma, so the
+    // gain cannot fall to zero and switch the control off by itself.
+    $display("    (letting the gains fall to the floor)");
     s = to_en20(0.0);
     repeat (400000) @(negedge clk);
-    $display("    tras la caida: conv1 = %0d (piso %0d), conv2 = %0d (piso %0d)",
+    $display("    after the fall: conv1 = %0d (floor %0d), conv2 = %0d (floor %0d)",
              lam_sc, SC_LMIN >>> 18, lam_bt, BT_LMIN >>> 18);
-    // Se tolera un LSB por debajo, y no es una concesion: la ley del trabajo
-    // entra en la rama de gamma cuando lambda <= lambda_min, o sea que para
-    // activarla lambda tiene que bajar del piso. El paso con el que lo cruza
-    // vale 0.2 de un LSB de la salida en En30, pero el truncado al pasar a
-    // En12 lo muestra como un LSB entero. Son 0.0002 sobre un piso de 0.79.
-    // Exigir igualdad exacta seria exigir que la ley no pueda entrar en la
-    // rama que la sostiene.
-    check("conv 1 no cae mas de un LSB por debajo del piso",
+    // One LSB below is tolerated, and that is not a concession: the law
+    // enters the gamma branch when lambda <= lambda_min, so lambda has to dip
+    // below the floor to activate it. The step it crosses with is worth 0.2 of
+    // an output LSB in En30, but truncating to En12 shows it as a whole LSB.
+    // That is 0.0002 on a floor of 0.79. Demanding exact equality would demand
+    // that the law never enter the branch that holds it up.
+    check("conv 1 falls no more than one LSB below the floor",
           lam_sc >= (SC_LMIN >>> 18) - 1);
-    check("conv 2 no cae mas de un LSB por debajo del piso",
+    check("conv 2 falls no more than one LSB below the floor",
           lam_bt >= (BT_LMIN >>> 18) - 1);
-    check("y se queda ahi, no sigue cayendo",
+    check("and it stays there, it does not keep falling",
           lam_sc <= (SC_LMIN >>> 18) + 1 && lam_bt <= (BT_LMIN >>> 18) + 1);
 
     //------------------------------------------------------------------
     // 7. Techo
     //------------------------------------------------------------------
-    // No está en el trabajo. Existe porque una superficie que se queda afuera
-    // del tubo — una medición rota, una referencia imposible — haría crecer
-    // lambda sin límite, y una ganancia enorme satura el ciclo de trabajo de
+    // Not in the thesis. It exists because a surface stuck outside the tube
+    // (a broken measurement, an impossible reference) would grow lambda
+    // without bound, and a huge gain saturates the duty cycle
     // forma permanente.
-    $display("    (empujando las ganancias contra el techo)");
+    $display("    (pushing the gains against the ceiling)");
     s = to_en20(1.0);
     repeat (2000000) @(negedge clk);
-    $display("    tras la subida: conv1 = %0d (techo %0d), conv2 = %0d (techo %0d)",
+    $display("    after the rise: conv1 = %0d (ceiling %0d), conv2 = %0d (ceiling %0d)",
              lam_sc, SC_LMAX >>> 18, lam_bt, BT_LMAX >>> 18);
-    check("conv 1 no pasa del techo", lam_sc <= (SC_LMAX >>> 18));
-    check("conv 2 no pasa del techo", lam_bt <= (BT_LMAX >>> 18));
-    check("conv 1 llego efectivamente al techo", lam_sc == (SC_LMAX >>> 18));
-    check("alpha sigue a lambda en el techo", alp_sc == SC_ZETA * lam_sc);
+    check("conv 1 does not exceed the ceiling", lam_sc <= (SC_LMAX >>> 18));
+    check("conv 2 does not exceed the ceiling", lam_bt <= (BT_LMAX >>> 18));
+    check("conv 1 actually reached the ceiling", lam_sc == (SC_LMAX >>> 18));
+    check("alpha follows lambda at the ceiling", alp_sc == SC_ZETA * lam_sc);
 
     //------------------------------------------------------------------
-    // 8. El reset devuelve la ley a su punto de partida
+    // 8. Reset returns the law to its starting point
     //------------------------------------------------------------------
-    // El subsistema mantiene la ley en reset mientras está apagada, de modo
-    // que encenderla siempre arranca de lambda_0 y no de donde haya quedado la
+    // The subsystem holds the law in reset while it is off, so
+    // that switching it on always starts from lambda_0 and not from wherever
     // vez anterior.
     reset = 1'b1;
     @(negedge clk);
-    check("el reset devuelve conv 1 a lambda_0", lam_sc == SC_FIXED);
-    check("el reset devuelve conv 2 a lambda_0", lam_bt == BT_FIXED);
+    check("reset returns conv 1 to lambda_0", lam_sc == SC_FIXED);
+    check("reset returns conv 2 to lambda_0", lam_bt == BT_FIXED);
 
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" LEY ADAPTIVA: %0d/%0d APROBADOS", pass_count, total_tests);
-    if (fail_count > 0) $display(" *** %0d FALLIDOS ***", fail_count);
-    else $display(" TODOS LOS TESTS APROBADOS");
+    $display(" ADAPTIVE LAW: %0d/%0d PASSED", pass_count, total_tests);
+    if (fail_count > 0) $display(" *** %0d FAILED ***", fail_count);
+    else $display(" ALL TESTS PASSED");
     $display("========================================");
     $finish;
   end

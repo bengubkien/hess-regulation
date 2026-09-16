@@ -1,73 +1,39 @@
-//======================================================================
+// Super-twisting controller, a second-order sliding mode law:
 //
-// @file       stc.v
-// @brief      Implementación de un Controlador de Super-Twisting (STC)
-//             basado en Modos Deslizantes de Segundo Orden.
+//   u      = -lambda * |s|^0.5 * sign(s) + z
+//   dz/dt  = -alpha * sign(s)
 //
-// @author     bengubkien
-// @date       2026-03-28
+// Originally HDL Coder output. The pipeline and the integrator step have both
+// been reworked by hand, so regenerating from the model undoes them. The
+// square root is combinational (see sqrt.v), which is why nothing here holds
+// state except the integrator the algorithm asks for.
 //
-// @note       Este módulo fue generado automáticamente por HDL Coder y
-//             después se le sacaron la segmentación y el integrador. Los dos
-//             arreglos están comentados donde viven; el del integrador es el
-//             que decide si esto es un Super-Twisting o una ley proporcional.
-//
-//             Tenía 28 ciclos de latencia, que a 250 kHz son 112 us de
-//             retardo muerto dentro del lazo: la corriente del inductor se
-//             mueve más de 13 A antes de que el control vea su propia acción,
-//             y tb_stc_current no encontró ninguna ganancia utilizable en tres
-//             órdenes de magnitud. La raíz cuadrada pasó a ser combinacional
-//             (ver sqrt.v) y con eso desaparecieron las tres cadenas de 28
-//             registros de 32 bits que alineaban lambda, el signo y la salida
-//             del integrador con ella. Hoy la única memoria del módulo es el
-//             integrador, que es la que el algoritmo pide.
-//
-//======================================================================
-
-//======================================================================
-// @module    stc
-// @brief     Controlador Super-Twisting.
-//
-// @details
-// El algoritmo implementado sigue la estructura:
-//
-//   u = -λ * |s|^0.5 * sign(s) + z
-//   dz/dt = -α * sign(s)
-//
-// @port      clk         - Entrada, 1-bit,  Reloj del sistema.
-// @port      reset       - Entrada, 1-bit,  Reset síncrono activo en alto.
-// @port      clk_enable  - Entrada, 1-bit,  Habilitador de reloj.
-// @port      s           - Entrada, 32-bit, Superficie de deslizamiento (sfix32_En20).
-// @port      alpha       - Entrada, 32-bit, Ganancia integral (sfix32_En12).
-// @port      lambda      - Entrada, 32-bit, Ganancia proporcional (sfix32_En12).
-// @port      ce_out      - Salida,  1-bit,  Habilitador de salida.
-// @port      u           - Salida,  21-bit, Acción de control (sfix21_En20).
-//======================================================================
+//   clk     System clock.
+//   reset   Asynchronous, active high.
+//   s       Sliding surface, sfix32_En20.
+//   alpha   Integral gain, sfix32_En12.
+//   lambda  Proportional gain, sfix32_En12.
+//   u       Control action, sfix21_En20.
 
 `timescale 1 ns / 1 ns
 
 module stc
           (clk,
            reset,
-           clk_enable,
            s,
            alpha,
            lambda,
-           ce_out,
            u);
 
 
   input   clk;
   input   reset;
-  input   clk_enable;
   input   signed [31:0] s;  // sfix32_En20
   input   signed [31:0] alpha;  // sfix32_En12
   input   signed [31:0] lambda;  // sfix32_En12
-  output  ce_out;
   output  signed [20:0] u;  // sfix21_En20
 
 
-  wire enb;
   wire signed [32:0] Abs_y;  // sfix33_En20
   wire signed [32:0] Abs_cast;  // sfix33_En20
   wire signed [31:0] Abs_out1;  // sfix32_En20
@@ -90,10 +56,8 @@ module stc
   wire signed [20:0] Sum_out1;  // sfix21_En20
 
 
-  assign enb = clk_enable;
-
   //--------------------------------------------------------------------
-  // 1. Cálculo del término proporcional no-lineal: -λ * |s|^0.5 * sign(s)
+  // 1. Nonlinear proportional term: -lambda * |s|^0.5 * sign(s)
   //--------------------------------------------------------------------
 
   assign Abs_cast = {s[31], s};
@@ -116,32 +80,19 @@ module stc
   assign Product2_out1 = Product2_mul_temp[31:0];
 
   //--------------------------------------------------------------------
-  // 2. Cálculo del término integral: z = integral(-α * sign(s))
+  // 2. Integral term: z = integral(-alpha * sign(s))
   //--------------------------------------------------------------------
 
-  // El paso del integrador es alpha * Ts, escrito a mano.
+  // The integrator step is alpha * Ts, written by hand rather than taken from
+  // HDL Coder, whose constant was about 200000x too small and truncated the
+  // increment to zero for any alpha below 47.7. Without this the law is not a
+  // super-twisting at all but the proportional part alone, which cannot hold
+  // the equilibrium duty without a standing error.
   //
-  // Lo que había acá era la constante que dejó HDL Coder, 35'sh2BF2BA06F con
-  // la rebanada [92:61]. Esa cuenta multiplica los bits de alpha por 5.12e-9
-  // cuando un paso en En20 pide Ts * 2^8 = 1.024e-3: unas 200.000 veces menos.
-  // El incremento truncaba a cero para todo alpha por debajo de 47.719 — el
-  // registro 0x21 admite hasta 9.999 desde la interfaz — y del integrador no
-  // quedaba más que un trinquete de un LSB por ciclo con s < 0, que es el
-  // redondeo hacia abajo de un producto negativo y no una integración.
-  //
-  // O sea que lo que corría no era un Super-Twisting sino la ley proporcional
-  // u = -lambda*|s|^0.5*sign(s), que no puede sostener el ciclo de trabajo de
-  // equilibrio sin un error permanente de (d_eq/lambda)^2 — un ampere con
-  // lambda = 0.5 en el punto de 24 V a 48 V. Alpha no hacía nada, en ningún
-  // valor, y por eso el barrido de tb_stc_current tuvo que darle la
-  // prealimentación de 2048 para medir algo.
-  //
-  // El acumulador pasa de En20 a En32, en 48 bits. En En20 el paso de un alpha
-  // chico se perdía igual en el redondeo: alpha = 1 da 4,19 LSB por ciclo y
-  // alpha = 0,2 menos de uno, con lo que la ganancia efectiva no sería la
-  // escrita. Doce bits más de resolución los guardan y la salida sale por una
-  // rebanada.
-  localparam signed [34:0] TS_STEP = 35'sd1125899907;  // Ts * 2^20, en En28
+  // The accumulator is En32 in 48 bits, not En20: at En20 a small alpha still
+  // rounds away (alpha = 0.2 is less than one LSB per cycle), so the effective
+  // gain would not be the one written. The output takes a slice.
+  localparam signed [34:0] TS_STEP = 35'sd1125899907;  // Ts * 2^20, in En28
 
   assign Product1_out1 = Sign_out1 * alpha;
 
@@ -151,20 +102,16 @@ module stc
   assign Discrete_Time_Integrator_u_add = Discrete_Time_Integrator_x_reg
                                         + Discrete_Time_Integrator_step;
 
-  // Integrador con topes, simétricos y en unidades del ciclo de trabajo.
+  // Symmetric integrator limits, in duty cycle units. The control action
+  // saturates at +/-1.0 and the loop is open there; without a limit z keeps
+  // growing for as long as that lasts and has to unwind before the control
+  // responds again, which is ordinary integrator windup.
   //
-  // El tope que había miraba un solo lado y estaba puesto en el máximo del
-  // sfix32, o sea 2048 en unidades de una salida que satura en +/-1.0: no
-  // acotaba nada. Con el integrador andando eso importa. La acción de control
-  // satura en +/-1.0 y ahí el lazo queda abierto; sin tope, z sigue creciendo
-  // todo lo que dure la saturación y después hay que descargarlo antes de que
-  // el control vuelva a responder, que es el arrastre clásico del integrador.
-  //
-  // Dos veces el rango de la salida deja margen para que z sostenga el punto
-  // de operación y algo de corrección encima, y acota el descargue a algo del
-  // orden de 1/(alpha*Ts) ciclos.
-  localparam signed [47:0] Z_MAX =  48'sd8589934592;  // +2.0 en En32
-  localparam signed [47:0] Z_MIN = -48'sd8589934592;  // -2.0 en En32
+  // Twice the output range leaves room for z to hold the operating point with
+  // some correction on top, and bounds the unwind to about 1/(alpha*Ts)
+  // cycles.
+  localparam signed [47:0] Z_MAX =  48'sd8589934592;  // +2.0 in En32
+  localparam signed [47:0] Z_MIN = -48'sd8589934592;  // -2.0 in En32
 
   assign Discrete_Time_Integrator_u_sat =
       (Discrete_Time_Integrator_u_add > Z_MAX) ? Z_MAX :
@@ -177,31 +124,27 @@ module stc
         Discrete_Time_Integrator_x_reg <= 48'sd0;
       end
       else begin
-        if (enb) begin
-          Discrete_Time_Integrator_x_reg <= Discrete_Time_Integrator_u_sat;
-        end
+        Discrete_Time_Integrator_x_reg <= Discrete_Time_Integrator_u_sat;
       end
     end
 
-  // De En32 a En20 son doce bits menos. Con los topes de arriba el valor entra
-  // de sobra en los treinta y dos, así que la rebanada no puede recortar.
+  // En32 to En20 is twelve bits less. With the limits above the value fits in
+  // 32 bits comfortably, so the slice cannot clip.
   assign Discrete_Time_Integrator_z = Discrete_Time_Integrator_x_reg[43:12];
 
   //--------------------------------------------------------------------
-  // 3. Suma final y saturación de salida
+  // 3. Final sum and output saturation
   //--------------------------------------------------------------------
 
   assign Sum_add_cast = {Product2_out1[31], Product2_out1};
   assign Sum_add_cast_1 = {Discrete_Time_Integrator_z[31], Discrete_Time_Integrator_z};
   assign Sum_add_temp = - ($signed(Sum_add_cast) + $signed(Sum_add_cast_1));
   
-  // Saturación a +/- 1.0 (sfix21_En20)
+  // Saturate to +/-1.0 (sfix21_En20)
   assign Sum_out1 = ((Sum_add_temp[32] == 1'b0) && (Sum_add_temp[31:20] != 12'b000000000000) ? 21'sb011111111111111111111 :
               ((Sum_add_temp[32] == 1'b1) && (Sum_add_temp[31:20] != 12'b111111111111) ? 21'sb100000000000000000000 :
               $signed(Sum_add_temp[20:0])));
 
   assign u = Sum_out1;
-
-  assign ce_out = clk_enable;
 
 endmodule

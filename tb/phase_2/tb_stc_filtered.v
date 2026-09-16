@@ -13,7 +13,7 @@ module tb_stc_filtered;
   reg signed [31:0] lambda, alpha;
   iir_filter f(clk, reset, raw, filtered);
   s_current surface(filtered, 32'sd524288, s);
-  stc controller(clk, reset, 1'b1, s, alpha, lambda, , u);
+  stc controller(clk, reset, s, alpha, lambda, u);
   duty_cycle_calculator dc(12'd0, u, duty_next);
   real current = 0.0, inductance, lam, alph;
   real total, squares, lo, hi, mean;

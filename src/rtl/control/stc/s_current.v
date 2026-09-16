@@ -1,47 +1,18 @@
-//======================================================================
+// Pure current sliding surface, s = i - i_ref, with no cross coupling.
 //
-// @file       s_current.v
-// @brief      Superficie de deslizamiento de corriente pura, sin acoplamiento
-//             cruzado.
+// This is what each converter starts on: the loop follows a current reference
+// and nothing else. s_bat and s_sc add a term from the other state variable.
 //
-// @author     bengubkien
-// @date       2026-08-27
+// It exists as its own module rather than as a zeroed term in the other two
+// because zeroing does not work for s_sc: there the current is the secondary
+// term and enters multiplied by k_2 = 0.05, so dropping the voltage term would
+// leave a surface twenty times smaller and an effective loop gain to match.
+// The pure current version needs k_2 = 1, which is a different expression.
 //
-//======================================================================
-
-//======================================================================
-// @module    s_current
-// @brief     Calcula s = i - i_ref para el control STC.
+// Combinational, sfix32_En20 with saturating subtract.
 //
-// @details
-// Es la superficie con la que se pone en marcha cada convertidor por
-// separado: el lazo sigue una referencia de corriente y nada más. Las
-// superficies cruzadas de s_bat y s_sc agregan a esto un término de la otra
-// variable de estado, y son el paso siguiente, no el primero.
-//
-// Por qué existe como módulo aparte en vez de anular un término de los otros
-// dos:
-//
-//   - En s_bat alcanzaría con poner k_1 = 0, porque el error de corriente ya
-//     entra con ganancia unitaria.
-//   - En s_sc no. Ahí la corriente es el término secundario y entra
-//     multiplicada por k_2 = 0.05, así que anular el término de tensión
-//     dejaría una superficie veinte veces más chica y con ella el lazo
-//     cerraría con una ganancia efectiva veinte veces menor. La versión de
-//     corriente pura necesita k_2 = 1, que ya no es la misma expresión.
-//
-// Dejar s_bat y s_sc intactos también deja intactos sus bancos de prueba, que
-// verifican las superficies del trabajo publicado.
-//
-// Aritmética sfix32_En20 con saturación, igual que el término equivalente de
-// s_bat: una diferencia de dos números de 32 bits no entra en 32 bits, y
-// saturar es preferible a envolver, que le cambiaría el signo a la superficie
-// justo cuando el error es más grande.
-//
-// @port      i      - Entrada, 32-bit (sfix32_En20), Corriente medida.
-// @port      i_ref  - Entrada, 32-bit (sfix32_En20), Referencia de corriente.
-// @port      s      - Salida , 32-bit (sfix32_En20), Superficie calculada.
-//======================================================================
+//   i, i_ref  Measured current and its reference.
+//   s         The surface.
 
 `timescale 1 ns / 1 ns
 

@@ -1,36 +1,19 @@
-//======================================================================
+// Checks the divider: quotient, sign, rounding toward zero and saturation.
 //
-// @file       tb_divider.v
-// @brief      Testbench del divisor en punto fijo.
+// Fixed vectors first, then a random sweep against a reference computed in the
+// testbench.
 //
-// @author     bengubkien
-// @date       2026-08-27
-//
-//======================================================================
+// Division truncates toward zero, which is what restoring division on
+// magnitudes does: it divides the absolute values and applies the sign
+// afterwards.
 
-//======================================================================
-// @module    tb_divider
-// @brief     Verifica cociente, signo, redondeo hacia cero y saturación.
-//
-// @details
-// Casos dirigidos primero (los que tienen una respuesta que se puede escribir
-// a mano) y después un barrido aleatorio contra el resultado calculado con
-// enteros de 64 bits del propio banco. El barrido es el que encuentra los
-// errores de un bit en los extremos del rango, que los casos dirigidos no
-// tocan.
-//
-// La división trunca hacia cero, que es lo que hace el algoritmo con
-// restauración sobre magnitudes: se divide en valor absoluto y se le pone el
-// signo al final.
-//
-//======================================================================
 `timescale 1ns / 1ps
 
 module tb_divider;
 
   localparam integer WIDTH = 32;
   localparam integer FRAC  = 20;
-  localparam signed [63:0] ONE = 64'sd1048576;  // 1.0 en En20
+  localparam signed [63:0] ONE = 64'sd1048576;  // 1.0 in En20
 
   reg  signed [WIDTH-1:0] num;
   reg  signed [WIDTH-1:0] den;
@@ -57,12 +40,12 @@ module tb_divider;
         $display("[PASS] %0s", name);
       end else begin
         fail_count = fail_count + 1;
-        $display("[FAIL] %0s  (obtenido %0d, esperado %0d)", name, got, want);
+        $display("[FAIL] %0s  (got %0d, expected %0d)", name, got, want);
       end
     end
   endtask
 
-  // Cociente de referencia: truncado hacia cero, igual que el DUT.
+  // Reference quotient: truncated toward zero, like the DUT.
   function signed [63:0] expected;
     input signed [63:0] n;
     input signed [63:0] d;
@@ -70,7 +53,7 @@ module tb_divider;
     reg               neg;
     begin
       if (d == 64'sd0) begin
-        expected = 64'sd0;  // no se usa: el banco no prueba den = 0
+        expected = 64'sd0;  // unused: the bench does not test den = 0
       end else begin
         neg = (n < 0) ^ (d < 0);
         nm  = (n < 0) ? -n : n;
@@ -87,7 +70,7 @@ module tb_divider;
 
   initial begin
     $display("========================================");
-    $display(" Divisor en punto fijo");
+    $display(" Fixed-point divider");
     $display("========================================");
 
     // --- Casos dirigidos -------------------------------------------
@@ -104,35 +87,35 @@ module tb_divider;
     check("6 / -3 = -2", quot, -(2 * ONE));
 
     num = -(6 * ONE); den = -(3 * ONE); #1;
-    check("-6 / -3 = 2 (los dos signos se cancelan)", quot, 2 * ONE);
+    check("-6 / -3 = 2 (the signs cancel)", quot, 2 * ONE);
 
     num = 0;  den = 5 * ONE;  #1;
     check("0 / 5 = 0", quot, 64'sd0);
 
-    // El caso del desacoplamiento: L*w/v_bus con numeros reales.
+    // The decoupling case: L*w/v_bus with real numbers.
     // 200e-6 * 240000 = 48.0 ; 48 / 48 = 1.0
     num = 48 * ONE; den = 48 * ONE; #1;
-    check("48 / 48 = 1 (el punto de operacion del canal 1)", quot, ONE);
+    check("48 / 48 = 1 (the channel 1 operating point)", quot, ONE);
 
-    // --- Saturación -------------------------------------------------
-    // Denominador chiquito: el cociente no entra en 32 bits y satura.
+    // --- Saturation ---------------------------------------------------
+    // Tiny denominator: the quotient does not fit in 32 bits and saturates.
     num = 1000 * ONE; den = 1; #1;
-    check("un denominador diminuto satura en vez de envolver",
+    check("a tiny denominator saturates instead of wrapping",
           quot, 64'sd2147483647);
 
     num = -(1000 * ONE); den = 1; #1;
-    check("y satura con el signo correcto", quot, -64'sd2147483647);
+    check("and saturates with the right sign", quot, -64'sd2147483647);
 
     // --- Barrido aleatorio ------------------------------------------
     for (k = 0; k < 3000; k = k + 1) begin
       n64 = $signed({$random} % 32'sd200000000) - 64'sd100000000;
       d64 = $signed({$random} % 32'sd20000000)  - 64'sd10000000;
-      if (d64 == 0) d64 = 64'sd1048576;   // el banco no prueba den = 0
+      if (d64 == 0) d64 = 64'sd1048576;   // the bench does not test den = 0
       num = n64[WIDTH-1:0];
       den = d64[WIDTH-1:0];
       #1;
-      // Verilog-2005 no deja seleccionar bits del resultado de una funcion,
-      // asi que el valor esperado pasa por una variable.
+      // Verilog-2005 does not allow bit-selecting a function result, so the
+      // expected value goes through a variable.
       exp64 = expected($signed(num), $signed(den));
       total_tests = total_tests + 1;
       if ($signed(quot) === exp64[WIDTH-1:0]) begin
@@ -140,17 +123,17 @@ module tb_divider;
       end else begin
         fail_count = fail_count + 1;
         if (fail_count < 10)
-          $display("[FAIL] barrido k=%0d: %0d / %0d = %0d, esperado %0d",
+          $display("[FAIL] sweep k=%0d: %0d / %0d = %0d, expected %0d",
                    k, num, den, quot, exp64);
       end
     end
-    $display("[INFO] barrido aleatorio de 3000 casos terminado");
+    $display("[INFO] random sweep of 3000 cases finished");
 
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" divider: %0d/%0d APROBADOS", pass_count, total_tests);
-    if (fail_count == 0) $display(" TODOS LOS TESTS APROBADOS");
-    else                 $display(" %0d TESTS FALLIDOS", fail_count);
+    $display(" Divider: %0d/%0d PASSED", pass_count, total_tests);
+    if (fail_count == 0) $display(" ALL TESTS PASSED");
+    else                 $display(" %0d TESTS FAILED", fail_count);
     $display("========================================");
     $stop;
   end

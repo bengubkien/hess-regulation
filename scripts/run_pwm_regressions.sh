@@ -9,12 +9,12 @@ for bench in tb_pwm_generator tb_pwm_updates tb_pwm_subsystem; do
     phase=phase_1
     if [[ "$bench" == tb_pwm_subsystem ]]; then phase=phase_3; fi
     iverilog -g2012 -s "$bench" -o "$scratch/$bench.vvp" "${pwm[@]}" "tb/$phase/$bench.v"
-    # -N treats an unexpected $stop as an error. The legacy bench ends at
-    # $stop even on success, so use -n for it and verify its test summary.
+    # -N treats an unexpected $stop as an error. These benches end at $stop
+    # even on success, so use -n and check the summary line instead.
     if [[ "$bench" == tb_pwm_generator ]]; then
         vvp -n "$scratch/$bench.vvp" > "$scratch/legacy.log"
         cat "$scratch/legacy.log"
-        grep -q '7/7 APROBADOS' "$scratch/legacy.log"
+        grep -q '7/7 PASSED' "$scratch/legacy.log"
         if grep -q '\[FAIL\]' "$scratch/legacy.log"; then exit 1; fi
     else
         vvp -N "$scratch/$bench.vvp"
@@ -30,7 +30,7 @@ for bench in tb_telemetry_cdc tb_communication_subsystem; do
     if [[ "$bench" == tb_communication_subsystem ]]; then
         vvp -n "$scratch/$bench.vvp" > "$scratch/communication.log"
         cat "$scratch/communication.log"
-        grep -q 'TODOS LOS TESTS APROBADOS' "$scratch/communication.log"
+        grep -q 'ALL TESTS PASSED' "$scratch/communication.log"
         if grep -q '\[FAIL\]' "$scratch/communication.log"; then exit 1; fi
     else
         vvp -N "$scratch/$bench.vvp"

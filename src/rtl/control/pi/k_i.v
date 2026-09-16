@@ -1,46 +1,14 @@
-//======================================================================
+// Integral gain for gain scheduling, computed from the inductor current.
 //
-// @file       gs_k_i.v
-// @brief      Calcula la ganancia integral (Ki) dinámicamente como una
-//             función de la corriente del inductor.
+//   Ki = C1 * i^2 + C2 * |i| + C3
 //
-// @author     
-// @date       2024-05-21
+// The scheduling variable is the inductor current. C1, C2 and C3 were computed
+// in the Simulink model and appear here as the magic constants.
 //
-// @note       Este módulo es puramente combinacional e implementa una función
-//             polinómica para la planificación de ganancias.
+// Combinational. Originally generated from Simulink.
 //
-//======================================================================
-
-
-//======================================================================
-// @module    Ki
-// @brief     Calculador de ganancia integral (Ki) para Gain Scheduling.
-//
-// @details
-// Este módulo forma parte de un sistema de Planificación de Ganancias (Gain
-// Scheduling). Su función es calcular un valor para la ganancia integral
-// `Ki` que se adapta dinámicamente al punto de operación del sistema.
-//
-// La entrada `inductor_current` (la corriente del inductor) actúa como la variable de
-// planificación. El módulo implementa una función polinómica de segundo orden
-// para calcular la ganancia `Ki` correspondiente:
-//
-//   Ki = C1 * (inductor_current)^2 + C2 * |inductor_current| + C3
-//
-// Donde C1, C2 y C3 son constantes precalculadas en el modelo de MATLAB/Simulink
-// y están representadas por las constantes "mágicas" en el código.
-//
-// - `Gain_out1` representa el término cuadrático (C1 * inductor_current^2).
-// - `Gain1_out1` representa el término lineal (C2 * |inductor_current|).
-// - `Constant_out1` representa el término independiente (C3).
-//
-// El módulo es puramente combinacional, por lo que la salida `integral_gain` se
-// actualiza instantáneamente con cualquier cambio en la entrada.
-//
-// @port      inductor_current - Entrada, 32-bit, Variable de planificación (corriente del inductor) en formato sfix32_En20.
-// @port      integral_gain    - Salida,  32-bit, Ganancia integral Ki calculada, en formato sfix32_En20.
-//======================================================================
+//   inductor_current  Scheduling variable, sfix32_En20.
+//   integral_gain  Computed gain, sfix32_En20.
 
 `timescale 1 ns / 1 ns
 
@@ -49,79 +17,77 @@ module integral_gain (
     integral_gain
 );
 
-  // Puertos de entrada
+  // Inputs
   input signed [31:0] inductor_current;
 
-  //Puertos de salida
+  // Outputs
   output signed [31:0] integral_gain;  // sfix32_En20
 
   //------------------------------------------------------------------
-  // Señales internas (términos del polinomio)
+  // Internal signals: the polynomial terms
   //------------------------------------------------------------------
-  // Término cuadrático: C1 * inductor_current^2 
+  // Quadratic term: C1 * i^2
   wire signed [63:0] multiplier_mul_temp;  // inductor_current * inductor_current
-  wire signed [31:0] Exp_out1;  // (inductor_current)^2, saturado y ajustado en formato
+  wire signed [31:0] Exp_out1;  // i^2, saturated and reformatted
   wire signed [63:0] Gain_mul_temp;  // C1 * (inductor_current)^2
-  wire signed [31:0] Gain_out1;  // Término cuadrático final
+  wire signed [31:0] Gain_out1;  // final quadratic term
 
-  // Término lineal: C2 * |inductor_current|
-  wire signed [32:0] Abs_y;  // Valor absoluto de inductor_current
+  // Linear term: C2 * |i|
+  wire signed [32:0] Abs_y;  // |i|
   wire signed [32:0] Abs_cast;
   wire signed [31:0] Abs_out1;
   wire signed [63:0] Gain1_mul_temp;  // C2 * |inductor_current|
-  wire signed [31:0] Gain1_out1;  // Término lineal final
+  wire signed [31:0] Gain1_out1;  // final linear term
 
-  // Término constante y suma final
-  wire signed [31:0] Sum1_stage2_add_temp;  // Suma de términos cuadrático y lineal
+  // Constant term and final sum
+  wire signed [31:0] Sum1_stage2_add_temp;  // quadratic + linear
   wire signed [32:0] Sum1_op_stage1;
-  wire signed [31:0] Constant_out1;  // Constante C3
+  wire signed [31:0] Constant_out1;  // constant C3
   wire signed [31:0] Sum1_stage3_add_cast;
-  wire signed [31:0] Sum1_out1;  // Resultado final: C1*x^2 + C2*|x| + C3
+  wire signed [31:0] Sum1_out1;  // result: C1*x^2 + C2*|x| + C3
 
   //------------------------------------------------------------------
-  // Lógica del cálculo polinómico
+  // Polynomial evaluation
   //------------------------------------------------------------------
 
-  // 1. Cálculo del término cuadrático: C1 * (inductor_current)^2
+  // 1. Quadratic term: C1 * i^2
 
   assign multiplier_mul_temp = inductor_current * inductor_current;
 
-  // Saturación y ajuste de formato de (inductor_current)^2
+  // Saturate and reformat i^2
   assign Exp_out1 = ((multiplier_mul_temp[63] == 1'b0) && (multiplier_mul_temp[62:51] != 12'b000000000000) ? 32'sb01111111111111111111111111111111 :
               ((multiplier_mul_temp[63] == 1'b1) && (multiplier_mul_temp[62:51] != 12'b111111111111) ? 32'sb10000000000000000000000000000000 :
               $signed(
       multiplier_mul_temp[51:20]
   )));
 
-  // Multiplicación por la constante C1 (0x68068068)
+  // Multiply by C1
   assign Gain_mul_temp = 32'sb01010001010001010001010001010001 * Exp_out1;
 
-  // Ajuste de formato del término cuadrático  
+  // Reformat the quadratic term
   assign Gain_out1 = Gain_mul_temp[62:31];
 
-  // 2. Cálculo del término lineal: C2 * |inductor_current|
-  // Calcula el valor absoluto de la entrada
+  // 2. Linear term: C2 * |i|
   assign Abs_cast = {inductor_current[31], inductor_current};
   assign Abs_y = (inductor_current < 32'sb00000000000000000000000000000000 ?  - (Abs_cast) :
               {inductor_current[31], inductor_current});
   assign Abs_out1 = Abs_y[31:0];
 
-  // Multiplicación por la constante C2 (0xA2DD6109)
+  // Multiply by C2
   assign Gain1_mul_temp = 32'sb01110011110011110011110011110100 * Abs_out1;
 
-  // Ajuste de formato del término lineal
+  // Reformat the linear term
   assign Gain1_out1 = Gain1_mul_temp[61:30];
 
-  // 3. Suma de los términos y adición de la constante C3
+  // 3. Sum the terms and add C3
   assign Sum1_stage2_add_temp = Gain_out1 + Gain1_out1;  // (C1*x^2) + (C2*|x|)
   assign Sum1_op_stage1 = {Sum1_stage2_add_temp[31], Sum1_stage2_add_temp};
 
-  // Constante C3 (0x002A994F)
+  // constant C3 (0x002A994F)
   assign Constant_out1 = 32'sb00001011001000010101111100010110;
   assign Sum1_stage3_add_cast = Sum1_op_stage1[31:0];
-  assign Sum1_out1 = Sum1_stage3_add_cast + Constant_out1;  // Resultado final
+  assign Sum1_out1 = Sum1_stage3_add_cast + Constant_out1;  // result
 
-  // 4. Asignación a la salida
   assign integral_gain = Sum1_out1;
 
 endmodule

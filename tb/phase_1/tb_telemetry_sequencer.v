@@ -1,38 +1,12 @@
-//======================================================================
-//
-// @file       tb_telemetry_sequencer.v
-// @brief      Banco de pruebas del secuenciador de telemetría.
-//
-//======================================================================
-//
-// Lo que se comprueba, en orden de importancia:
-//
-//   1. **La fila es una foto.** Se arranca una fila, se cambian las trece
-//      entradas mientras todavía está saliendo, y se verifica que los paquetes
-//      que faltan siguen llevando los valores viejos. Es la propiedad que hace
-//      que una fila del CSV sea un instante del convertidor y no una mezcla de
-//      instantes separados por medio milisegundo.
-//
-//   2. **El período lo fija la placa.** La distancia entre dos filas es
-//      exactamente el divisor que publica el plan, medida en ciclos del lazo.
-//      Es lo que le permite al anfitrión reconstruir t[n] = n*Ts sin ningún
-//      sello de tiempo en el cable.
-//
-//   3. **Las claves ordenan la fila.** Los paquetes salen con las claves 0,
-//      1, 2 y 3 en orden, con el largo que dice el plan y con las palabras
-//      en el orden canónico.
-//
-//   4. **Las filas perdidas se cuentan.** Si el transmisor se atrasa, la fila
-//      nueva se descarta y el contador sube. Sin ese contador, una fila
-//      perdida correría el eje temporal en silencio.
-//
-//======================================================================
+// Checks the telemetry sequencer: that a row is frozen on one edge, handed out
+// as successive packets, and that a tick arriving while the previous row is
+// still going out is counted as a drop rather than queued.
 
 `timescale 1ns / 1ps
 
 module tb_telemetry_sequencer;
 
-  // Reloj del lazo: 250 kHz.
+  // Loop clock: 250 kHz.
   parameter CLK_PERIOD = 4000;
 
   localparam integer SIG_S_1   =  0;
@@ -107,25 +81,25 @@ module tb_telemetry_sequencer;
       total_tests = total_tests + 1;
       if (condition) begin
         pass_count = pass_count + 1;
-        $display("[APROBADO] %0s", name);
+        $display("[PASS] %0s", name);
       end else begin
         fail_count = fail_count + 1;
-        $display("[FALLIDO] %0s", name);
+        $display("[FAIL] %0s", name);
       end
     end
   endtask
 
-  // Lo último que ofreció el secuenciador, capturado antes de acusarlo.
+  // The last thing the sequencer offered, captured before acknowledging it.
   reg [95:0] got_packet;
   reg [ 7:0] got_len;
 
   integer t_first, t_second, cycles;
   integer guard;
 
-  // Todo el banco mira y maneja las señales en el flanco de bajada, lejos del
-  // de subida que usa el DUT. Sobre el flanco activo, leer `chunk_packet` da
-  // el valor de antes de la carga de `row_q` y soltar `take` ahí lo puede
-  // hacer ver dos veces: el mismo pulso avanzaría dos paquetes.
+  // The bench reads and drives everything on the falling edge, away from the
+  // rising edge the DUT uses. On the active edge, reading chunk_packet gives
+  // the value from before row_q loads, and releasing take there can make it
+  // be seen twice: one pulse would advance two packets.
   task wait_chunk;
     begin
       guard = 0;
@@ -136,21 +110,21 @@ module tb_telemetry_sequencer;
     end
   endtask
 
-  // Espera a que haya un paquete, lo copia y lo acusa con un pulso de un
-  // ciclo, que es lo que hace el empaquetador real.
+  // Wait for a packet, copy it, and acknowledge with a one-cycle pulse, which
+  // is what the real packer does.
   task grab_chunk;
     begin
       wait_chunk();
       got_packet = chunk_packet;
       got_len    = chunk_len;
       take = 1'b1;
-      @(posedge clk);   // el DUT muestrea el acuse exactamente acá
+      @(posedge clk);   // the DUT samples the acknowledgement exactly here
       @(negedge clk);
       take = 1'b0;
     end
   endtask
 
-  // Los valores "viejos": los que tiene que llevar la foto.
+  // The "old" values: the ones the snapshot must carry.
   task load_old_values;
     begin
       s_1      = 32'h11111111;
@@ -169,8 +143,7 @@ module tb_telemetry_sequencer;
     end
   endtask
 
-  // Todo distinto, para que cualquier fuga de un valor nuevo a la fila vieja
-  // se vea.
+  // All different, so any leak of a new value into the old row shows up.
   task load_new_values;
     begin
       s_1      = 32'h99999999;
@@ -192,7 +165,7 @@ module tb_telemetry_sequencer;
   //--------------------------------------------------------------------
   initial begin
     $display("========================================");
-    $display(" Fase 1.11: Secuenciador de telemetria");
+    $display(" Phase 1.11: Telemetry sequencer");
     $display("========================================");
 
     reset_n = 1'b0;
@@ -204,61 +177,61 @@ module tb_telemetry_sequencer;
     reset_n = 1'b1;
     repeat (2) @(posedge clk);
 
-    check("parado, no ofrece nada",        chunk_valid == 1'b0);
-    check("parado, no cuenta perdidas",    drops == 16'd0);
-    check("las trece senales dan div 194", div == 8'd194);
+    check("stopped, it offers nothing",        chunk_valid == 1'b0);
+    check("stopped, it counts no drops",    drops == 16'd0);
+    check("all thirteen signals give div 194", div == 8'd194);
 
     //------------------------------------------------------------------
-    // Test 1: la fila es una foto
+    // Test 1: the row is a snapshot
     //------------------------------------------------------------------
-    $display("  Congelado de la fila...");
+    $display("  Freezing the row...");
     enable = 1'b1;
 
-    // Primer paquete de la primera fila.
+    // First packet of the first row.
     grab_chunk();
-    check("paquete 0: clave 0, cinco palabras", got_packet[95:80] == 16'hFF0A);
-    check("paquete 0: doce bytes",               got_len == 8'd12);
-    check("paquete 0: s_1, s_2, i_sc en orden canonico",
+    check("packet 0: key 0, five words", got_packet[95:80] == 16'hFF0A);
+    check("packet 0: twelve bytes",               got_len == 8'd12);
+    check("packet 0: s_1, s_2, i_sc in canonical order",
           got_packet[79:0] == {32'h11111111, 32'h22222222, 16'h0AAA});
 
-    // Acá está el punto: las entradas cambian con la fila a medio salir.
+    // This is the point: the inputs change with the row half sent.
     load_new_values();
 
     grab_chunk();
-    check("paquete 1: clave 1, cinco palabras", got_packet[95:80] == 16'hFF1A);
-    check("paquete 1: alpha_1, lambda_1, i_bat de la foto vieja",
+    check("packet 1: key 1, five words", got_packet[95:80] == 16'hFF1A);
+    check("packet 1: alpha_1, lambda_1, i_bat from the old snapshot",
           got_packet[79:0] == {32'h33333333, 32'h44444444, 16'h0BBB});
 
     grab_chunk();
-    check("paquete 2: clave 2, cinco palabras", got_packet[95:80] == 16'hFF2A);
-    check("paquete 2: alpha_2, lambda_2, v_bus de la foto vieja",
+    check("packet 2: key 2, five words", got_packet[95:80] == 16'hFF2A);
+    check("packet 2: alpha_2, lambda_2, v_bus from the old snapshot",
           got_packet[79:0] == {32'h55555555, 32'h66666666, 16'h0CCC});
 
     grab_chunk();
-    check("paquete 3: clave 3, cuatro palabras", got_packet[95:80] == 16'hFF38);
-    check("paquete 3: diez bytes",                got_len == 8'd10);
-    check("paquete 3: v_sc, v_bat, d_1, d_2 de la foto vieja",
+    check("packet 3: key 3, four words", got_packet[95:80] == 16'hFF38);
+    check("packet 3: ten bytes",                got_len == 8'd10);
+    check("packet 3: v_sc, v_bat, d_1, d_2 from the old snapshot",
           got_packet[79:16] == {16'h0DDD, 16'h0EEE, 16'h0123, 16'h0456});
 
-    check("terminada la fila, no ofrece mas", chunk_valid == 1'b0);
+    check("once the row is done it offers no more", chunk_valid == 1'b0);
 
     //------------------------------------------------------------------
-    // Test 2: la fila siguiente sí trae los valores nuevos
+    // Test 2: the next row does carry the new values
     //------------------------------------------------------------------
-    // La foto vieja no puede quedar pegada: lo que se congela en el tic
-    // siguiente es lo que hay en ese momento.
+    // The old snapshot must not stick: what freezes on the next tick is
+    // whatever is there at that moment.
     grab_chunk();
-    check("la fila siguiente trae los valores nuevos",
+    check("the next row carries the new values",
           got_packet[79:0] == {32'h99999999, 32'h88888888, 16'h0777});
-    // El resto de esta fila se descarta para dejar el secuenciador libre.
+    // The rest of this row is discarded to free the sequencer.
     grab_chunk(); grab_chunk(); grab_chunk();
 
     //------------------------------------------------------------------
-    // Test 3: el período es el divisor
+    // Test 3: the period is the divider
     //------------------------------------------------------------------
-    $display("  Periodo de muestreo...");
-    // Se mide de arranque de fila a arranque de fila, acusando enseguida para
-    // que el transmisor nunca sea el que limita.
+    $display("  Sampling period...");
+    // Measured from row start to row start, acknowledging immediately so the
+    // transmitter is never the limit.
     wait_chunk();
     t_first = $time / CLK_PERIOD;
     grab_chunk(); grab_chunk(); grab_chunk(); grab_chunk();
@@ -266,89 +239,89 @@ module tb_telemetry_sequencer;
     wait_chunk();
     t_second = $time / CLK_PERIOD;
     cycles = t_second - t_first;
-    check("dos filas separadas por el divisor exacto", cycles == 194);
-    $display("  (medido: %0d ciclos del lazo, divisor %0d)", cycles, div);
+    check("two rows exactly one divider apart", cycles == 194);
+    $display("  (measured: %0d loop cycles, divider %0d)", cycles, div);
     grab_chunk(); grab_chunk(); grab_chunk(); grab_chunk();
 
-    check("sin atrasos no se pierde ninguna fila", drops == 16'd0);
+    check("with no lateness no row is dropped", drops == 16'd0);
 
     //------------------------------------------------------------------
     // Test 4: filas perdidas
     //------------------------------------------------------------------
-    // El consumidor deja de acusar. Cada tic que encuentra la fila anterior
-    // sin terminar tiene que contarse.
-    $display("  Filas perdidas por atraso...");
+    // The consumer stops acknowledging. Every tick that finds the previous
+    // row unfinished must be counted.
+    $display("  Rows dropped through lateness...");
     repeat (194*4) @(posedge clk);
-    check("un consumidor atascado hace subir el contador", drops >= 16'd3);
-    $display("  (contador: %0d)", drops);
+    check("a stalled consumer makes the counter rise", drops >= 16'd3);
+    $display("  (counter: %0d)", drops);
 
-    // Y el enlace se recupera: acusada la fila que quedó a medias, la
+    // And the link recovers: once the half-finished row is acknowledged, the
     // siguiente arranca normalmente.
     grab_chunk(); grab_chunk(); grab_chunk(); grab_chunk();
     wait_chunk();
-    check("despues del atasco vuelve a arrancar una fila", chunk_valid == 1'b1);
+    check("after the stall a new row starts again", chunk_valid == 1'b1);
     grab_chunk(); grab_chunk(); grab_chunk(); grab_chunk();
 
     //------------------------------------------------------------------
-    // Test 5: el contador sobrevive a la parada y se limpia al arrancar
+    // Test 5: the counter survives the stop and clears on start
     //------------------------------------------------------------------
-    // El anfitrión lee el contador DESPUÉS de escribir STREAM=0, así que
-    // limpiarlo al parar hacía que leyera cero siempre -- justo el caso que el
-    // contador existe para delatar. Se limpia al arrancar la corrida
-    // siguiente, que es lo que evita sumar dos experimentos distintos.
+    // The host reads the counter AFTER writing STREAM=0, so clearing it on
+    // stop made it read zero every time, which is exactly the case the
+    // counter exists to catch. It clears when the next run starts, which is
+    // what stops two different experiments being added together.
     enable = 1'b0;
     repeat (4) @(posedge clk);
-    check("parar conserva el contador para que el anfitrion lo lea",
+    check("stopping keeps the counter so the host can read it",
           drops >= 16'd3);
-    check("parado, no ofrece nada", chunk_valid == 1'b0);
+    check("stopped, it offers nothing", chunk_valid == 1'b0);
 
-    // Y la corrida siguiente empieza de cero.
+    // And the next run starts from zero.
     enable = 1'b1;
     repeat (4) @(posedge clk);
-    check("arrancar de nuevo limpia el contador", drops == 16'd0);
+    check("restarting clears the counter", drops == 16'd0);
     enable = 1'b0;
     repeat (4) @(posedge clk);
 
     //------------------------------------------------------------------
-    // Test 6: una sola senal
+    // Test 6: a single signal
     //------------------------------------------------------------------
-    // El otro extremo: un paquete de cuatro bytes y el divisor en su piso.
-    $display("  Seleccion minima...");
+    // The other extreme: a four-byte packet and the divider at its floor.
+    $display("  Minimal selection...");
     sel = (13'd1 << SIG_V_BUS);
     load_old_values();
     repeat (2) @(posedge clk);
-    check("una senal del ADC da div 20", div == 8'd20);
+    check("one ADC signal gives div 20", div == 8'd20);
     enable = 1'b1;
 
     grab_chunk();
-    check("una senal: clave 0, una palabra", got_packet[95:80] == 16'hFF02);
-    check("una senal: cuatro bytes",          got_len == 8'd4);
-    check("una senal: el valor es v_bus",     got_packet[79:64] == 16'h0CCC);
+    check("one signal: key 0, one word", got_packet[95:80] == 16'hFF02);
+    check("one signal: four bytes",          got_len == 8'd4);
+    check("one signal: the value is v_bus",     got_packet[79:64] == 16'h0CCC);
 
     wait_chunk();
-    check("una senal: la fila siguiente llega igual", chunk_valid == 1'b1);
+    check("one signal: the next row still arrives", chunk_valid == 1'b1);
 
     //------------------------------------------------------------------
     // Test 7: seleccion vacia
     //------------------------------------------------------------------
-    // Sin señales no hay filas. El tic sigue corriendo pero no arma nada, y
-    // sobre todo no cuenta perdidas: no se perdió nada.
+    // With no signals there are no rows. The tick keeps running but builds
+    // nothing, and above all counts no drops: nothing was lost.
     take = 1'b0;
     enable = 1'b0;
     sel = 13'b0;
     repeat (4) @(posedge clk);
     enable = 1'b1;
     repeat (100) @(posedge clk);
-    check("seleccion vacia: nunca ofrece un paquete", chunk_valid == 1'b0);
-    check("seleccion vacia: no cuenta perdidas",      drops == 16'd0);
+    check("empty selection: it never offers a packet", chunk_valid == 1'b0);
+    check("empty selection: it counts no drops",      drops == 16'd0);
 
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" SECUENCIADOR: %0d/%0d APROBADOS", pass_count, total_tests);
+    $display(" SEQUENCER: %0d/%0d PASSED", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FALLIDOS ***", fail_count);
+      $display(" *** %0d FAILED ***", fail_count);
     else
-      $display(" TODOS LOS TESTS APROBADOS");
+      $display(" ALL TESTS PASSED");
     $display("========================================");
     $stop;
   end

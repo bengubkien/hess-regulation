@@ -1,30 +1,15 @@
-//======================================================================
+// Sliding surface for the battery converter:
 //
-// @file       s_bat.v
-// @brief      Calculador de la superficie de deslizamiento para el
-//             convertidor de la batería.
+//     s_bat = (i_bat - i_bat_ref) + k_1 * (v_sc - v_sc_ref)
 //
-// @author     bengubkien
-// @date       2026-03-26
+// Combinational, sfix32_En20 with saturating add and subtract. A difference of
+// two 32-bit numbers does not fit in 32 bits, and saturating is better than
+// wrapping, which would flip the sign of the surface exactly when the error is
+// largest.
 //
-//======================================================================
-
-//======================================================================
-// @module    s_bat
-// @brief     Calcula la superficie de deslizamiento s_bat para el control STC.
-//
-// @details
-// Implementa la ecuación: s_bat = (i_bat - i_bat_ref) + k_1 * (v_sc - v_sc_ref)
-// donde k_1 es una ganancia sintonizada para la estabilidad y performance del sistema.
-// El módulo es puramente combinacional y utiliza aritmética de punto fijo
-// sfix32_En20 con saturación en las operaciones.
-//
-// @port      i_bat     - Entrada, 32-bit (sfix32_En20), Corriente medida de la batería.
-// @port      i_bat_ref - Entrada, 32-bit (sfix32_En20), Referencia de corriente de la batería.
-// @port      v_sc_ref  - Entrada, 32-bit (sfix32_En20), Referencia de tensión del supercapacitor.
-// @port      v_sc      - Entrada, 32-bit (sfix32_En20), Tensión medida del supercapacitor.
-// @port      s_bat     - Salida , 32-bit (sfix32_En20), Valor calculado de la superficie s_bat.
-//======================================================================
+//   i_bat, i_bat_ref  Battery current and its reference.
+//   v_sc, v_sc_ref    Supercapacitor voltage and its reference.
+//   s_bat             The surface.
 
 `timescale 1 ns / 1 ns
 

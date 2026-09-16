@@ -1,43 +1,26 @@
-//======================================================================
+// CRC-16/MODBUS accumulator, one byte per clock. Used by the command frames
+// and by the response packets.
 //
-// @file       crc16.v
-// @brief      Acumulador CRC-16/MODBUS de un byte por ciclo, usado por las
-//             tramas de comando y por los paquetes de respuesta.
+// Reflected polynomial 0xA001, starting at 0xFFFF. Modbus RTU's CRC, chosen
+// because it is tabulated everywhere, there are reference implementations to
+// check against, and the bitwise version fits in an eight-stage combinational
+// function.
 //
-// @author     bengubkien
-// @date       2026-08-26
+// init starts a new calculation. If data_valid is high in the same cycle, that
+// byte is the first of the message, so the sync byte needs no separate cycle.
 //
-//======================================================================
+// The result is registered, so it is available the cycle after the last byte
+// is consumed. Callers must wait that cycle before reading crc.
+//
+// On the wire the two bytes go least significant first, as in Modbus. This
+// module does not do that conversion; it only produces the 16-bit value.
+//
+//   clk         Clock.
+//   init        Reset the accumulator to 0xFFFF.
+//   data_valid  Consume data_in this cycle.
+//   data_in     Byte to fold in.
+//   crc         Accumulated value, registered.
 
-
-//======================================================================
-// @module    crc16
-// @brief     CRC-16 con el polinomio reflejado 0xA001 e inicio en 0xFFFF.
-//
-// @details
-// Es el CRC de Modbus RTU. Se eligió porque está tabulado en todas partes,
-// hay implementaciones de referencia con las que contrastar y la versión
-// bit a bit cabe en una función combinacional de ocho etapas.
-//
-// El módulo consume un byte por ciclo de reloj. `init` arranca un cálculo
-// nuevo: si además `data_valid` está en alto, el byte de esa misma entrada
-// es el primero del mensaje, de modo que el byte de sincronismo no necesita
-// un ciclo aparte.
-//
-// El resultado queda registrado, así que está disponible el ciclo siguiente
-// al último byte consumido. Quien lo use debe esperar ese ciclo antes de
-// leer `crc`.
-//
-// Orden en el cable: los dos bytes van con el menos significativo primero,
-// como en Modbus. La conversión no la hace este módulo; acá sólo sale el
-// valor de 16 bits.
-//
-// @port      clk         - Entrada,  1-bit, Reloj del sistema.
-// @port      init        - Entrada,  1-bit, Reinicia el acumulador a 0xFFFF.
-// @port      data_valid  - Entrada,  1-bit, Consume `data_in` en este ciclo.
-// @port      data_in     - Entrada,  8-bit, Byte a incorporar al cálculo.
-// @port      crc         - Salida ,  16-bit, Valor acumulado, registrado.
-//======================================================================
 `timescale 1ns / 1ps
 
 module crc16 (
@@ -55,8 +38,8 @@ module crc16 (
 
   assign crc = crc_r;
 
-  // Ocho desplazamientos con XOR condicional. Es la forma bit a bit del CRC
-  // de Modbus: cuesta una función combinacional y ninguna tabla en memoria.
+  // Eight shifts with a conditional XOR: the bitwise form of the Modbus CRC.
+  // Costs one combinational function and no lookup table.
   function [15:0] crc_next;
     input [15:0] crc_in ;
     input [ 7:0] byte_in;
@@ -74,8 +57,8 @@ module crc16 (
 
   always @(posedge clk) begin
     if (init) begin
-      // Un `init` con dato es "empezá de nuevo y tomá este byte". Es el caso
-      // del byte de sincronismo, que entra en el cálculo como cualquier otro.
+      // init with data means "start over and take this byte". That is the
+      // sync byte, which folds into the calculation like any other.
       crc_r <= (data_valid) ? crc_next(CRC_INIT, data_in) : CRC_INIT;
     end else if (data_valid) begin
       crc_r <= crc_next(crc_r, data_in);

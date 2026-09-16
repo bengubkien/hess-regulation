@@ -1,60 +1,32 @@
-//======================================================================
+// Drives the six seven-segment displays.
 //
-// @file       display_subsystem.v
-// @brief      Subsistema completo para la gestión y visualización de datos
-//             en los displays de 7 segmentos.
+// Picks one of eight input signals, formats it and shows it as a number:
 //
-// @author     Benjamín Gubkien
-// @date       2025-06-24
+//   1. mux_display selects the signal, chosen by display_select.
+//   2. abs_sign_extractor scales it and splits magnitude from sign.
+//   3. The magnitude is split into BCD digits.
+//   4. Each digit, plus the sign and unit characters, goes through its own
+//      seg7_decoder.
+//   5. Decimal point positions follow the autorange gain.
 //
-//======================================================================
-
-//======================================================================
-// @module    display_subsystem
-// @brief     Gestiona los displays de 7 segmentos para mostrar variables del sistema.
-//
-// @details
-// Este módulo encapsula toda la lógica necesaria para la interfaz de visualización.
-// Su función es seleccionar una de las ocho señales de datos de entrada,
-// formatearla adecuadamente y controlar un conjunto de seis displays de 7
-// segmentos para mostrar su valor numérico.
-//
-// El proceso se divide en los siguientes pasos:
-// 1.  Selección de datos: Un multiplexor interno (`mux_display`) elige
-//     una de las ocho señales de datos basándose en la entrada `display_select`.
-// 2.  Formateo de datos: La señal seleccionada pasa por un formateador
-//     (`abs_sign_extractor`) que la escala y extrae su valor absoluto y su signo.
-// 3.  Decodificación a BCD: El valor absoluto formateado se convierte a dígitos
-//     BCD para su visualización.
-// 4.  Decodificación a 7 segmentos: Cada dígito BCD, junto con los caracteres
-//     para el signo y la unidad, se convierte a su patrón de 7 segmentos
-//     correspondiente a través de decodificadores individuales.
-// 5.  Control de puntos decimales: La lógica controla la posición de los
-//     puntos decimales para reflejar correctamente la magnitud del valor mostrado.
-//
-// @port      clk              				- Entrada, 1-bit,  Reloj del sistema para la lógica síncrona.
-// @port      display_select   				- Entrada, 3-bit,  Señal de los switches (`SW[2:0]`) para seleccionar qué dato visualizar.
-// @port      unit_select      				- Entrada, 1-bit,  Señal del switch (`SW[1]`) para seleccionar la unidad (A o V).
-// @port      decimal_point_select        - Entrada, 1-bit,  Señal del switch (`SW[0]`) para controlar uno de los puntos decimales.
-//
-// @portgroup Entradas de Datos a Visualizar
-// @port      data_0 a data_7 - Entrada, 32-bit, Buses de datos con los valores del sistema a visualizar (ej. corrientes, tensiones, referencias).
-//
-// @portgroup Salidas a Displays
-// @port      display_hex_0 a display_hex_5 - Salida, 8-bit, Buses de salida para cada uno de los 6 displays de 7 segmentos. El bit 7 controla el punto decimal.
-//======================================================================
+//   clk                   Clock.
+//   display_select        Which signal to show.
+//   unit_select           Unit character, A or V.
+//   decimal_point_select  Controls one of the decimal points.
+//   data_0..7             The eight input signals.
+//   display_hex_0..5      Segment patterns for the six displays.
 
 `timescale 1ns / 1ps
 
 module display_subsystem (
 
-    // Entradas de control
+    // Control inputs
     input       clk,
     input [2:0] display_select,
     input       unit_select,
     input       decimal_point_select,
 
-    // Entrada de datos
+    // Data inputs
     input signed [31:0] data_0,
     input signed [31:0] data_1,
     input signed [31:0] data_2,
@@ -73,18 +45,18 @@ module display_subsystem (
     output [7:0] display_hex_5
 );
 
-  // Señales internas
-  wire signed [31:0] selected_data;  	// Dato seleccionado por el MUX.
-  wire        [15:0] data_abs;  			// Valor absoluto del dato escalado.
-  wire               data_sign;  		// Signo del dato (1 si >= 0).
-  wire        [ 3:0] w_disp_sign_hex;  // Código hexadecimal para el display de signo.
-  wire        [ 3:0] w_disp_unit_hex;  // Código hexadecimal para el display de unidad.
+  // Internal signals
+  wire signed [31:0] selected_data;  	// value chosen by the mux
+  wire        [15:0] data_abs;  			// magnitude of the scaled value
+  wire               data_sign;  		// sign, 1 when >= 0
+  wire        [ 3:0] w_disp_sign_hex;  // hex code for the sign digit
+  wire        [ 3:0] w_disp_unit_hex;  // hex code for the unit digit
 
   //------------------------------------------------------------------
-  // Lógica interna del subsistema
+  // Internal logic
   //------------------------------------------------------------------
 
-  // 1. Multiplexor para seleccionar la variable a visualizar.
+  // 1. Select which variable to show.
   mux_display MUX_DISPLAY (
       .clk(clk),
       .select(display_select),
@@ -99,7 +71,7 @@ module display_subsystem (
       .data_selected(selected_data)
   );
 
-  // 2. Formatear el dato seleccionado (escalar, obtener absoluto y signo).
+  // 2. Format it: scale, then split magnitude and sign.
   abs_sign_extractor ABS_SIGN_EXTRACTOR (
       .clk(clk),
       .data_signed(selected_data),
@@ -107,58 +79,58 @@ module display_subsystem (
       .data_sign(data_sign)
   );
 
-  // 3. Generar los códigos hexadecimales para los displays de signo y unidad.
-  // El signo es '-' si no es positivo, y se apaga en caso contrario.
+  // 3. Hex codes for the sign and unit digits.
+  // The sign digit is '-' when negative, blank otherwise.
   assign w_disp_sign_hex = (data_sign) ? 4'hE : 4'hF;
-  // La unidad es 'U' (para V) si se selecciona, o 'A' en caso contrario.
+  // The unit digit is 'U' for volts when selected, 'A' otherwise.
   assign w_disp_unit_hex = (unit_select) ? 4'hB : 4'hA;
 
-  // 4. Decodificar el valor absoluto en dígitos BCD y controlar los decodificadores de 7 segmentos.
-  seg7_decoder DECODER_DIGIT_3 (  // Dígito de miles
+  // 4. Split the magnitude into BCD digits and drive the decoders.
+  seg7_decoder DECODER_DIGIT_3 (  // thousands
       .clk(clk),
       .hex_digit((data_abs >> 4) / 1000),
       .seg7_digit(display_hex_4[6:0])
   );
 
-  seg7_decoder DECODER_DIGIT_2 (  // Dígito de centenas
+  seg7_decoder DECODER_DIGIT_2 (  // hundreds
       .clk(clk),
       .hex_digit(((data_abs >> 4) / 100) % 10),
       .seg7_digit(display_hex_3[6:0])
   );
 
-  seg7_decoder DECODER_DIGIT_1 (  // Dígito de decenas
+  seg7_decoder DECODER_DIGIT_1 (  // tens
       .clk(clk),
       .hex_digit(((data_abs >> 4) / 10) % 10),
       .seg7_digit(display_hex_2[6:0])
   );
 
-  seg7_decoder DECODER_DIGIT_0 (  // Dígito de unidades
+  seg7_decoder DECODER_DIGIT_0 (  // units
       .clk(clk),
       .hex_digit((data_abs >> 4) % 10),
       .seg7_digit(display_hex_1[6:0])
   );
 
-  seg7_decoder DECODER_SIGN (  // Display de signo
+  seg7_decoder DECODER_SIGN (  // Sign digit
       .clk(clk),
       .hex_digit(w_disp_sign_hex),
       .seg7_digit(display_hex_5[6:0])
   );
 
-  seg7_decoder DECODER_UNIT (  // Display de unidad
+  seg7_decoder DECODER_UNIT (  // Unit digit
       .clk(clk),
       .hex_digit(w_disp_unit_hex),
       .seg7_digit(display_hex_0[6:0])
   );
 
-  // 5. Controlar los puntos decimales (DP es el bit 7, activo en bajo).
-  assign display_hex_5[7] = 1'b1;  // DP del display de signo siempre apagado.
-  assign display_hex_4[7] = 1'b1;  // DP del display de miles siempre apagado.
-  // DP entre centenas y decenas (se activa para valores < 100).
+  // 5. Decimal points. DP is bit 7, active low.
+  assign display_hex_5[7] = 1'b1;  // sign digit DP always off
+  assign display_hex_4[7] = 1'b1;  // thousands DP always off
+  // DP between hundreds and tens, on for values below 100
   assign display_hex_3[7] = (selected_data < $signed({16'sd100, 16'sd0})) ? 1'b0 : 1'b1;
-  // DP entre decenas y unidades (se activa para valores >= 100).
+  // DP between tens and units, on for values at or above 100
   assign display_hex_2[7] = (selected_data >= $signed({16'sd100, 16'sd0})) ? 1'b0 : 1'b1;
-  assign display_hex_1[7] = 1'b1;  // DP del display de unidades siempre apagado.
-  // DP del display de unidad controlado por switch.
+  assign display_hex_1[7] = 1'b1;  // units DP always off
+  // unit digit DP follows the switch
   assign display_hex_0[7] = ~decimal_point_select;
 
 endmodule

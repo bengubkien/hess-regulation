@@ -1,30 +1,13 @@
-//======================================================================
+// Sliding surface for the supercapacitor converter:
 //
-// @file       s_sc.v
-// @brief      Calculador de la superficie de deslizamiento para el
-//             convertidor del supercapacitor.
+//     s_sc = (v_bus - v_bus_ref) + k_2 * (i_sc - i_sc_ref)
 //
-// @author     bengubkien
-// @date       2026-03-26
+// Combinational, sfix32_En20. Note k_2 = 0.05, so the current error is the
+// secondary term here, the other way round from s_bat.
 //
-//======================================================================
-
-//======================================================================
-// @module    s_sc
-// @brief     Calcula la superficie de deslizamiento s_sc para el control STC.
-//
-// @details
-// Implementa la ecuación: s_sc = (v_bus - v_bus_ref) + k_2 * (i_sc - i_sc_ref)
-// donde k_2 es una ganancia sintonizada para la estabilidad y performance del sistema.
-// El módulo es puramente combinacional y utiliza aritmética de punto fijo
-// sfix32_En20.
-//
-// @port      v_bus      - Entrada, 32-bit (sfix32_En20), Tensión medida del bus DC.
-// @port      v_bus_ref  - Entrada, 32-bit (sfix32_En20), Referencia de tensión del bus.
-// @port      i_sc_ref   - Entrada, 32-bit (sfix32_En20), Referencia de corriente del supercapacitor.
-// @port      i_sc       - Entrada, 32-bit (sfix32_En20), Corriente medida del supercapacitor.
-// @port      s_sc       - Salida , 32-bit (sfix32_En20), Valor calculado de la superficie s_sc.
-//======================================================================
+//   v_bus, v_bus_ref  Bus voltage and its reference.
+//   i_sc, i_sc_ref    Supercapacitor current and its reference.
+//   s_sc              The surface.
 
 `timescale 1 ns / 1 ns
 

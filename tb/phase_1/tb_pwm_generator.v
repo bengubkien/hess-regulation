@@ -1,36 +1,21 @@
-//======================================================================
+// Checks the PWM generator:
 //
-// @file       tb_pwm_generator.v
-// @brief      Testbench para el generador PWM.
-//
-// @author     bengubkien
-// @date       2026-03-27
-//
-//======================================================================
+//   1. Actual duty cycle against the configured one (12-bit).
+//   2. The complementary outputs and their dead time.
+//   3. The enable (pwm_en) and the status output (pwm_active).
 
-//======================================================================
-// @module    tb_pwm_generator
-// @brief     Verifica el ciclo de trabajo y el control de las señales PWM.
-//
-// @details
-// El testbench valida las señales pwm_low y pwm_high:
-// 1. Verificación de ciclo de trabajo real vs configurado (12-bit).
-// 2. Ausencia de solapamiento (shoot-through) entre canales.
-// 3. Control de habilitación (pwm_en) y señal de estado (pwm_active).
-//
-//======================================================================
 `timescale 1 ns / 1 ns
 
 module tb_pwm_generator ();
 
   //--------------------------------------------------------------------
-  // Parámetros
+  // Parameters
   //--------------------------------------------------------------------
-  parameter PWM_CLK_PERIOD = 12; // Clock PWM de ~82 MHz (coincide con el PLL real)
-  parameter PWM_PERIOD = 4096;   // Periodo del contador de 12 bits
+  parameter PWM_CLK_PERIOD = 12; // ~82 MHz PWM clock, matching the real PLL
+  parameter PWM_PERIOD = 4096;   // 12-bit counter period
 
   //--------------------------------------------------------------------
-  // Señales del DUT
+  // DUT signals
   //--------------------------------------------------------------------
   reg         clk;
   reg         pwm_en;
@@ -40,7 +25,7 @@ module tb_pwm_generator ();
   wire        pwm_high;
 
   //--------------------------------------------------------------------
-  // Infraestructura de pruebas
+  // Test harness
   //--------------------------------------------------------------------
   integer pass_count = 0;
   integer fail_count = 0;
@@ -65,7 +50,7 @@ module tb_pwm_generator ();
   endtask
 
   //--------------------------------------------------------------------
-  // Instanciación del DUT
+  // DUT
   //--------------------------------------------------------------------
   pwm_generator DUT (
     .pwm_clk    (clk),
@@ -77,38 +62,38 @@ module tb_pwm_generator ();
   );
 
   //--------------------------------------------------------------------
-  // Generación del clock
+  // Clock
   //--------------------------------------------------------------------
   initial clk = 1'b0;
   always #(PWM_CLK_PERIOD/2) clk = ~clk;
 
   //--------------------------------------------------------------------
-  // Secuencia de pruebas
+  // Test sequence
   //--------------------------------------------------------------------
   initial begin
     $display("========================================");
-    $display(" Fase 1.3: Generador PWM");
+    $display(" Phase 1.3: PWM generator");
     $display("========================================");
 
     //------------------------------------------------------------------
-    // Prueba 1: Deshabilitado, las salidas son cero
+    // Test 1: disabled, the outputs are zero
     //------------------------------------------------------------------
     pwm_en = 1'b0;
     duty_cycle = 12'h800; // 50%
     repeat (100) @(posedge clk);
-    check("Deshabilitado: pwm_low = 0", pwm_low == 1'b0);
-    check("Deshabilitado: pwm_high = 0", pwm_high == 1'b0);
-    check("Deshabilitado: pwm_active = 0", pwm_active == 1'b0);
+    check("Disabled: pwm_low = 0", pwm_low == 1'b0);
+    check("Disabled: pwm_high = 0", pwm_high == 1'b0);
+    check("Disabled: pwm_active = 0", pwm_active == 1'b0);
 
     //------------------------------------------------------------------
-    // Prueba 2: Habilitado y D = 50%, se mide el ciclo de trabajo real y verifica que no haya solapamiento
+    // Test 2: enabled at D = 50%, measure the real duty and check for no overlap
     //------------------------------------------------------------------
     pwm_en = 1'b1;
     duty_cycle = 12'b0111_1111_1111; // ~50%
-    // Esperar a que el contador se estabilice
+    // Let the counter settle
     repeat (100) @(posedge clk);
 
-    // Se cuenta sobre un período completo (4096 clocks)
+    // Counted over one full period, 4096 clocks
     on_count_a = 0;
     on_count_b = 0;
     overlap_count = 0;
@@ -121,28 +106,28 @@ module tb_pwm_generator ();
 
     $display("  D = 50%%: pwm_low on = %0d/%0d, pwm_high on = %0d/%0d, overlap = %0d",
              on_count_a, PWM_PERIOD, on_count_b, PWM_PERIOD, overlap_count);
-    // El ciclo de trabajo debe ser aproximadamente 50% (dentro de 2 cuentas para tiempo muerto)
-    check("D = 50%%: pwm_low duty en el rango [49%%, 51%%]",
+    // The duty must be about 50%, within 2 counts for the dead time
+    check("D = 50%%: pwm_low duty within [49%%, 51%%]",
           on_count_a >= (PWM_PERIOD/2 - 10) && on_count_a <= (PWM_PERIOD/2 + 10));
     check("D = 50%%: No shoot-through (overlap = 0)", overlap_count == 0);
 
     //------------------------------------------------------------------
     // Prueba 3: LED activo refleja el enable
     //------------------------------------------------------------------
-    check("pwm_active refleja pwm_en = 1", pwm_active == 1'b1);
+    check("pwm_active follows pwm_en = 1", pwm_active == 1'b1);
     pwm_en = 1'b0;
     @(posedge clk);
-    check("pwm_active refleja pwm_en = 0", pwm_active == 1'b0);
+    check("pwm_active follows pwm_en = 0", pwm_active == 1'b0);
 
     //------------------------------------------------------------------
     // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" Generador PWM: %0d/%0d APROBADOS", pass_count, total_tests);
+    $display(" PWM generator: %0d/%0d PASSED", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FALLIDOS ***", fail_count);
+      $display(" *** %0d FAILED ***", fail_count);
     else
-      $display(" TODOS LOS TESTS APROBADOS");
+      $display(" ALL TESTS PASSED");
     $display("========================================");
     $stop;
   end

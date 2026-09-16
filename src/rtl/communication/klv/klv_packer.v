@@ -1,104 +1,75 @@
-//======================================================================
+// Decides which KLV packet goes out over the UART: the register bank's
+// response, or the next chunk of a telemetry row.
 //
-// @file       klv_packer.v
-// @brief      Elige qué paquete KLV sale por la UART: la respuesta del banco
-//             de registros o el próximo pedazo de una fila de telemetría.
+// Triggered by pack_trigger, which is klv_tx's "transmitter free" signal. As
+// long as there is something to send the loop feeds itself and telemetry flows
+// without anyone asking for it byte by byte.
 //
-// @author
-// @date       2024-05-21
+// Packet layout:
+//   byte 0     fixed header, 0xFF
+//   byte 1     [7:4] key, [3:0] length of the value field in bytes
+//   byte 2..N  value
 //
-//======================================================================
+// The length field is 4 bits and the internal path is 96 bits, so a packet
+// cannot exceed twelve bytes: two of header and ten of data.
+//
+// Keys
+// ----
+//   0-3   the chunks of a telemetry row, in order: packet k carries key k.
+//         The key *is* the chunk number, so the first packet of each row
+//         carries key 0 and the host resynchronises on it. The host knows
+//         which signals and widths are inside from the mask it sent, which is
+//         why the value carries no identifiers, sample number, timestamp or
+//         CRC: raw data and nothing else.
+//
+//         Four is enough. With telemetry_planner's canonical order, none of
+//         the 8191 possible selections needs a fifth packet.
+//
+//   4     the register bank response. Carries its own CRC because it is also
+//         control information.
+//
+//   5-15  free.
+//
+// There are two packet sources and the response has priority:
+//
+//   1. resp_req: the decoder finished a command frame and left a response in
+//      resp_packet with its CRC already computed. This module does not
+//      interpret it, it copies it and acknowledges with resp_ack. A four-phase
+//      handshake, so a response is sent exactly once even if the trigger
+//      repeats.
+//
+//   2. chunk_valid: the sequencer has a row chunk waiting. It is taken with
+//      chunk_take, a one-cycle pulse telling it to move to the next.
+//
+// That priority is the right way round: telemetry repeats thousands of times a
+// second and losing a packet costs nothing, while a response happens once and
+// the host is waiting on a deadline.
+//
+// Priority does not mean it goes first. command_case is read one cycle later
+// than it is written, so one or two telemetry packets can fit between the
+// request crossing domains and the response going out.
+//
+// What is guaranteed is that a response never splits a telemetry packet: this
+// module only chooses what to build, and only once the transmitter is free.
+// klv_tx also copies the packet and its length into its own registers when it
+// starts, so even a mid-flight change of chunk_packet cannot corrupt what is
+// already going out.
+//
+//   clk             Control loop clock.
+//   reset_n         Synchronous, active low.
+//   telem_run       Telemetry enabled, register 0x01.
+//   pack_trigger    Transmitter free: a packet may be built.
+//   resp_req        A response is ready (clk_50 domain).
+//   resp_packet     The whole response, CRC included.
+//   resp_ack        The response was taken (clk domain).
+//   chunk_packet    The row chunk offered by the sequencer.
+//   chunk_len       Its total length in bytes.
+//   chunk_valid     A chunk is waiting.
+//   chunk_take      One-cycle pulse: the chunk was taken.
+//   klv_packet      The assembled packet.
+//   klv_packet_len  Its total length in bytes.
+//   send_trigger    Pulse to start the transmission in klv_tx.
 
-
-//======================================================================
-// @module    klv_packer
-// @brief     Árbitro de paquetes KLV.
-//
-// @details
-// Este módulo arma el paquete que sale por la UART. Se dispara con
-// `pack_trigger`, que es la señal de "transmisor libre" de `klv_tx`: mientras
-// haya algo que mandar, el lazo se realimenta solo y la telemetría fluye sin
-// que nadie la pida byte a byte.
-//
-// La estructura del paquete KLV es la siguiente:
-// - Byte 0: Cabecera Fija (`0xFF`).
-// - Byte 1: Clave (Key) y Longitud (Length).
-//   - `[7:4]`: La clave.
-//   - `[3:0]`: La longitud en bytes del campo de datos (Value).
-// - Bytes 2 a N: Valor.
-//
-// El campo de longitud es de 4 bits y el camino interno es de 96 bits, de modo
-// que un paquete no puede pasar de doce bytes: dos de cabecera y diez de
-// datos.
-//
-//----------------------------------------------------------------------
-// Las claves
-//----------------------------------------------------------------------
-//   0-3    los pedazos de una fila de telemetría, en orden: el paquete k va
-//          con la clave k. La clave *es* el número de pedazo, así que el
-//          primer paquete de cada fila va con la clave 0 y el anfitrión
-//          resincroniza sobre ella. Qué señales y qué anchos lleva adentro lo
-//          sabe por la máscara que él mismo mandó, y por eso el valor no
-//          lleva identificadores, ni número de muestra, ni sello de tiempo, ni
-//          CRC: son datos crudos y nada más.
-//
-//          Cuatro alcanzan. Con el orden canónico de `telemetry_planner`,
-//          ninguna de las 8191 selecciones posibles necesita un quinto
-//          paquete.
-//
-//   4      la respuesta del banco de registros. Lleva CRC propio porque
-//          también es información de control.
-//
-//   5-15   libres. Acá vivían ocho paquetes fijos, uno por combinación de
-//          señales — i_sc sola, i_bat sola, el par i_sc+v_bus, "todas" — que
-//          es lo que había antes de que se pudiera pedir un conjunto
-//          cualquiera. Con la máscara del registro 0x02 todas esas
-//          combinaciones son selecciones, así que las claves fijas eran una
-//          segunda forma de decir lo mismo, con un caso de este `case` cada
-//          una.
-//
-// Hay dos fuentes de paquetes y la respuesta tiene prioridad:
-//
-// 1. `resp_req` — el decodificador terminó de procesar una trama de comando y
-//    dejó una respuesta lista en `resp_packet`, con su propio CRC ya
-//    calculado. Este módulo no la interpreta: la copia tal cual y avisa con
-//    `resp_ack`. Es un handshake de cuatro fases, así que una respuesta se
-//    manda exactamente una vez aunque el disparo se repita.
-//
-// 2. `chunk_valid` — el secuenciador tiene un pedazo de fila esperando. Se
-//    toma con `chunk_take`, un pulso de un ciclo que le dice que avance al
-//    siguiente.
-//
-// La prioridad es la que corresponde: la telemetría se repite miles de veces
-// por segundo y perder un paquete no cuesta nada, mientras que una respuesta
-// ocurre una vez y el anfitrión la está esperando con un plazo.
-//
-// Prioridad no quiere decir que salga primero. `command_case` se lee un ciclo
-// más tarde de lo que se escribe — así estaba escrito el módulo y la
-// telemetría depende de ello — de modo que entre que el pedido cruza de
-// dominio y que la respuesta sale caben uno o dos paquetes de telemetría.
-//
-// Lo que sí está garantizado es que una respuesta nunca parte un paquete de
-// telemetría por la mitad: acá sólo se elige qué armar, y sólo cuando el
-// transmisor ya está libre. `klv_tx` además copia el paquete y su largo a
-// registros propios al arrancar, así que ni siquiera un cambio de `chunk_packet`
-// a mitad de camino puede corromper lo que ya está saliendo.
-//
-// @port      clk            - Entrada,  1-bit, Reloj del sistema (lazo de control).
-// @port      reset_n        - Entrada,  1-bit, Reset síncrono activo en bajo.
-// @port      telem_run      - Entrada,  1-bit, Telemetría habilitada (registro 0x01).
-// @port      pack_trigger   - Entrada,  1-bit, Transmisor libre: habilita armar un paquete.
-// @port      resp_req       - Entrada,  1-bit, Hay una respuesta lista (dominio clk_50).
-// @port      resp_packet    - Entrada, 96-bit, La respuesta completa, CRC incluido.
-// @port      resp_ack       - Salida ,  1-bit, La respuesta fue tomada (dominio clk).
-// @port      chunk_packet   - Entrada, 96-bit, El pedazo de fila ofrecido por el secuenciador.
-// @port      chunk_len      - Entrada,  8-bit, Su largo total en bytes.
-// @port      chunk_valid    - Entrada,  1-bit, Hay un pedazo esperando.
-// @port      chunk_take     - Salida ,  1-bit, Pulso: el pedazo fue tomado.
-// @port      klv_packet     - Salida,  96-bit, Salida paralela del paquete KLV completo.
-// @port      klv_packet_len - Salida,   8-bit, Longitud total en bytes del paquete KLV generado.
-// @port      send_trigger   - Salida,   1-bit, Pulso para iniciar la transmisión en `klv_tx`.
-//======================================================================
 `timescale 1ns / 1ps
 
 module klv_packer (
@@ -119,27 +90,26 @@ module klv_packer (
     output reg            send_trigger
 );
   //------------------------------------------------------------------
-  // Selector interno
+  // Internal selector
   //------------------------------------------------------------------
-  // No son claves KLV ni valores de ningún registro: sólo nombran qué se está
-  // por armar.
+  // Not KLV keys or register values: these just name what is being built.
   localparam [1:0] SRC_IDLE      = 2'd0;
   localparam [1:0] SRC_TELEMETRY = 2'd1;
   localparam [1:0] SRC_RESPONSE  = 2'd2;
 
   //------------------------------------------------------------------
-  // Registros y señales internas
+  // Internal registers
   //------------------------------------------------------------------
-  reg  [ 1:0] command_case = SRC_IDLE;  // Qué fuente se eligió
-  reg  [ 7:0] klv_packet_len_r       ;  // Registro interno para la longitud
-  reg  [95:0] klv_packet_r           ;  // Registro interno para el paquete
+  reg  [ 1:0] command_case = SRC_IDLE;  // which source was chosen
+  reg  [ 7:0] klv_packet_len_r       ;  // internal length
+  reg  [95:0] klv_packet_r           ;  // internal packet
 
   //------------------------------------------------------------------
-  // Pedido de respuesta, cruzado desde el dominio de clk_50
+  // Response request, crossed from the clk_50 domain
   //------------------------------------------------------------------
-  // Sólo cruza el bit de pedido, por dos flip-flops. `resp_packet` no necesita
-  // sincronizarse porque el decodificador lo deja quieto mientras `resp_req`
-  // está en alto y no lo toca hasta ver bajar el acuse.
+  // Only the request bit crosses, through two flip-flops. resp_packet needs no
+  // synchronising because the decoder holds it still while resp_req is high
+  // and does not touch it until it sees the acknowledgement fall.
   reg  req_meta = 1'b0;
   reg  req_sync = 1'b0;
   wire resp_pending   ;
@@ -149,20 +119,20 @@ module klv_packer (
     req_sync <= req_meta;
   end
 
-  // Una vez acusada, la respuesta deja de estar pendiente aunque el pedido
-  // siga en alto. Es lo que impide que se mande dos veces mientras el
-  // decodificador se entera del acuse.
+  // Once acknowledged the response stops being pending even if the request is
+  // still high. That is what stops it being sent twice while the decoder
+  // notices the acknowledgement.
   assign resp_pending = req_sync & ~resp_ack;
 
   //------------------------------------------------------------------
-  // Asignación de salidas desde los registros internos
+  // Outputs
   //------------------------------------------------------------------
 
   assign klv_packet_len = klv_packet_len_r;
   assign klv_packet     = klv_packet_r    ;
 
   //------------------------------------------------------------------
-  // Lógica principal de empaquetado KLV
+  // Packing
   //------------------------------------------------------------------
   always @(posedge clk) begin
     if (!reset_n) begin
@@ -174,8 +144,8 @@ module klv_packer (
       send_trigger <= 1'b0;
       chunk_take   <= 1'b0;
 
-      // Cierre del handshake: el acuse se retira cuando el decodificador ya
-      // retiró su pedido.
+      // Close the handshake: the acknowledgement drops once the decoder has
+      // withdrawn its request.
       if (!req_sync) resp_ack <= 1'b0;
 
       if (pack_trigger == 1) begin
@@ -189,11 +159,10 @@ module klv_packer (
             send_trigger     <= 1'b0;
           end
 
-          // El secuenciador puede no tener nada listo: entre una fila y la
-          // siguiente pasan decenas de ciclos del lazo. Entonces no se arma
-          // nada y se vuelve a mirar en el ciclo que viene, que es gratis
-          // porque `pack_trigger` sigue en alto mientras el transmisor esté
-          // libre.
+          // The sequencer may have nothing ready: tens of loop cycles pass
+          // between one row and the next. Then nothing is built and it is
+          // checked again next cycle, which is free because pack_trigger
+          // stays high while the transmitter is idle.
           SRC_TELEMETRY: begin
             if (chunk_valid) begin
               klv_packet_len_r <= chunk_len   ;
@@ -203,24 +172,22 @@ module klv_packer (
             end
           end
 
-          // La respuesta del banco de registros viene armada de punta a punta,
-          // cabecera y CRC incluidos. Acá sólo se copia y se acusa.
+          // The register bank response arrives fully assembled, header and
+          // CRC included. Here it is only copied and acknowledged.
           //
-          // Las dos líneas del final son lo que impide mandarla dos veces, y
-          // hacen falta las dos. `command_case` se lee un ciclo más tarde de
-          // lo que se escribe — así estaba escrito el módulo y la telemetría
-          // depende de ello — de modo que esta rama se evalúa de nuevo después
-          // de que la selección ya volvió a la telemetría:
+          // The last two lines are what stops it being sent twice, and both
+          // are needed. command_case is read one cycle later than it is
+          // written, so this branch is evaluated again after the selection has
+          // already gone back to telemetry:
           //
-          //   - `resp_ack` como guarda cubre la vuelta inmediata, la del ciclo
-          //     siguiente.
-          //   - Devolver `command_case` a la telemetría cubre la vuelta
-          //     lejana, que es la que importa: `pack_trigger` se queda en bajo
-          //     mientras el paquete sale, así que `command_case` no se
-          //     actualiza en todo ese rato. El acuse, en cambio, se retira en
-          //     unos 12 us, cuando el decodificador ve el handshake cerrado.
-          //     Al liberarse el transmisor la guarda ya no está y esta rama
-          //     volvería a dispararse con la respuesta vieja.
+          //   - resp_ack as a guard covers the immediate return, next cycle.
+          //   - Putting command_case back to telemetry covers the distant
+          //     return, which is the one that matters: pack_trigger stays low
+          //     while the packet goes out, so command_case is not updated for
+          //     all that time. The acknowledgement, on the other hand, drops
+          //     in about 12 us when the decoder sees the handshake close. Once
+          //     the transmitter frees up the guard is gone and this branch
+          //     would fire again with the stale response.
           SRC_RESPONSE: begin
             if (!resp_ack) begin
               klv_packet_len_r <= 8'd12      ;

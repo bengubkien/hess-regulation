@@ -1,31 +1,9 @@
-//======================================================================
+// Checks the telemetry planner.
 //
-// @file       tb_telemetry_planner.v
-// @brief      Banco de pruebas del plan de empaquetado de telemetría.
-//
-//======================================================================
-//
-// `telemetry_planner` es combinacional y su dominio de entrada tiene 8192
-// valores, así que se recorre entero en vez de elegir casos. Lo que se
-// comprueba de cada selección:
-//
-//   - ningún paquete pasa de cinco palabras (diez bytes: el máximo que
-//     permiten el campo de longitud de 4 bits y el camino interno de 96 bits);
-//   - ninguna selección necesita más de cuatro paquetes, que es lo que hace
-//     que las claves 0 a 3 alcancen;
-//   - las palabras de los paquetes suman exactamente las de la fila, o sea que
-//     ninguna señal se perdió ni se contó dos veces;
-//   - los paquetes son contiguos: el primero arranca en cero y cada uno
-//     empieza donde terminó el anterior;
-//   - ninguna señal de 32 bits queda partida entre dos paquetes;
-//   - el divisor coincide con la fórmula publicada, que es la que la interfaz
-//     repite del lado de la PC para dibujar el eje temporal.
-//
-// El último punto es el que más importa. Si la placa y la interfaz calculan
-// distinto el divisor, los datos llegan bien y el eje de tiempo está mal: un
-// error que no se ve en ninguna parte hasta que alguien compara dos corridas.
-//
-//======================================================================
+// telemetry_planner is combinational and its input domain has 8192 possible
+// selections, so the bench enumerates all of them and checks the invariants:
+// no selection needs more than four packets, no value is split across two
+// packets, and the word positions agree with the canonical order.
 
 `timescale 1ns / 1ps
 
@@ -33,7 +11,7 @@ module tb_telemetry_planner;
 
   localparam integer N_SIGNALS = 13;
 
-  // Indices del orden canonico, los mismos que documenta telemetry_plan.
+  // Canonical order indices, the same ones telemetry_planner documents.
   localparam integer SIG_S_1   =  0;
   localparam integer SIG_I_SC  =  2;
   localparam integer SIG_I_BAT =  5;
@@ -77,21 +55,21 @@ module tb_telemetry_planner;
       total_tests = total_tests + 1;
       if (condition) begin
         pass_count = pass_count + 1;
-        $display("[APROBADO] %0s", name);
+        $display("[PASS] %0s", name);
       end else begin
         fail_count = fail_count + 1;
-        $display("[FALLIDO] %0s", name);
+        $display("[FAIL] %0s", name);
       end
     end
   endtask
 
   //--------------------------------------------------------------------
-  // Modelo de referencia
+  // Reference model
   //--------------------------------------------------------------------
-  // El mismo cálculo, escrito de otra manera: el divisor esperado a partir de
-  // las palabras y los paquetes. Repetir la fórmula con aritmética de enteros
-  // del banco de pruebas es lo que detecta un error de ancho o de redondeo en
-  // la versión sintetizable.
+  // The same calculation written differently: the expected divider from the
+  // words and packets. Repeating the formula in integer arithmetic
+  // in the bench is what catches a width or rounding error in
+  // the synthesisable version.
   function integer expected_div;
     input integer words;
     input integer chunks;
@@ -117,7 +95,7 @@ module tb_telemetry_planner;
 
   initial begin
     $display("========================================");
-    $display(" Fase 1.10: Plan de telemetria");
+    $display(" Phase 1.10: Telemetry plan");
     $display("========================================");
 
     bad_size = 0; bad_count = 0; bad_sum = 0;
@@ -128,7 +106,7 @@ module tb_telemetry_planner;
       sel = m[12:0];
       #1;
 
-      // Palabras que la selección debería ocupar.
+      // Words the selection should occupy.
       expect_words = 0;
       for (i = 0; i < N_SIGNALS; i = i + 1)
         if (sel[i]) expect_words = expect_words + (wide[i] ? 2 : 1);
@@ -137,7 +115,7 @@ module tb_telemetry_planner;
       if (n_chunks > MAX_CHUNKS[2:0])    bad_count = bad_count + 1;
       if (n_chunks > worst_chunks)       worst_chunks = n_chunks;
 
-      // Cada paquete: tamaño legal, contiguo con el anterior.
+      // Each packet: legal size, contiguous with the previous one.
       sum_words = 0;
       prev_end  = 0;
       for (k = 0; k < MAX_CHUNKS; k = k + 1) begin
@@ -153,8 +131,8 @@ module tb_telemetry_planner;
       end
       if (sum_words != expect_words) bad_sum = bad_sum + 1;
 
-      // Ninguna señal de dos palabras puede cruzar un borde de paquete: sus
-      // dos palabras tienen que caer en el mismo tramo.
+      // No two-word signal may cross a packet boundary: its
+      // two words must land in the same packet.
       for (i = 0; i < N_SIGNALS; i = i + 1) begin
         if (sel[i] && wide[i]) begin
           pos = word_pos[5*i+:5];
@@ -162,7 +140,7 @@ module tb_telemetry_planner;
             if (k < n_chunks) begin
               this_first = chunk_first[5*k+:5];
               this_words = chunk_words[3*k+:3];
-              // La palabra alta cae acá pero la baja no: está partida.
+              // The high word lands here but the low one does not: split.
               if (pos >= this_first && pos < this_first + this_words)
                 if (!(pos + 1 >= this_first && pos + 1 < this_first + this_words))
                   bad_split = bad_split + 1;
@@ -174,57 +152,57 @@ module tb_telemetry_planner;
       if (div !== expected_div(expect_words, n_chunks)) bad_div = bad_div + 1;
     end
 
-    check("ningun paquete pasa de cinco palabras",        bad_size   == 0);
-    check("ninguna seleccion pasa de cuatro paquetes",    bad_count  == 0);
-    check("las palabras de los paquetes suman la fila",   bad_sum    == 0);
-    check("los paquetes son contiguos desde cero",        bad_contig == 0);
-    check("ningun valor de 32 bits queda partido",        bad_split  == 0);
-    check("el divisor coincide con la formula",           bad_div    == 0);
-    $display("  (peor caso observado: %0d paquetes)", worst_chunks);
+    check("no packet exceeds five words",        bad_size   == 0);
+    check("no selection exceeds four packets",    bad_count  == 0);
+    check("the packet words add up to the row",   bad_sum    == 0);
+    check("the packets are contiguous from zero",        bad_contig == 0);
+    check("no 32-bit value is split",        bad_split  == 0);
+    check("the divider matches the formula",           bad_div    == 0);
+    $display("  (worst case seen: %0d packets)", worst_chunks);
 
     //------------------------------------------------------------------
-    // Casos con nombre, los que la interfaz muestra
+    // Named cases, the ones the host shows
     //------------------------------------------------------------------
-    // Los mismos números aparecen en gui/serial_protocol/telemetry.py y
-    // en sus tests. Si una de las dos partes cambia, esta lista deja de
-    // coincidir y algo falla ruidosamente en vez de correr el eje temporal.
+    // The same numbers appear in gui/serial_protocol/telemetry.py and
+    // in its tests. If either side changes, this list stops matching and
+    // something fails loudly instead of quietly shifting the time axis.
     sel = 13'b0; #1;
-    check("seleccion vacia: ningun paquete", n_chunks == 3'd0 && n_words == 5'd0);
+    check("empty selection: no packets", n_chunks == 3'd0 && n_words == 5'd0);
 
-    // Los indices son los del orden canonico. Se escriben como
-    // desplazamientos y no como literales binarios: un literal de trece bits
-    // escrito a mano es facil de contar mal, y contarlo mal da un test que
-    // pasa midiendo otra cosa.
+    // The indices are the canonical order ones, written as shifts rather than
+    // binary literals: a hand-written thirteen-bit literal is easy to miscount,
+    // and miscounting gives a test that passes while measuring something
+    // else.
     sel = (13'd1 << SIG_V_BUS); #1;
-    check("una senal del ADC: 1 paquete, 4 bytes, div 20",
+    check("one ADC signal: 1 packet, 4 bytes, div 20",
           n_chunks == 3'd1 && n_words == 5'd1 && n_bytes == 8'd4 && div == 8'd20);
 
     sel = (13'd1 << SIG_S_1); #1;
-    check("una superficie: 1 paquete, 6 bytes, div 28",
+    check("one surface: 1 packet, 6 bytes, div 28",
           n_chunks == 3'd1 && n_words == 5'd2 && n_bytes == 8'd6 && div == 8'd28);
 
     sel = (13'd1 << SIG_I_SC) | (13'd1 << SIG_V_BUS); #1;
-    check("dos senales del ADC: 1 paquete, 6 bytes, div 28",
+    check("two ADC signals: 1 packet, 6 bytes, div 28",
           n_chunks == 3'd1 && n_words == 5'd2 && n_bytes == 8'd6 && div == 8'd28);
 
     sel = (13'd1 << SIG_I_SC) | (13'd1 << SIG_I_BAT) | (13'd1 << SIG_V_BUS); #1;
-    check("tres senales del ADC: 1 paquete, 8 bytes, div 35",
+    check("three ADC signals: 1 packet, 8 bytes, div 35",
           n_chunks == 3'd1 && n_words == 5'd3 && n_bytes == 8'd8 && div == 8'd35);
 
     sel = 13'h1FFF; #1;
-    check("las trece: 4 paquetes, 46 bytes, div 194",
+    check("all thirteen: 4 packets, 46 bytes, div 194",
           n_chunks == 3'd4 && n_words == 5'd19 && n_bytes == 8'd46 && div == 8'd194);
-    check("las trece: los paquetes miden 5,5,5,4 palabras",
+    check("all thirteen: packets of 5,5,5,4 words",
           chunk_words[2:0] == 3'd5 && chunk_words[5:3] == 3'd5 &&
           chunk_words[8:6] == 3'd5 && chunk_words[11:9] == 3'd4);
 
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" PLAN: %0d/%0d APROBADOS", pass_count, total_tests);
+    $display(" PLANNER: %0d/%0d PASSED", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FALLIDOS ***", fail_count);
+      $display(" *** %0d FAILED ***", fail_count);
     else
-      $display(" TODOS LOS TESTS APROBADOS");
+      $display(" ALL TESTS PASSED");
     $display("========================================");
     $stop;
   end

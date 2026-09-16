@@ -1,252 +1,162 @@
-//======================================================================
+// Decodes the command frames arriving over UART, holds the control register
+// bank, and assembles the response packet.
 //
-// @file       uart_rx_decoder.v
-// @brief      Decodifica las tramas de comando recibidas por UART, mantiene el
-//             banco de registros del control y arma el paquete de respuesta.
+// Runs in two clock domains, clk (the control loop) and clk_50.
 //
-// @author     bengubkien
-// @date       2026-08-26
-//
-// @note       Este módulo opera en dos dominios de reloj (`clk` y `clk_50`).
-//             Se debe prestar especial atención al cruce de dominios de reloj
-//             (CDC) de las señales que interactúan entre la FSM y la lógica
-//             de actualización de referencias.
-//
-//======================================================================
-
-
-//======================================================================
-// @module    uart_rx_decoder
-// @brief     Receptor de tramas de comando y banco de registros del control.
-//
-// @details
-// Todo lo que la interfaz gráfica manda a la placa entra por acá, y entra
-// siempre con la misma forma: una trama de nueve bytes, de longitud fija.
+// Command frame
+// -------------
+// Everything the host sends arrives in the same fixed nine-byte shape:
 //
 //     AA | OP | ADDR | V3 | V2 | V1 | V0 | CRC_LO | CRC_HI
 //
-//   - `AA` es el byte de sincronismo. Se eligió 0xAA (10101010) porque una
-//     línea trabada no puede producirlo, y porque difiere del 0xFF de la
-//     telemetría: en una captura del cable se sabe de qué dirección es cada
-//     byte sin más contexto.
-//   - `OP` vale 1 (escribir) o 2 (leer).
-//   - `ADDR` elige el registro. Ver el mapa más abajo.
-//   - `VALUE` son cuatro bytes big endian, como todo valor multibyte del
-//     sistema. En una lectura se ignora, pero se transmite igual: la trama es
-//     de largo fijo para que la FSM cuente hasta nueve y no tenga que
-//     interpretar ningún campo de longitud.
-//   - `CRC16` es CRC-16/MODBUS sobre los siete bytes anteriores, el
-//     sincronismo incluido, y va con el byte menos significativo primero, que
-//     es el orden de Modbus. Si no coincide se descarta la trama entera.
+//   AA     Sync byte. 0xAA (10101010) because a stuck line cannot produce it,
+//          and because it differs from telemetry's 0xFF, so a capture of the
+//          wire shows which direction each byte came from.
+//   OP     1 to write, 2 to read.
+//   ADDR   Which register. Map below.
+//   VALUE  Four bytes, big endian. Ignored on a read but sent anyway: the
+//          frame is fixed length so the FSM counts to nine and never has to
+//          interpret a length field.
+//   CRC16  CRC-16/MODBUS over the seven preceding bytes, sync included, least
+//          significant byte first. A mismatch discards the whole frame.
 //
-// Vector de prueba, para contrastar con la implementación del anfitrión:
+// Test vector, to check against the host implementation:
 //
-//     AA 01 00 00 00 00 04  ->  CRC = 0x1811  ->  en el cable: 11 18
+//     AA 01 00 00 00 00 04  ->  CRC = 0x1811  ->  on the wire: 11 18
 //
-// El protocolo anterior no tenía nada de esto: despachaba según el valor
-// numérico del primer byte, de modo que cualquier byte entre 0 y 15 que
-// llegara a la línea RX era un comando. Un byte de telemetría acoplado a la
-// entrada alcanzaba para cambiar el modo de transmisión o escribir una
-// referencia sobre un convertidor energizado.
-//
-// Toda trama válida produce una respuesta, que este módulo arma completa —
-// CRC propio incluido — y le entrega a klv_packer por resp_packet. Es un
-// paquete KLV de clave 4, justo encima de las de telemetría:
+// Response
+// --------
+// Every valid frame produces a response, which this module assembles whole,
+// its own CRC included, and hands to klv_packer on resp_packet. It is a KLV
+// packet with key 4, just above the telemetry keys:
 //
 //     FF | 4A | OP | STATUS | ADDR_H | ADDR_L | V3 V2 V1 V0 | CRC_LO CRC_HI
 //
-// STATUS dice qué pasó y el valor es el que quedó efectivamente en el
-// registro, no el que se pidió. Escribir un valor y que la placa conteste con
-// otro es información: significa que se enmascaró o se rechazó.
+// STATUS says what happened, and the value is the one that ended up in the
+// register, not the one asked for. Writing one value and being told another is
+// information: it means the write was masked or rejected.
 //
-// Una trama con CRC malo no genera respuesta, porque su dirección tampoco es
-// confiable: no se puede decir "falló la escritura al registro X" sin saber
-// si X es realmente lo que se pidió. El anfitrión lo ve como silencio, que es
-// lo que corresponde. Tampoco hay resincronización deslizante: tras un CRC
-// fallido la FSM vuelve a IDLE y espera el próximo sincronismo. En el peor
-// caso se pierde una trama más y el anfitrión reintenta.
+// A frame with a bad CRC produces no response, because its address is not
+// trustworthy either: you cannot say "the write to register X failed" without
+// knowing whether X is what was actually asked for. The host sees silence.
+// There is no sliding resynchronisation either; after a failed CRC the FSM
+// returns to IDLE and waits for the next sync byte.
 //
-// Mapa de registros:
+// Register map
+// ------------
+//   0x00       control configuration word
+//   0x01       transmission mode (0 stopped, 1-7 the KLV modes)
+//   0x02       telemetry signal mask
+//   0x03       sample divider (read only)
+//   0x04       dropped rows (read only)
+//   0x10-0x13  i_sc_ref, i_bat_ref, v_sc_ref, v_bus_ref
+//   0x20-0x23  lambda and alpha, converter 1 then converter 2
+//   0x24-0x27  the same four gains actually in use (read only)
+//   0x28-0x2F  reserved: the rest of the super-twisting gains
+//   0x30-0x3F  reserved: PI gains
+//   0x70       board status (read only)
 //
-//   0x00        palabra de configuración del control (8 bits útiles)
-//   0x01        modo de transmisión (0 = detenido, 1-7 = los modos KLV)
-//   0x10        i_sc_ref
-//   0x11        i_bat_ref
-//   0x12        v_sc_ref
-//   0x13        v_bus_ref
-//   0x20        lambda del convertidor 1 (supercapacitor)
-//   0x21        alpha  del convertidor 1
-//   0x22        lambda del convertidor 2 (batería)
-//   0x23        alpha  del convertidor 2
-//   0x24        lambda en uso del convertidor 1 (sólo lectura)
-//   0x25        alpha  en uso del convertidor 1 (sólo lectura)
-//   0x26        lambda en uso del convertidor 2 (sólo lectura)
-//   0x27        alpha  en uso del convertidor 2 (sólo lectura)
-//   0x28-0x2F   reservado: el resto de las ganancias del Super-Twisting
-//   0x30-0x3F   reservado: ganancias de los PI
-//   0x70        estado de la placa (sólo lectura)
+// 0x00 is bit-aligned one to one with control_subsystem's control_config bus,
+// so nothing has to reorder it. See README.md for the bit map. The register
+// holds sixteen bits rather than eight: the frame value field was always 32,
+// so widening it costs nothing on the wire and avoids having to do it later
+// with eight-bit bitstreams already in the field.
 //
-// Registro 0x00 - palabra de configuración del control. Sus bits están
-// alineados uno a uno con el bus control_config de control_subsystem, para
-// que no haya que reordenarlos en ningún lado:
-//   bit 0      selector PI/STC
-//   bit 1      cascada del convertidor 1 (PI de tensión del bus)
-//   bit 2      cascada del convertidor 2 (PI de tensión de los SC)
-//   bit 3      prealimentación (feedforward)
-//   bits 4-5   ley adaptiva por convertidor. Con el bit en uno la ley maneja
-//              lambda y alpha de ese convertidor y los registros 0x20-0x23
-//              dejan de tener efecto sobre él
-//   bit 6      sin uso
-//   bit 7      gain scheduling
-//   bit 8      superficie cruzada del convertidor 1
-//   bit 9      superficie cruzada del convertidor 2
-//   bit 10     desacoplamiento difeomórfico
-//   bits 11-15 libres
+// 0x20-0x23 are the super-twisting gains in sfix32_En12, the format stc.v
+// wants. A negative gain is rejected with ST_RANGE: both are positive by
+// construction, and a flipped sign does not give worse control but control
+// that pushes the wrong way off the sliding surface. There is no upper limit;
+// a huge gain saturates the duty cycle, which shows immediately and breaks
+// nothing, and any bound chosen here would be invented.
 //
-// El registro guarda dieciséis bits, no ocho. El campo de valor de la trama
-// siempre fue de 32, así que ensancharlo no cambia nada en el cable; lo que
-// evita es tener que hacerlo más adelante, con bitstreams de ocho bits ya en
-// uso y una interfaz obligada a distinguirlos.
+// 0x24-0x27 are what the control actually has in use, in the same format and
+// order. Two different things, hence two address blocks: 0x20 is what was
+// asked for, 0x24 is what is happening. They agree with the adaptive law off.
+// With it on, the law drives lambda and alpha and 0x20 is stored without
+// effect, so the host needs 0x24 to plot how the gain evolves, which is the
+// only part of the law observable from outside.
 //
-// Registros 0x20-0x23 - ganancias del Super-Twisting, en sfix32_En12, que es
-// el formato que piden las entradas alpha y lambda de stc.v. Se numeran
-// convertidor 1 primero, igual que los bits del registro 0x00.
+// Those four cross from the loop domain to clk_50 the same way the references
+// cross the other direction: the loop copies them into shadow registers every
+// 256 cycles, about a millisecond, and toggles a bit; that bit passes through
+// two flip-flops and its edge triggers the copy on the other side.
+// Synchronising 128 bits by hand would let a word be read split between two
+// values.
 //
-// Antes eran parámetros de control_subsystem, o sea que cambiar un número
-// costaba una compilación entera. Los dos modos del control necesitan juegos
-// distintos — sin desacoplar, lambda del orden de 0.5; con desacoplamiento,
-// los del trabajo publicado divididos por 2^W_SHIFT — así que con las
-// ganancias fijas en el bitstream, el bit 10 del registro 0x00 no se podía
-// usar en vivo: cualquiera de las dos posiciones corría con las ganancias de
-// la otra.
+// 0x70 is the board status, read only, and reflects things the host cannot
+// know otherwise because it does not decide them:
+//   bit 0      converter 1 PWM switch (SW[0])
+//   bit 1      converter 2 PWM switch (SW[1])
+//   bits 2-31  unused
 //
-// Los valores de arranque son los del barrido sin desacoplamiento, que es el
-// modo en el que arranca la placa. Ver el bloque de comentarios de
-// control_subsystem.v, que es donde están anotados los dos juegos y de dónde
-// salió cada uno.
+// It exists for the host's interlock. Changing sliding surface, or entering
+// and leaving the decoupling, with the converters switching makes the control
+// action jump, so the host blocks those changes while a stage is enabled. To
+// block them it has to see the switches, which are physical.
 //
-// Se rechaza una ganancia negativa con ST_RANGE. En el Super-Twisting las dos
-// son positivas por construcción, y un signo cambiado no da un control peor
-// sino uno que empuja para el lado contrario del deslizamiento. No hay tope
-// superior: una ganancia enorme satura el ciclo de trabajo, que se ve enseguida
-// y no rompe nada, y cualquier límite que se eligiera acá sería inventado.
+// The interlock is the host's, not the board's: no write to 0x00 is rejected
+// here because of the switch state. That is deliberate. The board has to stay
+// operable from any terminal, and a firmware lockout would be one more way to
+// leave it stuck with no way out.
 //
-// Cruzan al dominio del lazo con su propio bit de aviso, aparte del de las
-// referencias, para que escribir una ganancia no vuelva a muestrear una
-// referencia ni al revés.
+// The switches are asynchronous inputs, so they go through two flip-flops
+// before being read. Bounce is not filtered: the answer is what the switch
+// says at the instant of the read, and a bounce is far shorter than the time
+// between two host reads.
 //
-// El 0x70 es además con lo que la interfaz saluda. No hay registro de
-// identificación: había uno con un número de compilación puesto a mano, y se
-// sacó porque nadie lo mantenía al día y un número viejo miente peor de lo que
-// informa un registro que no existe. Lo que la interfaz necesita saber al
-// conectarse no es qué versión hay del otro lado sino si hay algo que entienda
-// estas tramas, y para eso alcanza con que una lectura conteste: significa que
-// la placa reconoció el sincronismo, verificó el CRC y respondió a la
-// dirección pedida, que ningún bitstream viejo hace por casualidad.
+// 0x70 is also how the host says hello. There is no identification register:
+// what the host needs on connecting is not which version is on the other side
+// but whether anything there understands these frames, and a read answering at
+// all covers that. It means the board recognised the sync byte, checked the
+// CRC and replied to the requested address, which no old bitstream does by
+// accident.
 //
-// Registros 0x24-0x27 - las ganancias que el control tiene efectivamente en
-// uso, en el mismo formato y el mismo orden que las de 0x20-0x23.
-//
-// Son dos cosas distintas y por eso son dos bloques de direcciones. El 0x20 es
-// lo que se pidió; el 0x24 es lo que está pasando. Con la ley adaptiva apagada
-// coinciden. Con la ley encendida, ella maneja lambda y alpha y el 0x20 queda
-// guardado sin efecto: la interfaz necesita el 0x24 para poder mostrar cómo
-// evoluciona la ganancia, que es lo único de la ley que se puede observar
-// desde afuera.
-//
-// Cruzan del dominio del lazo al de clk_50 con el mismo esquema de aviso que
-// las referencias, pero al revés. El lazo copia las cuatro a un juego de
-// registros de sombra cada 256 ciclos — un milisegundo, mucho más lento que
-// cualquier lectura — e invierte un bit; ese bit pasa por dos flip-flops y su
-// flanco dispara la copia del otro lado. La alternativa, sincronizar 128 bits
-// a mano, deja leer una palabra partida entre dos valores.
-//
-// Registro 0x70 - estado de la placa. Es de sólo lectura y refleja cosas que
-// la interfaz no puede saber de otra manera, porque no las decide ella:
-//   bit 0      llave de habilitación del PWM del convertidor 1 (SW[0])
-//   bit 1      llave de habilitación del PWM del convertidor 2 (SW[1])
-//   bits 2-31  sin uso
-//
-// Existe por el enclavamiento de la interfaz. Cambiar de superficie de
-// deslizamiento o entrar y salir del desacoplamiento con los convertidores
-// conmutando hace saltar la acción de control, así que la interfaz bloquea
-// esos cambios mientras haya una etapa habilitada. Para bloquearlos necesita
-// ver las llaves, que son físicas y están en la placa.
-//
-// El enclavamiento es de la interfaz, no de la placa: acá no se rechaza
-// ninguna escritura al 0x00 por el estado de las llaves. Es deliberado. La
-// placa tiene que seguir siendo operable desde una terminal cualquiera, y un
-// bloqueo en el firmware sería un camino más para dejarla trabada sin forma
-// de destrabarla.
-//
-// Las llaves son entradas asíncronas — un dedo las mueve cuando quiere — así
-// que se pasan por dos flip-flops antes de leerlas. No se filtra el rebote:
-// se contesta lo que la llave dice en el instante de la lectura, y un rebote
-// dura mucho menos que el tiempo entre dos lecturas de la interfaz.
-//
-// @port      clk             - Entrada,  1-bit, Reloj del lazo de control.
-// @port      clk_50          - Entrada,  1-bit, Reloj principal, dominio de la FSM.
-// @port      reset_n         - Entrada,  1-bit, Reset síncrono activo en bajo. Con las
-//                                              comunicaciones siempre habilitadas queda
-//                                              fijo en alto, y el estado de arranque lo
-//                                              dan los valores iniciales de cada registro.
-// @port      data_valid      - Entrada,  1-bit, Pulso de un ciclo desde uart_rx.
-// @port      received_byte   - Entrada,  8-bit, Byte recibido. Válido el ciclo siguiente
-//                                              al pulso de data_valid.
-// @port      resp_ack        - Entrada,  1-bit, klv_packer tomó la respuesta (dominio clk).
-// @port      pwm_enable      - Entrada,  2-bit, Llaves de habilitación del PWM, tal como
-//                                              llegan del pin. Se sincronizan acá.
-// @port      telem_run       - Salida ,  1-bit, Telemetría en marcha, registro 0x01.
-// @port      telem_sel       - Salida , 13-bit, Máscara de señales, registro 0x02, dominio de clk.
-// @port      telem_drops     - Entrada, 16-bit, Filas perdidas por el secuenciador, dominio del lazo.
-// @port      resp_packet     - Salida , 96-bit, Paquete KLV de respuesta, completo.
-// @port      resp_req        - Salida ,  1-bit, Hay una respuesta esperando (dominio clk_50).
-// @port      control_config  - Salida , 16-bit, Registro 0x00, sincronizado al dominio de clk.
-// @port      i_sc_ref        - Salida , 32-bit, Referencia de corriente del supercapacitor.
-// @port      i_bat_ref       - Salida , 32-bit, Referencia de corriente de la batería.
-// @port      v_sc_ref        - Salida , 32-bit, Referencia de tensión del supercapacitor.
-// @port      v_bus_ref       - Salida , 32-bit, Referencia de tensión del bus (con rampa).
-// @port      lambda_sc       - Salida , 32-bit, Registro 0x20, sfix32_En12.
-// @port      alpha_sc        - Salida , 32-bit, Registro 0x21, sfix32_En12.
-// @port      lambda_bat      - Salida , 32-bit, Registro 0x22, sfix32_En12.
-// @port      alpha_bat       - Salida , 32-bit, Registro 0x23, sfix32_En12.
-// @port      lambda_sc_live  - Entrada, 32-bit, Ganancia en uso, dominio del lazo.
-// @port      alpha_sc_live   - Entrada, 32-bit, Idem.
-// @port      lambda_bat_live - Entrada, 32-bit, Idem.
-// @port      alpha_bat_live  - Entrada, 32-bit, Idem.
-//======================================================================
+//   clk              Control loop clock.
+//   clk_50           Main clock, the FSM's domain.
+//   reset_n          Synchronous, active low. Tied high in the design; the
+//                    power-up state comes from each register's initial value.
+//   data_valid       One-cycle pulse from uart_rx.
+//   received_byte    Received byte, valid the cycle after that pulse.
+//   resp_ack         klv_packer took the response (clk domain).
+//   pwm_enable       PWM switches, straight from the pins. Synchronised here.
+//   telem_run        Telemetry running, register 0x01.
+//   telem_sel        Signal mask, register 0x02, clk domain.
+//   telem_drops      Rows dropped by the sequencer, loop domain.
+//   resp_packet      The complete KLV response packet.
+//   resp_req         A response is waiting (clk_50 domain).
+//   control_config   Register 0x00, synchronised to the clk domain.
+//   i_sc_ref         Supercapacitor current reference.
+//   i_bat_ref        Battery current reference.
+//   v_sc_ref         Supercapacitor voltage reference.
+//   v_bus_ref        Bus voltage reference, rate limited.
+//   lambda_sc        Register 0x20, sfix32_En12.
+//   alpha_sc         Register 0x21, sfix32_En12.
+//   lambda_bat       Register 0x22, sfix32_En12.
+//   alpha_bat        Register 0x23, sfix32_En12.
+//   *_live           The gains in use, from the loop domain.
+
 `timescale 1ns / 1ps
 
 module uart_rx_decoder #(
-    // Ganancias con las que arranca la placa, sfix32_En12. Son las de la
-    // superficie de corriente pura sin desacoplamiento, que es el modo de
-    // encendido. Están acá y no como localparam porque los puertos las usan
-    // como valor inicial, y un banco de pruebas puede querer arrancar con
-    // otras.
+    // Power-up gains, sfix32_En12, for the pure-current surface without
+    // decoupling, which is the mode the board starts in. Parameters rather
+    // than localparams because the ports use them as initial values and a
+    // testbench may want to start elsewhere.
     //
-    // Las de antes, 0.1 y 100, venían de simulación contra la rama de la
-    // batería a 24 V / 48 V. Estas salen de una medición sobre la placa: el
-    // barrido de ganancias del 2026-09-15, cuatro pares dentro de una sola
-    // captura de 30 s, con lo que la comparación es a igual bitstream, igual
-    // punto de operación y segundos de diferencia. Ver
-    // docs/stc-gain-sweep-2026-09-15.md.
+    // These come from the bench gain sweep of 2026-09-15 (see README.md), four
+    // pairs inside one 30 s capture, so the comparison is at equal bitstream
+    // and operating point, seconds apart. It measured ripple linear in alpha:
+    // at alpha = 100, three quarters of the ripple is made by the integral
+    // term itself, 0.2226 A of deviation on a 0.5 A reference against 0.0112 A
+    // at alpha = 1.
     //
-    // Lo que midió ese barrido es que la ondulación es lineal en alpha, y que
-    // con alpha = 100 tres cuartas partes de ella las fabrica el propio
-    // término integral: 0.2226 A de desviación sobre una referencia de 0.5 A,
-    // contra 0.0112 A con alpha = 1. Alpha está en ciclo de trabajo por
-    // segundo, y el punto de equilibrio se mueve unos 1e-3 por segundo
-    // mientras el supercapacitor se descarga, así que 100 sobraba por cuatro
-    // órdenes de magnitud.
+    // What alpha actually buys is startup: the integrator has to climb from
+    // zero to the equilibrium duty, which takes d_eq/alpha seconds, here
+    // 0.36/2 = 180 ms. Below 2 the ripple stops falling and startup stretches
+    // to 700 ms, so there is no reason to go lower.
     //
-    // Lo único que alpha compra de verdad es el arranque: el integrador tiene
-    // que trepar desde cero hasta el ciclo de trabajo de equilibrio, y tarda
-    // d_eq/alpha segundos — 0.36/2 = 180 ms acá. Por debajo de 2 la
-    // ondulación ya no baja (0.0245 A contra 0.0230 A en alpha = 0.5) y el
-    // arranque se va a 700 ms, así que no hay motivo para seguir bajando.
-    //
-    // Lambda queda en 0.01 porque es donde termina la otra mitad: de 0.05 a
-    // 0.02, con alpha fijo, la ondulación cayó 5.1 veces.
+    // Lambda is 0.01 because that is where the other half ends up: 0.05 to
+    // 0.02 at fixed alpha dropped the ripple 5.1x.
     parameter signed [31:0] GAIN_LAMBDA_RST = 32'h00000029,  //  0.01 (41/4096)
     parameter signed [31:0] GAIN_ALPHA_RST  = 32'h00002000   //  2.0  (8192/4096)
 ) (
@@ -278,19 +188,19 @@ module uart_rx_decoder #(
 );
 
   //------------------------------------------------------------------
-  // Constantes del protocolo
+  // Protocol constants
   //------------------------------------------------------------------
   localparam [7:0] SYNC = 8'hAA;
 
   localparam [7:0] OP_WRITE = 8'h01;
   localparam [7:0] OP_READ  = 8'h02;
 
-  localparam [7:0] ST_OK        = 8'h00;  // Aplicado tal cual se pidió
-  localparam [7:0] ST_BAD_ADDR  = 8'h01;  // Registro inexistente
-  localparam [7:0] ST_READ_ONLY = 8'h02;  // Escritura sobre un registro de sólo lectura
-  localparam [7:0] ST_BAD_OP    = 8'h03;  // Operación desconocida
-  localparam [7:0] ST_RANGE     = 8'h04;  // Valor fuera del rango del registro
-  localparam [7:0] ST_BUSY      = 8'h05;  // El registro no se puede cambiar ahora
+  localparam [7:0] ST_OK        = 8'h00;  // applied exactly as asked
+  localparam [7:0] ST_BAD_ADDR  = 8'h01;  // no such register
+  localparam [7:0] ST_READ_ONLY = 8'h02;  // write to a read-only register
+  localparam [7:0] ST_BAD_OP    = 8'h03;  // unknown operation
+  localparam [7:0] ST_RANGE     = 8'h04;  // value out of range
+  localparam [7:0] ST_BUSY      = 8'h05;  // register cannot be changed now
 
   localparam [7:0] REG_CONFIG    = 8'h00;
   localparam [7:0] REG_STREAM    = 8'h01;
@@ -312,22 +222,22 @@ module uart_rx_decoder #(
   localparam [7:0] REG_STATUS    = 8'h70;
 
   //------------------------------------------------------------------
-  // Estados de la FSM de recepción (dominio clk_50)
+  // Receive FSM states (clk_50 domain)
   //------------------------------------------------------------------
-  // El receptor UART deja data_valid en alto un solo ciclo y actualiza
-  // received_byte al final de ese ciclo, así que cada byte se toma en dos
-  // estados: uno espera el pulso y el otro lee el dato cuando el pulso cae.
-  localparam [3:0] S_IDLE      = 4'd0;  // Esperando el byte de sincronismo
-  localparam [3:0] S_SYNC_TAKE = 4'd1;  // Leyendo el byte que podría ser el sincronismo
-  localparam [3:0] S_BYTE_WAIT = 4'd2;  // Esperando el próximo byte de la trama
-  localparam [3:0] S_BYTE_TAKE = 4'd3;  // Leyendo ese byte
-  localparam [3:0] S_EXEC      = 4'd4;  // CRC verificado: aplicar y decidir el estado
-  localparam [3:0] S_CRC_FEED  = 4'd5;  // Calculando el CRC de la respuesta
-  localparam [3:0] S_CRC_DONE  = 4'd6;  // Un ciclo para que el CRC quede registrado
-  localparam [3:0] S_RESP_WAIT = 4'd7;  // Esperando que el empaquetador la tome
-  localparam [3:0] S_RESP_DROP = 4'd8;  // Esperando que baje el acuse
+  // uart_rx holds data_valid high for one cycle and updates received_byte at
+  // the end of it, so each byte takes two states: one waits for the pulse, the
+  // other reads the data as the pulse falls.
+  localparam [3:0] S_IDLE      = 4'd0;  // waiting for the sync byte
+  localparam [3:0] S_SYNC_TAKE = 4'd1;  // reading a possible sync byte
+  localparam [3:0] S_BYTE_WAIT = 4'd2;  // waiting for the next frame byte
+  localparam [3:0] S_BYTE_TAKE = 4'd3;  // reading that byte
+  localparam [3:0] S_EXEC      = 4'd4;  // CRC checked: apply and set the status
+  localparam [3:0] S_CRC_FEED  = 4'd5;  // computing the response CRC
+  localparam [3:0] S_CRC_DONE  = 4'd6;  // one cycle for the CRC to register
+  localparam [3:0] S_RESP_WAIT = 4'd7;  // waiting for the packer to take it
+  localparam [3:0] S_RESP_DROP = 4'd8;  // waiting for the acknowledgement to fall
 
-  // Índices de los ocho bytes que siguen al sincronismo.
+  // Indices of the eight bytes after the sync byte.
   localparam [2:0] IDX_OP     = 3'd0;
   localparam [2:0] IDX_ADDR   = 3'd1;
   localparam [2:0] IDX_V3     = 3'd2;
@@ -335,31 +245,31 @@ module uart_rx_decoder #(
   localparam [2:0] IDX_CRC_LO = 3'd6;
   localparam [2:0] IDX_CRC_HI = 3'd7;
 
-  // Tiempo máximo de espera entre bytes de una trama.
+  // Longest gap allowed between bytes of a frame.
   //
-  // En el cable un byte tarda ~11 us a 921600 baudios, pero eso no acota el
-  // hueco entre bytes: el anfitrión los entrega en transacciones USB separadas
-  // y el adaptador serie retiene cada una entre 1 y 16 ms. Un timeout de 1 ms
-  // abortaba toda carga legítima. 100 ms no lo alcanza ningún envío real y
-  // sigue liberando la FSM enseguida ante una trama truncada.
+  // A byte takes ~11 us on the wire at 921600 baud, but that does not bound
+  // the gap between bytes: the host sends them in separate USB transactions
+  // and the serial adapter holds each one between 1 and 16 ms. A 1 ms timeout
+  // aborted every legitimate transfer. No real transfer reaches 100 ms, and it
+  // still frees the FSM promptly on a truncated frame.
   //
-  // El mismo plazo vigila el acuse del empaquetador. Ahí sobra por varios
-  // órdenes de magnitud — la respuesta se toma en menos de 300 us — pero
-  // existe para que un empaquetador trabado no deje la recepción muerta.
-  localparam [22:0] BYTE_TIMEOUT = 23'd5000000;  // 100 ms a 50 MHz
+  // The same timeout watches the packer's acknowledgement. It is orders of
+  // magnitude too long there, since the response is taken in under 300 us, but
+  // it stops a stuck packer leaving reception dead.
+  localparam [22:0] BYTE_TIMEOUT = 23'd5000000;  // 100 ms at 50 MHz
 
   //------------------------------------------------------------------
-  // Registros de la FSM (dominio clk_50)
+  // FSM registers (clk_50 domain)
   //------------------------------------------------------------------
-  // Con las comunicaciones siempre habilitadas la rama de reset ya no se
-  // ejecuta en operación normal, así que cada registro necesita un valor
-  // inicial explícito: es el que toma del bitstream al arrancar la FPGA.
+  // With communication always enabled the reset branch never runs in normal
+  // operation, so every register needs an explicit initial value: that is what
+  // it takes from the bitstream when the FPGA starts.
   reg [ 3:0] state       =  4'd0;
   reg [ 2:0] byte_idx    =  3'd0;
   reg [ 7:0] frame_op    =  8'b0;
   reg [ 7:0] frame_addr  =  8'b0;
   reg [31:0] frame_value = 32'b0;
-  reg [15:0] frame_crc   = 16'b0;  // El que vino en la trama
+  reg [15:0] frame_crc   = 16'b0;  // the one that came in the frame
   reg [22:0] byte_timer  = 23'b0;
 
   reg [ 7:0] resp_status =  8'b0;
@@ -367,52 +277,50 @@ module uart_rx_decoder #(
   reg [ 3:0] resp_idx    =  4'd0;
   reg [15:0] resp_crc    = 16'b0;
 
-  // Banco de registros, en el dominio de clk_50. Las referencias y la
-  // configuración se copian al dominio de clk con los avisos de más abajo;
-  // las lecturas se contestan desde acá, así que no cruzan nada.
+  // The register bank, in the clk_50 domain. References and configuration are
+  // copied to the clk domain with the toggles below; reads are answered from
+  // here and cross nothing.
   reg [31:0] cfg_flags = 32'b0;
-  // Sombra de la máscara de telemetría. Cruza al dominio del lazo con su
-  // propio aviso, como la configuración con el suyo: el secuenciador tiene que
-  // ver los trece bits a la vez o armaría una fila con un plan y la mediría
-  // con otro.
+  // Shadow of the telemetry mask. Crosses to the loop domain with its own
+  // toggle: the sequencer has to see all thirteen bits at once or it would
+  // build a row with one plan and measure it with another.
   reg [12:0] Telem_sel = 13'b0;
-  // Sombra de la marcha, para contestar la lectura del 0x01 sin cruzar nada.
-  // La salida hacia el lazo es su sincronización, más abajo.
+  // Shadow of the run bit, to answer a read of 0x01 without crossing. The
+  // output to the loop is its synchronised copy, below.
   reg        Telem_run = 1'b0;
   reg [31:0] I_sc_ref  = 32'b0;
   reg [31:0] I_bat_ref = 32'b0;
   reg [31:0] V_sc_ref  = 32'b0;
   reg [31:0] V_bus_ref = 32'b0;
 
-  // Sombras de las ganancias, en el dominio de clk_50. Cruzan al del lazo con
-  // gain_toggle, igual que las referencias con el suyo.
+  // Shadows of the gains, in the clk_50 domain. They cross to the loop with
+  // gain_toggle, like the references with theirs.
   reg [31:0] Lambda_sc  = GAIN_LAMBDA_RST;
   reg [31:0] Alpha_sc   = GAIN_ALPHA_RST ;
   reg [31:0] Lambda_bat = GAIN_LAMBDA_RST;
   reg [31:0] Alpha_bat  = GAIN_ALPHA_RST ;
 
   //------------------------------------------------------------------
-  // Ganancias en uso, del dominio del lazo al de clk_50
+  // Gains in use, from the loop domain to clk_50
   //------------------------------------------------------------------
-  // Mismo esquema de aviso que las referencias, en el sentido contrario. El
-  // lazo copia las cuatro a la vez y recién entonces invierte el aviso, de
-  // modo que cuando el otro lado detecta el flanco las cuatro palabras llevan
-  // rato quietas. Un sincronizador de dos flip-flops por bit, sobre 128 bits
-  // sin aviso, dejaría leer una palabra partida entre dos valores.
+  // The same toggle scheme as the references, the other way round. The loop
+  // copies all four at once and only then flips the toggle, so by the time the
+  // far side sees the edge the four words have been still for a while. Two
+  // flip-flops per bit over 128 bits with no toggle would let a word be read
+  // split between two values.
   //
-  // Una copia por milisegundo alcanza de sobra: la lectura más rápida que
-  // puede pedir la interfaz tarda unos cien microsegundos de ida y vuelta, y
-  // lo que se está mirando es una ganancia que evoluciona en la escala de las
-  // transiciones de carga.
+  // One copy per millisecond is plenty: the fastest read the host can ask for
+  // takes about a hundred microseconds round trip, and what is being watched
+  // is a gain that evolves on the scale of load transitions.
   reg [ 7:0] mon_div    = 8'b0;
   reg        mon_toggle = 1'b0;
   reg [31:0] mon_lam_sc = 32'b0;
   reg [31:0] mon_alp_sc = 32'b0;
   reg [31:0] mon_lam_bt = 32'b0;
   reg [31:0] mon_alp_bt = 32'b0;
-  // El contador de filas perdidas viaja con las ganancias, por el mismo aviso.
-  // Se lee una vez al terminar una exportación, así que un milisegundo de
-  // atraso no significa nada; lo que importa es que no se lea partido.
+  // The dropped-row counter travels with the gains on the same toggle. It is
+  // read once at the end of an export, so a millisecond of lag means nothing;
+  // what matters is that it is not read torn.
   reg [15:0] mon_drops  = 16'b0;
 
   always @(posedge clk) begin
@@ -449,7 +357,7 @@ module uart_rx_decoder #(
     end
   end
 
-  // La que corresponde a una dirección de ganancia en uso.
+  // The in-use gain matching an address.
   function [31:0] live_of;
     input [7:0] addr;
     begin
@@ -463,11 +371,11 @@ module uart_rx_decoder #(
   endfunction
 
   //------------------------------------------------------------------
-  // Sincronización de las llaves del PWM (dominio clk_50)
+  // PWM switch synchronisation (clk_50 domain)
   //------------------------------------------------------------------
-  // Dos flip-flops contra la metaestabilidad. La palabra de estado se arma
-  // combinacionalmente desde la segunda etapa, así que la lectura del 0x70 se
-  // contesta con el valor del ciclo en que la FSM llega a S_EXEC.
+  // Two flip-flops against metastability. The status word is combinational
+  // from the second stage, so a read of 0x70 answers with the value from the
+  // cycle the FSM reaches S_EXEC.
   reg [1:0] pwm_enable_meta = 2'b0;
   reg [1:0] pwm_enable_sync = 2'b0;
 
@@ -479,28 +387,23 @@ module uart_rx_decoder #(
   wire [31:0] status_word = {30'b0, pwm_enable_sync};
 
   //------------------------------------------------------------------
-  // Divisor de muestreo, para el registro 0x03
+  // Sample divider, for register 0x03
   //------------------------------------------------------------------
-  // Segunda instancia del mismo módulo combinacional que usa el secuenciador,
-  // acá alimentada con la sombra de este dominio. No se cruza el divisor de
-  // vuelta: se recalcula, y dos instancias del mismo módulo no pueden
-  // discrepar. Que discrepen sería que el anfitrión arme su eje temporal con
-  // un período que la placa no está usando, y nada en los datos lo delataría.
+  // A second instance of the combinational module the sequencer uses, fed here
+  // from this domain's shadow. The divider is not crossed back, it is
+  // recomputed: two instances of the same module cannot disagree, and a
+  // disagreement would mean the host building its time axis with a period the
+  // board is not using, with nothing in the data to show it. The synthesiser
+  // keeps only the div logic; the rest of the plan has no load here.
   //
-  // El sintetizador se queda sólo con la lógica de `div`; el resto del plan no
-  // tiene carga en esta instancia.
-  // Combinacional desde la máscara, y registrado antes de que lo vea el banco
-  // de registros.
+  // The result is registered before the register bank sees it. Without that,
+  // the planner's whole thirteen-stage chain fell between Telem_sel and
+  // resp_value inside one clk_50 cycle, with the bank's read mux on top, and
+  // was the critical path of the design at -0.179 ns.
   //
-  // Sin ese registro la cadena entera del planificador -- trece etapas -- caía
-  // entre `Telem_sel` y `resp_value` dentro de un solo ciclo de clk_50, con el
-  // multiplexor de lectura del banco encima, y era el camino crítico de todo
-  // el diseño: terminó en -0.179 ns.
-  //
-  // Registrarlo no cuesta latencia útil. `Telem_sel` sólo cambia cuando el
-  // anfitrión escribe el 0x02, y la lectura del 0x03 llega en una trama
-  // aparte, unos 98 us más tarde: casi cinco mil ciclos de clk_50 para un
-  // valor que ya está listo en el siguiente.
+  // Registering costs no useful latency: Telem_sel only changes when the host
+  // writes 0x02, and the read of 0x03 arrives in a separate frame about 98 us
+  // later.
   wire [ 7:0] telem_div_c;
   reg  [ 7:0] telem_div = 8'd0;
 
@@ -518,8 +421,8 @@ module uart_rx_decoder #(
       .div        (telem_div_c)
   );
 
-  // La sombra que corresponde a una dirección de ganancia. Existe para que la
-  // lectura y el rechazo por signo no repitan el mismo case dos veces.
+  // The shadow gain matching an address. Exists so the read and the sign
+  // rejection do not repeat the same case twice.
   function [31:0] gain_of;
     input [7:0] addr;
     begin
@@ -533,11 +436,10 @@ module uart_rx_decoder #(
   endfunction
 
   //------------------------------------------------------------------
-  // Cálculo del CRC de recepción
+  // Receive CRC
   //------------------------------------------------------------------
-  // Se alimenta con el sincronismo y con los seis bytes de OP..V0. Los dos
-  // bytes de CRC que llegan al final no entran en el cálculo: son con lo que
-  // se compara.
+  // Fed with the sync byte and the six bytes OP..V0. The two CRC bytes at the
+  // end are not part of the calculation; they are what it is compared with.
   wire        rx_crc_take;
   wire        rx_crc_init;
   wire [15:0] rx_crc     ;
@@ -555,11 +457,11 @@ module uart_rx_decoder #(
   );
 
   //------------------------------------------------------------------
-  // Cálculo del CRC de la respuesta
+  // Response CRC
   //------------------------------------------------------------------
-  // Los diez bytes del paquete que van antes del CRC, uno por ciclo. El
-  // selector es combinacional sobre el índice, de modo que no hace falta
-  // armar el paquete en un registro aparte: resp_packet lo concatena solo.
+  // The packet's ten bytes before the CRC, one per cycle. The selector is
+  // combinational on the index, so the packet needs no separate register:
+  // resp_packet concatenates it directly.
   reg  [ 7:0] resp_byte_c;
   wire        tx_crc_init;
   wire        tx_crc_take;
@@ -591,14 +493,14 @@ module uart_rx_decoder #(
       .crc       (tx_crc     )
   );
 
-  // El CRC viaja con el byte menos significativo primero, igual que en la
-  // trama de comando y que en Modbus.
+  // The CRC goes least significant byte first, as in the command frame and in
+  // Modbus.
   assign resp_packet = {8'hFF, 8'h4A, frame_op, resp_status,
                         8'h00, frame_addr, resp_value,
                         resp_crc[7:0], resp_crc[15:8]};
 
   //------------------------------------------------------------------
-  // Acuse del empaquetador, cruzado al dominio de clk_50
+  // Packer acknowledgement, crossed into the clk_50 domain
   //------------------------------------------------------------------
   reg ack_meta = 1'b0;
   reg ack_sync = 1'b0;
@@ -609,16 +511,13 @@ module uart_rx_decoder #(
   end
 
   //------------------------------------------------------------------
-  // Avisos de cruce de dominio hacia clk
+  // Domain crossing toggles, towards clk
   //------------------------------------------------------------------
-  // Antes las referencias se aplicaban con un flanco de KEY[0], y era la
-  // demora humana entre el último byte y el pulsador lo que garantizaba que
-  // los registros sombra estuvieran quietos al muestrearlos. Sin ese pulsador
-  // hace falta el equivalente explícito: la FSM invierte un bit de aviso al
-  // terminar de escribir, ese único bit cruza por dos flip-flops y el flanco
-  // resultante es el que dispara la carga. Cuando el flanco se detecta, el
-  // dato lleva al menos dos ciclos de clk (unos 8 us, ~400 ciclos de clk_50)
-  // sin cambiar, así que no puede leerse mezclado.
+  // The FSM flips a toggle bit when it finishes writing. That single bit
+  // crosses through two flip-flops and the resulting edge triggers the load.
+  // By the time the edge is detected the data has been unchanged for at least
+  // two clk cycles, about 8 us or 400 clk_50 cycles, so it cannot be read
+  // torn.
   reg  ref_toggle   = 1'b0;
   reg  cfg_toggle   = 1'b0;
   reg  gain_toggle  = 1'b0;
@@ -636,22 +535,22 @@ module uart_rx_decoder #(
   reg  sel_tog_sync = 1'b0;
   reg  sel_tog_prev = 1'b0;
   reg  run_meta     = 1'b0;
-  wire pe                 ;  // Pulso de carga de referencias, un ciclo de clk
+  wire pe                 ;  // reference load pulse, one clk cycle
 
-  // Lógica de rampa (dominio clk)
+  // Ramp logic (clk domain)
   reg [ 7:0] count      = 0                ;
   reg        change_ref = 1'b0             ;
   reg [31:0] step       = 0.001 * (2 ** 20);  // 200*0.000005
 
   //------------------------------------------------------------------
-  // FSM de recepción (sincronizada con clk_50)
+  // Receive FSM (clk_50 domain)
   //------------------------------------------------------------------
   always @(posedge clk_50) begin
     if (!reset_n) begin
-      // Sin este reset la FSM no tendría forma de salir de un estado de
-      // espera: una trama truncada la dejaría aguardando bytes que nunca
-      // llegan. El timeout cubre el mismo caso en operación normal, donde
-      // esta rama no se ejecuta nunca.
+      // Without this reset the FSM would have no way out of a waiting state:
+      // a truncated frame would leave it waiting for bytes that never come.
+      // The timeout covers the same case in normal operation, where this
+      // branch never runs.
       state       <=  4'd0;
       byte_idx    <=  3'd0;
       byte_timer  <= 23'b0;
@@ -669,16 +568,15 @@ module uart_rx_decoder #(
       resp_crc    <= 16'b0;
     end else if ((state == S_BYTE_WAIT || state == S_RESP_WAIT ||
                   state == S_RESP_DROP) && byte_timer >= BYTE_TIMEOUT) begin
-      // Trama truncada, o empaquetador que no acusa: se abandona y se vuelve
-      // a esperar un sincronismo. Una trama a medias nunca se aplica, porque
-      // aplicar es lo último que pasa y sólo con el CRC verificado.
+      // Truncated frame, or a packer that never acknowledges: give up and go
+      // back to waiting for a sync byte. A half frame is never applied,
+      // because applying happens last and only with the CRC checked.
       state      <=  4'd0;
       byte_idx   <=  3'd0;
       byte_timer <= 23'b0;
       resp_req   <=  1'b0;
     end else begin
-      // El temporizador corre mientras se espera algo y se reinicia con cada
-      // byte que llega.
+      // The timer runs while waiting and restarts on every byte.
       if (state == S_BYTE_WAIT || state == S_RESP_WAIT || state == S_RESP_DROP)
         byte_timer <= (data_valid) ? 23'b0 : byte_timer + 23'd1;
       else byte_timer <= 23'b0;
@@ -689,9 +587,9 @@ module uart_rx_decoder #(
           if (data_valid) state <= S_SYNC_TAKE;
         end
 
-        // Un byte que no es el sincronismo se descarta sin más. Es el caso
-        // normal si algo acopla ruido a la línea RX, y también el de los
-        // bytes sobrantes de una trama que falló el CRC.
+        // A byte that is not the sync byte is discarded. That is the normal
+        // case when something couples noise into RX, and also the leftover
+        // bytes of a frame that failed its CRC.
         S_SYNC_TAKE: begin
           if (!data_valid) begin
             if (received_byte == SYNC) begin
@@ -725,11 +623,11 @@ module uart_rx_decoder #(
         end
 
         //--------------------------------------------------------------
-        // Trama completa. frame_crc[15:8] se asignó en el mismo flanco que
-        // llevó la FSM hasta acá, así que ya está disponible.
+        // Complete frame. frame_crc[15:8] was assigned on the same edge that
+        // brought the FSM here, so it is already available.
         S_EXEC: begin
           if (rx_crc != frame_crc) begin
-            // CRC malo: no se aplica nada y no se contesta.
+            // Bad CRC: nothing is applied and nothing is answered.
             state <= S_IDLE;
           end else begin
             resp_idx <= 4'd0      ;
@@ -738,18 +636,16 @@ module uart_rx_decoder #(
             if (frame_op == OP_WRITE) begin
               case (frame_addr)
                 REG_CONFIG: begin
-                  // Sólo dieciséis bits son reales. Se guarda lo enmascarado y
-                  // se contesta eso mismo, así el anfitrión ve qué quedó.
+                  // Only sixteen bits are real. The masked value is stored
+                  // and echoed, so the host sees what was kept.
                   cfg_flags   <= {16'b0, frame_value[15:0]};
                   cfg_toggle  <= ~cfg_toggle               ;
                   resp_value  <= {16'b0, frame_value[15:0]};
                   resp_status <= ST_OK                     ;
                 end
                 REG_STREAM: begin
-                  // Marcha o paro, y nada más. Los ocho modos de transmisión
-                  // que había acá — una señal, un par, todas — desaparecieron
-                  // con las claves KLV fijas: cualquiera de ellos es hoy una
-                  // máscara escrita en el 0x02.
+                  // Run or stop, nothing else. Any transmission mode is now
+                  // a mask written to 0x02.
                   if (frame_value > 32'd1) begin
                     resp_value  <= {31'b0, Telem_run};
                     resp_status <= ST_RANGE          ;
@@ -760,14 +656,14 @@ module uart_rx_decoder #(
                   end
                 end
                 REG_TELEM_SEL: begin
-                  // Sólo trece bits existen. Se guarda lo enmascarado y se
-                  // contesta eso, así una selección que no cabe vuelve
-                  // visiblemente cambiada en vez de recortada en silencio.
+                  // Only thirteen bits exist. The masked value is stored and
+                  // echoed, so a selection that does not fit comes back
+                  // visibly changed rather than silently trimmed.
                   //
-                  // Con la telemetría en marcha no se toca: el secuenciador
-                  // está armando filas con este plan, y cambiarlo a mitad de
-                  // camino le daría al anfitrión una fila con un largo y otra
-                  // con otro sin ninguna forma de notarlo. Hay que parar.
+                  // Not touched while telemetry is running: the sequencer is
+                  // building rows to this plan, and changing it midway would
+                  // give the host one row of one length and the next of
+                  // another with no way to notice. Stop first.
                   if (Telem_run) begin
                     resp_value  <= {19'b0, Telem_sel};
                     resp_status <= ST_BUSY           ;
@@ -779,9 +675,9 @@ module uart_rx_decoder #(
                   end
                 end
                 REG_TELEM_DIV: begin
-                  // El período de muestreo lo decide la placa a partir de la
-                  // selección. Que lo fijara el anfitrión sería dejarle elegir
-                  // un ritmo que no entra en el cable.
+                  // The board decides the sampling period from the
+                  // selection. Letting the host set it would let it choose a
+                  // rate that does not fit on the wire.
                   resp_value  <= {24'b0, telem_div};
                   resp_status <= ST_READ_ONLY      ;
                 end
@@ -808,23 +704,23 @@ module uart_rx_decoder #(
                   resp_status <= ST_OK      ;
                 end
                 REG_V_BUS_REF: begin
-                  // Se contesta el objetivo, no el valor instantáneo de la
-                  // rampa: es lo que quedó en el registro. La rampa es cosa
-                  // del dominio de clk y cambia en cada ciclo del lazo.
+                  // The target is echoed, not the ramp's instantaneous
+                  // value: that is what ended up in the register. The ramp
+                  // belongs to the clk domain and moves every loop cycle.
                   V_bus_ref   <= frame_value;
                   ref_toggle  <= ~ref_toggle;
                   resp_value  <= frame_value;
                   resp_status <= ST_OK      ;
                 end
-                // Las cuatro ganancias comparten el mismo trato, así que se
-                // resuelven con una sola rama: cuál se escribe lo decide el
-                // bit bajo de la dirección, y el rechazo por signo es común.
+                // The four gains are treated identically, so one branch
+                // covers them: the low address bits pick which one is
+                // written, and the sign rejection is shared.
                 REG_LAMBDA_SC, REG_ALPHA_SC, REG_LAMBDA_BT, REG_ALPHA_BT: begin
                   if (frame_value[31]) begin
-                    // Negativa: en el Super-Twisting las dos ganancias son
-                    // positivas por construcción. Una con el signo cambiado no
-                    // da un control peor, da uno que empuja para el lado
-                    // contrario del deslizamiento.
+                    // Negative: both super-twisting gains are positive by
+                    // construction. A flipped sign does not give worse
+                    // control, it gives control that pushes the wrong way off
+                    // the sliding surface.
                     resp_value  <= gain_of(frame_addr);
                     resp_status <= ST_RANGE           ;
                   end else begin
@@ -840,8 +736,8 @@ module uart_rx_decoder #(
                   end
                 end
                 REG_LAM_SC_L, REG_ALP_SC_L, REG_LAM_BT_L, REG_ALP_BT_L: begin
-                  // Lo que el control está usando no se escribe: se escribe el
-                  // 0x20, o se enciende la ley adaptiva.
+                  // What the control is using is not written: write 0x20, or
+                  // turn the adaptive law on.
                   resp_value  <= live_of(frame_addr);
                   resp_status <= ST_READ_ONLY       ;
                 end
@@ -917,13 +813,13 @@ module uart_rx_decoder #(
         end
 
         //--------------------------------------------------------------
-        // Diez bytes, uno por ciclo, hacia el acumulador de CRC.
+        // Ten bytes, one per cycle, into the CRC accumulator.
         S_CRC_FEED: begin
           if (resp_idx == 4'd9) state <= S_CRC_DONE;
           else resp_idx <= resp_idx + 4'd1;
         end
 
-        // El CRC queda registrado un ciclo después del último byte.
+        // The CRC registers one cycle after the last byte.
         S_CRC_DONE: begin
           resp_crc <= tx_crc     ;
           resp_req <= 1'b1       ;
@@ -931,9 +827,9 @@ module uart_rx_decoder #(
         end
 
         //--------------------------------------------------------------
-        // Handshake de cuatro fases con el empaquetador. resp_packet queda
-        // quieto durante toda la espera, así que el otro dominio lo muestrea
-        // sin riesgo: lo único que cruza como flanco es resp_req.
+        // Four-phase handshake with the packer. resp_packet stays still for
+        // the whole wait, so the other domain samples it safely: the only
+        // thing crossing as an edge is resp_req.
         S_RESP_WAIT: begin
           if (ack_sync) begin
             resp_req <= 1'b0       ;
@@ -951,14 +847,14 @@ module uart_rx_decoder #(
   end
 
   //------------------------------------------------------------------
-  // Cruce de dominio y aplicación de lo recibido (sincronizado con clk)
+  // Domain crossing and application of what was received (clk domain)
   //------------------------------------------------------------------
 
-  // El esquema supone que entre dos escrituras completas pasan al menos dos
-  // ciclos de clk. Si dos avisos se invirtieran dentro del mismo ciclo el bit
-  // volvería a su valor anterior y no habría flanco que detectar. Una trama
-  // entera son nueve bytes, unos 98 us a 921600 baudios, más de veinte veces
-  // el período de clk, así que no puede ocurrir por la UART.
+  // This assumes at least two clk cycles between two complete writes. If two
+  // toggles flipped inside one cycle the bit would return to its previous
+  // value and there would be no edge to detect. A whole frame is nine bytes,
+  // about 98 us at 921600 baud, more than twenty times the clk period, so it
+  // cannot happen over the UART.
   always @(posedge clk) begin
     ref_tog_meta <= ref_toggle  ;
     ref_tog_sync <= ref_tog_meta;
@@ -973,10 +869,9 @@ module uart_rx_decoder #(
     sel_tog_sync <= sel_tog_meta;
     sel_tog_prev <= sel_tog_sync;
 
-    // La marcha es un bit solo, así que no puede leerse partida y no necesita
-    // aviso: dos flip-flops alcanzan. Igual llega después que la máscara, que
-    // es lo que importa — entre las dos escrituras hay una trama entera, unos
-    // 98 us, y el aviso de la máscara tarda tres ciclos del lazo.
+    // The run bit is one bit, so it cannot be read torn and needs no toggle:
+    // two flip-flops are enough. It still arrives after the mask, which is
+    // what matters, since a whole frame separates the two writes.
     if (~reset_n) begin
       run_meta  <= 1'b0;
       telem_run <= 1'b0;
@@ -988,9 +883,9 @@ module uart_rx_decoder #(
     if (~reset_n) telem_sel <= 13'b0;
     else if (sel_tog_sync ^ sel_tog_prev) telem_sel <= Telem_sel;
 
-    // Las ganancias se cargan de golpe en el flanco de su propio aviso. Las
-    // cuatro juntas aunque se haya escrito una sola: las otras tres se copian
-    // sobre sí mismas, que no es un cambio.
+    // The gains load together on their own toggle edge. All four even when
+    // only one was written: the other three copy onto themselves, which is no
+    // change.
     if (~reset_n) begin
       lambda_sc  <= GAIN_LAMBDA_RST;
       alpha_sc   <= GAIN_ALPHA_RST ;
@@ -1003,17 +898,17 @@ module uart_rx_decoder #(
       alpha_bat  <= Alpha_bat ;
     end
 
-    // La configuración se copia en el flanco de su propio aviso, de forma que
-    // una escritura de referencia no la vuelve a muestrear ni al revés.
+    // The configuration copies on its own toggle edge, so a reference write
+    // does not resample it or the other way round.
     //
-    // El reset se atiende acá y no en el dominio de clk_50 porque este es el
-    // registro que ve el control: si sólo se limpiara cfg_flags, la salida
-    // seguiría entregando el valor viejo hasta la escritura siguiente.
+    // Reset is handled here and not in the clk_50 domain because this is the
+    // register the control sees: clearing only cfg_flags would leave the
+    // output delivering the old value until the next write.
     if (~reset_n) control_config <= 16'b0;
     else if (cfg_tog_sync ^ cfg_tog_prev) control_config <= cfg_flags[15:0];
   end
 
-  // Un flanco en cualquier sentido del bit de aviso es una referencia nueva.
+  // An edge either way on the toggle bit means a new reference.
   assign pe = ref_tog_sync ^ ref_tog_prev;
 
   always @(posedge clk) begin
@@ -1029,10 +924,9 @@ module uart_rx_decoder #(
       change_ref <= 1'b1     ;
       count      <= 8'b0     ;
     end else if (change_ref) begin
-      // Rampa de la referencia del bus: se acerca al objetivo de a un paso por
-      // ciclo del lazo en vez de saltar, para no pedirle al convertidor un
-      // escalón de tensión. Quitar KEY[0] no la afectó; sigue siendo el
-      // limitador de pendiente de esta referencia y de ninguna otra.
+      // Bus reference ramp: approaches the target one step per loop cycle
+      // rather than jumping, so the converter is never asked for a voltage
+      // step. It rate-limits this reference and no other.
       if (v_bus_ref - V_bus_ref < step || V_bus_ref - v_bus_ref < step) begin
         v_bus_ref  <= V_bus_ref;
         change_ref <= 1'b0     ;

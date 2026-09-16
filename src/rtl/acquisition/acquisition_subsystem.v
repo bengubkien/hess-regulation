@@ -1,40 +1,20 @@
-//======================================================================
+// Wrapper around the Qsys modular ADC IP.
 //
-// @file       acquisition_subsystem.v
-// @brief      Controlador para el IP del ADC modular de Intel MAX10.
-//             Encapsula la lógica de secuenciación y demultiplexación.
+// Two pieces of logic:
 //
-// @author     Benjamín Gubkien
-// @date       2025-06-26
+//   1. A command sequencer that continuously requests conversions on channels
+//      1 to 5.
+//   2. A demultiplexer that takes the responses, which all arrive on one data
+//      bus, and stores each channel's value in its own register.
 //
-//======================================================================
-
-
-//======================================================================
-// @module    acquisition_subsystem
-// @brief     Gestiona el IP del ADC y proporciona las lecturas de los canales.
+// The rest of the design just reads the latest value of each channel.
 //
-// @details
-// Este módulo actúa como un "wrapper" o "driver" para el IP `adc_qsys` generado
-// por la herramienta Platform Designer (Qsys) de Intel. Su propósito es
-// abstraer la complejidad de la interfaz de comandos y respuestas del IP.
+// Note: the demux runs off a local counter rather than the channel field of
+// the response, and that counter has no reset. See README.md.
 //
-// El controlador implementa dos lógicas principales:
-// 1.  Secuenciador de comandos: Envía continuamente comandos al IP del ADC
-//     para que realice conversiones en los canales del 1 al 5 de forma secuencial.
-// 2.  Demultiplexor de respuestas: Recibe las respuestas del ADC, que llegan
-//     en un único bus de datos, y las demultiplexa, almacenando el valor de cada
-//     canal en su propio registro de salida (`adc_channel_1` a `adc_channel_5`).
-//
-// El resultado es una interfaz simple donde el resto del sistema puede leer
-// directamente el último valor convertido de cada canal sin preocuparse por
-// la gestión del ADC.
-//
-// @port      clk      								- Entrada, 1-bit,  Reloj principal del sistema (50 MHz) para el IP del ADC.
-// @port      reset_n        			 			- Entrada, 1-bit,  Reset síncrono activo en bajo.
-// @port      sampling_clk   			    		- Salida,  1-bit,  Reloj de salida del ADC, sincronizado con las respuestas.
-// @port      adc_channel_1 a adc_channel_5 	- Salida, 12-bit, Último valor crudo leído de cada canal del ADC.
-//======================================================================
+//   clk               50 MHz.
+//   reset_n           Active low.
+//   adc_channel_1..5  Latest raw count for each channel.
 
 module acquisition_subsystem (
     input         clk,
@@ -47,25 +27,25 @@ module acquisition_subsystem (
     output [11:0] adc_channel_5
 );
 
-  // Señales de interfaz con el IP del ADC
-  // Comandos hacia el ADC
+  // ADC IP interface
+  // Commands to the ADC
   wire        w_adc_cmd_valid;
   wire [ 4:0] w_adc_cmd_channel;
   wire        w_adc_cmd_sop;  // Start of Packet
   wire        w_adc_cmd_eop;  // End of Packet
   wire        w_adc_cmd_ready;
 
-  // Respuestas desde el ADC
+  // Responses from the ADC
   wire        w_adc_rsp_valid;
   wire [ 4:0] w_adc_rsp_channel;
   wire [11:0] w_adc_rsp_data;
   wire        w_adc_rsp_sop;
   wire        w_adc_rsp_eop;
 
-  // Lógica interna del controlador
-  reg  [ 2:0] r_seq_channel = 3'b000;  // Canal actual en la secuencia de solicitud.
+  // Controller state
+  reg  [ 2:0] r_seq_channel = 3'b000;  // Current channel in the request sequence.
 
-  // Registros de salida para cada canal
+  // Output register per channel
   reg  [11:0] r_adc_ch1;
   reg  [11:0] r_adc_ch2;
   reg  [11:0] r_adc_ch3;
@@ -73,7 +53,7 @@ module acquisition_subsystem (
   reg  [11:0] r_adc_ch5;
 
   //--------------------------------------------------------------------
-  // Instanciación del IP Core del ADC
+  // ADC IP core
   //--------------------------------------------------------------------
   adc_qsys ADC_INST (
       .clk_clk(clk),
@@ -92,19 +72,19 @@ module acquisition_subsystem (
   );
 
   //--------------------------------------------------------------------
-  // Lógica del Secuenciador de Comandos
+  // Command sequencer
   //--------------------------------------------------------------------
-  // Genera continuamente solicitudes de conversión para los canales 1 a 5.
+  // Continuously requests conversions on channels 1 to 5.
   assign w_adc_cmd_sop = 1'b1;
   assign w_adc_cmd_eop = 1'b1;
-  assign w_adc_cmd_valid = 1'b1;  // Siempre estamos listos para enviar un comando
-  assign w_adc_cmd_channel = r_seq_channel + 5'd1;  // El IP espera canales base 1
+  assign w_adc_cmd_valid = 1'b1;  // Always ready to send a command
+  assign w_adc_cmd_channel = r_seq_channel + 5'd1;  // The IP expects channels numbered from 1
 
   //--------------------------------------------------------------------
-  // Lógica del Demultiplexor de Respuestas
+  // Response demultiplexer
   //--------------------------------------------------------------------
-  // Captura los datos de la respuesta y los almacena en el registro del canal correspondiente.
-  // También actualiza el secuenciador para solicitar el siguiente canal.
+  // Capture the response data into the matching channel register.
+  // Also advances the sequencer to the next channel.
   always @(posedge sampling_clk) begin
     if (w_adc_rsp_valid) begin
       case (r_seq_channel)
@@ -133,7 +113,7 @@ module acquisition_subsystem (
   end
 
   //--------------------------------------------------------------------
-  // Asignación final a los puertos de salida
+  // Outputs
   //--------------------------------------------------------------------
   assign adc_channel_1 = r_adc_ch1;
   assign adc_channel_2 = r_adc_ch2;

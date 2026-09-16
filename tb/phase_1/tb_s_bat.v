@@ -1,44 +1,28 @@
-//======================================================================
+// Checks the battery sliding surface, s_bat, and how it combines the voltage
+// and current errors:
 //
-// @file       tb_s_bat.v
-// @brief      Testbench para el calculador de superficie s_bat.
-//
-// @author     bengubkien
-// @date       2026-03-27
-//
-//======================================================================
+//   1. Both errors together.
+//   2. Current error only.
+//   3. Voltage error only.
 
-//======================================================================
-// @module    tb_s_bat
-// @brief     Verifica el cálculo de la superficie de deslizamiento de la batería.
-//
-// @details
-// Valida el módulo s_bat comprobando la combinación de errores de tensión
-// y corriente para el control STC. Se verifican casos de:
-// 1. Errores nulos.
-// 2. Error de corriente únicamente.
-// 3. Error de tensión únicamente.
-// 4. Errores combinados.
-//
-//======================================================================
 `timescale 1ns / 1ps
 
 module tb_s_bat;
 
 
   //--------------------------------------------------------------------
-  // Parámetros
+  // Parameters
   //--------------------------------------------------------------------
   localparam Q20 = 1 << 20;
   
   //--------------------------------------------------------------------
-  // Señales del DUT
+  // DUT signals
   //--------------------------------------------------------------------
   reg signed [31:0] i_bat, i_bat_ref, v_sc_ref, v_sc;
   wire signed [31:0] s_bat_val;
 
   //--------------------------------------------------------------------
-  // Infraestructura de pruebas
+  // Test harness
   //--------------------------------------------------------------------
   integer pass_count = 0;
   integer fail_count = 0;
@@ -51,16 +35,16 @@ module tb_s_bat;
       total_tests = total_tests + 1;
       if (condition) begin
         pass_count = pass_count + 1;
-        $display("[APROBADO] %0s", name);
+        $display("[PASS] %0s", name);
       end else begin
         fail_count = fail_count + 1;
-        $display("[FALLIDO] %0s", name);
+        $display("[FAIL] %0s", name);
       end
     end
   endtask
   
   //--------------------------------------------------------------------
-  // Instanciación del DUT
+  // DUT
   //--------------------------------------------------------------------
   s_bat DUT (
     .i_bat(i_bat), .i_bat_ref(i_bat_ref), 
@@ -69,11 +53,11 @@ module tb_s_bat;
   );
 
   //--------------------------------------------------------------------
-  // Secuencia de pruebas
+  // Test sequence
   //--------------------------------------------------------------------
   initial begin
     $display("=======================================================");
-    $display(" Fase 1.7: Superficie de deslizamiento de la batería");
+    $display(" Phase 1.7: Battery sliding surface");
     $display("=======================================================");
 
 
@@ -82,38 +66,38 @@ module tb_s_bat;
     //------------------------------------------------------------------
     i_bat = 0; i_bat_ref = 0; v_sc_ref = 0; v_sc = 0;
     #10;
-    check("T1 (Ceros): s_bat == 0.0", s_bat_val == 32'sd0);
+    check("T1 (zeros): s_bat == 0.0", s_bat_val == 32'sd0);
     
     //------------------------------------------------------------------
-    // Prueba 2: Solo error de corriente
+    // Test 2: current error only
     //------------------------------------------------------------------
     i_bat = 5 * Q20; i_bat_ref = 1 * Q20; v_sc_ref = 0; v_sc = 0;
     #10;
-    check("T2 (Error I): s_bat == 4.0", s_bat_val == 4 * Q20);
+    check("T2 (current error): s_bat == 4.0", s_bat_val == 4 * Q20);
     
     //------------------------------------------------------------------
-    // Prueba 3: Solo error de tensión
+    // Test 3: voltage error only
     //------------------------------------------------------------------
     i_bat = 0; i_bat_ref = 0; v_sc_ref = 12 * Q20; v_sc = 13 * Q20;
     #10;
-    check("T3 (Error V): s_bat == 20.0", s_bat_val == 20 * Q20);
+    check("T3 (voltage error): s_bat == 20.0", s_bat_val == 20 * Q20);
     
     //------------------------------------------------------------------
     // Prueba 4: Errores combinados
     //------------------------------------------------------------------
     i_bat = 1 * Q20; i_bat_ref = 3 * Q20; v_sc = 11 * Q20; v_sc_ref = 12 * Q20;
     #10;
-    check("T4 (Mixto): s_bat == -22.0", s_bat_val == -22 * Q20);
+    check("T4 (both): s_bat == -22.0", s_bat_val == -22 * Q20);
     
     //------------------------------------------------------------------
     // Resumen
     //------------------------------------------------------------------
     $display("========================================");
-    $display(" s_bat Surface: %0d/%0d APROBADOS", pass_count, total_tests);
+    $display(" s_bat surface: %0d/%0d PASSED", pass_count, total_tests);
     if (fail_count > 0)
-      $display(" *** %0d FALLIDOS ***", fail_count);
+      $display(" *** %0d FAILED ***", fail_count);
     else
-      $display(" TODOS LOS TESTS APROBADOS");
+      $display(" ALL TESTS PASSED");
     $display("========================================");
     $stop;
   end

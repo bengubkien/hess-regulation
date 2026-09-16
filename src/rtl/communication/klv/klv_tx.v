@@ -1,47 +1,22 @@
-//======================================================================
+// Sends a KLV packet one byte at a time to uart_tx.
 //
-// @file       klv_tx.v
-// @brief      Gestiona la transmisión serie de un paquete KLV, enviándolo
-//             byte a byte a un módulo UART TX.
+// A pulse on start_packet_tx captures klv_packet and klv_packet_len. The FSM
+// then presents each byte on klv_tx_byte, pulses data_valid, waits for
+// uart_tx_done, and moves to the next one.
 //
-// @author     
-// @date     
+// packet_tx_done is low during the transmission and high when the whole packet
+// has gone, which is what klv_packer uses as its ready signal.
 //
-//======================================================================
-
-//======================================================================
-// @module    klv_tx
-// @brief     Serializador de paquetes KLV para un transmisor UART.
-//
-// @details
-// Ya que el módulo de transmisión UART (`uart_tx`) solo puede enviar la
-// información de a un byte, es necesario este módulo para que reciba un
-// paquete KLV completo y lo envíe byte a byte al transmisor.
-//
-// El proceso se inicia con un pulso en `start_packet_tx`. En ese momento, el módulo
-// captura el paquete de datos (`klv_packet`) y su longitud (`klv_packet_len`).
-// Una máquina de estados interna se encarga de:
-// 1.  Presentar el primer byte del paquete en `klv_tx_byte`.
-// 2.  Generar un pulso en `data_valid` para que el `uart_tx` inicie la transmisión.
-// 3.  Esperar a que el `uart_tx` indique que ha terminado (con la señal `uart_tx_done`).
-// 4.  Incrementar el índice y presentar el siguiente byte.
-// 5.  Repetir el proceso hasta que se hayan enviado todos los bytes del paquete.
-//
-// La señal `packet_tx_done` se mantiene en bajo durante la transmisión y vuelve
-// a alto cuando el paquete completo ha sido enviado, sirviendo como señal de
-// "listo" para el módulo `klv_packer`.
-//
-// @port      clk           	- Entrada,  1-bit, Reloj del sistema.
-// @port      reset_n       	- Entrada,  1-bit, Reset síncrono activo en bajo.
-// @port      start_packet_tx - Entrada,  1-bit, "Initiate Transmit". Un pulso inicia la transmisión de un nuevo paquete.
-// @port      uart_tx_active  - Entrada,  1-bit, Señal desde `uart_tx` que indica que está ocupado.
-// @port      uart_tx_done    - Entrada,  1-bit, Pulso desde `uart_tx` que indica que ha terminado de enviar un byte.
-// @port      klv_packet     	- Entrada, 80-bit, El paquete KLV completo a transmitir.
-// @port      klv_packet_len 	- Entrada,  8-bit, La longitud en bytes del paquete actual.
-// @port      data_valid      - Salida ,  1-bit, "data_validite". Pulso de habilitación para el `uart_tx` (equivalente a su `i_Tx_DV`).
-// @port      packet_tx_done  - Salida ,  1-bit, Indica que todos los bytes del paquete han sido enviados. Se mantiene en '1' en estado de reposo.
-// @port      klv_tx_byte 		- Salida ,  8-bit, El byte actual del paquete que se está enviando al `uart_tx`.
-//======================================================================
+//   clk              Clock.
+//   reset_n          Synchronous, active low.
+//   start_packet_tx  One-cycle pulse to start a packet.
+//   uart_tx_active   uart_tx is busy.
+//   uart_tx_done     uart_tx finished a byte.
+//   klv_packet       The whole packet to send.
+//   klv_packet_len   Its length in bytes.
+//   data_valid       Enable pulse for uart_tx.
+//   packet_tx_done   High when idle, low while sending.
+//   klv_tx_byte      The byte currently going to uart_tx.
 
 `timescale 1ns / 1ps
 
@@ -59,21 +34,21 @@ module klv_tx (
 );
 
   //------------------------------------------------------------------
-  // Definición de los estados de la máquina de estados
+  // FSM states
   //------------------------------------------------------------------
-  localparam IDLE    = 2'b00;  // Estado de reposo, esperando un nuevo paquete.
-  localparam TX_BYTE = 2'b01;  // Presenta el siguiente byte en la salida.
-  localparam TX_WAIT = 2'b10;  // Espera a que el UART termine de enviar el byte actual.
+  localparam IDLE    = 2'b00;  // idle, waiting for a new packet
+  localparam TX_BYTE = 2'b01;  // present the next byte
+  localparam TX_WAIT = 2'b10;  // wait for the UART to finish the current byte
 
 
   //------------------------------------------------------------------
-  // Registros y señales internas
+  // Internal registers
   //------------------------------------------------------------------
-  reg  [ 4:0] byte_index       = 0   ;  // Índice del byte actual a transmitir.
-  reg  [ 2:0] state            = IDLE;  // Estado actual de la FSM.
-  reg  [95:0] klv_packet_r           ;  // Registro para almacenar el paquete a transmitir.
-  reg  [ 7:0] klv_packet_len_r       ;  // Registro para almacenar la longitud del paquete.
-  reg  [ 7:0] klv_tx_byte_r          ;  // Registro para el byte de salida.
+  reg  [ 4:0] byte_index       = 0   ;  // which byte is going out
+  reg  [ 2:0] state            = IDLE;  // current FSM state
+  reg  [95:0] klv_packet_r           ;  // packet being transmitted
+  reg  [ 7:0] klv_packet_len_r       ;  // its length
+  reg  [ 7:0] klv_tx_byte_r          ;  // output byte
 
   // Wires intermedios
   wire [95:0] klv_packet_data_valid;
@@ -82,12 +57,12 @@ module klv_tx (
   assign klv_packet_data_valid     = klv_packet    ;
   assign klv_packet_len_data_valid = klv_packet_len;
 
-  // Asignación de la salida desde el registro interno.
+  // Output from the internal register.
   assign klv_tx_byte               = klv_tx_byte_r ;
 
 
   //------------------------------------------------------------------
-  // Máquina de estados principal que gestiona la transmisión byte a byte
+  // FSM: one byte at a time
   //------------------------------------------------------------------
   always @(posedge clk) begin
     if (!reset_n) begin
