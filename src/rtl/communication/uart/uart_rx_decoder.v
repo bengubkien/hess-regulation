@@ -143,20 +143,10 @@ module uart_rx_decoder #(
     // than localparams because the ports use them as initial values and a
     // testbench may want to start elsewhere.
     //
-    // These come from the bench gain sweep of 2026-09-15 (see README.md), four
-    // pairs inside one 30 s capture, so the comparison is at equal bitstream
-    // and operating point, seconds apart. It measured ripple linear in alpha:
-    // at alpha = 100, three quarters of the ripple is made by the integral
-    // term itself, 0.2226 A of deviation on a 0.5 A reference against 0.0112 A
-    // at alpha = 1.
-    //
-    // What alpha actually buys is startup: the integrator has to climb from
-    // zero to the equilibrium duty, which takes d_eq/alpha seconds, here
-    // 0.36/2 = 180 ms. Below 2 the ripple stops falling and startup stretches
-    // to 700 ms, so there is no reason to go lower.
-    //
-    // Lambda is 0.01 because that is where the other half ends up: 0.05 to
-    // 0.02 at fixed alpha dropped the ripple 5.1x.
+    // Both were measured on the bench. alpha buys startup time: the
+    // integrator climbs from zero to the equilibrium duty in d_eq/alpha
+    // seconds, here 0.36/2 = 180 ms. Below 2 that stretches to 700 ms for no
+    // gain, so there is no reason to go lower.
     parameter signed [31:0] GAIN_LAMBDA_RST = 32'h00000029,  //  0.01 (41/4096)
     parameter signed [31:0] GAIN_ALPHA_RST  = 32'h00002000   //  2.0  (8192/4096)
 ) (

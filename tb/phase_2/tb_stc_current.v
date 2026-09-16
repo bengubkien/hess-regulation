@@ -249,22 +249,21 @@ module tb_stc_current;
     // before it starts. alpha sweeps a factor of four, enough to show that it
     // moves the transient and not the steady-state error.
     //
-    // Note this grid no longer contains the RTL power-up pair. Since the
-    // 2026-09-15 sweep that pair is lambda = 0.01, alpha = 2, both below what
-    // is swept here. That is not an omission to paper over by extending the
-    // grid: this bench runs the battery branch at 24 V / 48 V with 200 uH and
-    // a 2 A reference, while the new gains were measured on the
-    // supercapacitor branch at 12.19 / 18.28 V with a 0.5 A reference.
-    // Different operating points, and one sweep says nothing about the other.
-    // What is needed is a second operating point in this bench. See
-    // README.md.
+    // Note this grid does not contain the RTL power-up pair, lambda = 0.01
+    // with alpha = 2, which sits below what is swept here. That is not an
+    // omission to paper over by extending the grid: this bench runs the
+    // battery branch at 24 V / 48 V with 200 uH and a 2 A reference, while
+    // those gains were measured on the supercapacitor branch at
+    // 12.19 / 18.28 V with a 0.5 A reference. Different operating points, and
+    // one sweep says nothing about the other. What is needed is a second
+    // operating point in this bench.
 
     run_point(32'sh000000CD, 32'sh00032000,   0.050);
     run_point(32'sh000000CD, 32'sh00064000,   0.050);
     run_point(32'sh000000CD, 32'sh000C8000,   0.050);
 
     run_point(32'sh0000019A, 32'sh00032000,   0.100);
-    run_point(32'sh0000019A, 32'sh00064000,   0.100);  // the power-up pair until 2026-09-15
+    run_point(32'sh0000019A, 32'sh00064000,   0.100);
     run_point(32'sh0000019A, 32'sh000C8000,   0.100);
 
     run_point(32'sh00000333, 32'sh00032000,   0.200);

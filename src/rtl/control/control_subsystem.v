@@ -22,9 +22,8 @@
 // and also carries ADC noise into the duty, so steady-state error is roughly
 // proportional to it.
 //
-// Bench measurements (2026-09-15) put the filtered current ripple at
-// 0.0018*alpha + 4.6*lambda^1.5 amps, so alpha dominates. Power-up defaults
-// are alpha = 2, lambda = 0.01, set in uart_rx_decoder.v.
+// Power-up defaults are alpha = 2, lambda = 0.01, set in uart_rx_decoder.v
+// and measured on the bench.
 //
 // WITH decoupling (control_config[10]) a different set is needed: the
 // published values divided by the 2^W_SHIFT of decoupling.v.

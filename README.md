@@ -53,12 +53,6 @@ Individual phases are `tb/phase_1/run_phase_1.do` and so on. Phase 1 is leaf
 modules, phase 2 controllers against plant models, phase 3 subsystem
 integration.
 
-A subset also runs under Icarus Verilog, which is faster for quick checks:
-
-```bash
-bash scripts/run_pwm_regressions.sh
-```
-
 ## Control configuration
 
 `control_config` is written over UART to register 0x00. The board's switches
@@ -82,43 +76,6 @@ published values divided by the per-channel `2^W_SHIFT` (see `decoupling.v`).
 With it off, use the values measured in `tb_stc_current`. The ratio differs per
 channel, so there is no single conversion factor.
 
-## Ripple investigation: where it stands
-
-Measured on the bench with a controlled gain sweep (2026-09-15), four gain
-settings inside one 30 s capture:
-
-- **The ripple is made by the controller, not by switching.** Changing alpha
-  from 100 to 1 dropped filtered ripple 3.9x, seconds apart on the same
-  bitstream. Switching ripple cannot respond to a gain change.
-- **Alpha dominates and the ripple is linear in it:**
-  `filtered std ~ 0.0018 * alpha + 4.6 * lambda^1.5` amps. Alpha = 100 was
-  enormously oversized. Power-up defaults are now alpha = 2, lambda = 0.01.
-- **The ~1 kHz content is a real limit cycle**, not telemetry aliasing: the
-  measured gain and phase between raw and filtered current match `iir_filter`
-  alone, and the peak moves with the gains.
-- **The inductance is ~200 uH**, the thesis design value. Closed-loop
-  cross-spectra give 150-460 uH, and correcting for front-end attenuation pulls
-  that to roughly 95-290 uH. An earlier 840 uH estimate was an artefact of the
-  fitting method and should not be used.
-- **Models need a ~600-800 Hz lag upstream of the ADC** to match the capture.
-  That cutoff is fitted, not measured — it stands in for an unidentified lag in
-  the analog current-sense path.
-
-Open, in the order worth doing:
-
-1. **About 0.1 % of telemetry packets are corrupt** — isolated samples, the two
-   KLV chunks corrupting independently, which points at a packet boundary. This
-   capture postdates the `klv_tx` CDC fix in `804ca88`, so either the fix is
-   incomplete or the board was running something else. Everything downstream is
-   telemetry evidence, so resolve this first.
-2. **Get a scope on the inductor current.** There is still no oscilloscope
-   measurement anywhere in this work.
-3. **Check the current-sense path for the ~700 Hz lag.** If it is an
-   anti-aliasing filter that can be widened, that buys more bandwidth than any
-   gain change.
-4. **Record the measured plant.** Comments still refer to 24 V to 48 V; the
-   bench runs 12.19 to 18.28 V.
-
 ## Known defects, deliberately left alone
 
 - **The ADC demux guesses the channel.** `acquisition_subsystem.v` ties
@@ -130,4 +87,5 @@ Open, in the order worth doing:
   50 MHz edge, so the loop domain sees it asynchronously and its async-reset
   registers have a recovery/removal window once per power-up.
 - **No bench closes the loop through `iir_filter`.** `tb_stc_current` feeds the
-  measurement straight back, so its sweep says nothing about the limit cycle.
+  measurement straight back, so the filter is outside every closed loop under
+  test.
