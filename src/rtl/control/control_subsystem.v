@@ -5,11 +5,10 @@
 // the duty comes from the PI chain or from the super-twisting controller; both
 // are always elaborated. See README.md for the full control_config map.
 //
-// Numbering crosses between the thesis and the board, which is worth keeping
-// straight:
+// Hardware tags and thesis channels share the same numbering:
 //
-//   thesis channel 1 = s_bat -> converter 2 (battery)        -> d_2
-//   thesis channel 2 = s_sc  -> converter 1 (supercapacitor) -> d_1
+//   thesis channel 1 = s_bat -> converter 1 (battery)        -> d_1
+//   thesis channel 2 = s_sc  -> converter 2 (supercapacitor) -> d_2
 //
 // Super-twisting gains (sfix32_En12)
 // ----------------------------------
@@ -28,8 +27,8 @@
 // WITH decoupling (control_config[10]) a different set is needed: the
 // published values divided by the 2^W_SHIFT of decoupling.v.
 //
-//   channel 1, battery = converter 2 : lambda 32'h0000A60  alpha 32'h00067C2
-//   channel 2, bus/SC  = converter 1 : lambda 32'h0001FA4  alpha 32'h00278D0
+//   channel 1, battery = converter 1 : lambda 32'h0000A60  alpha 32'h00067C2
+//   channel 2, bus/SC  = converter 2 : lambda 32'h0001FA4  alpha 32'h00278D0
 //
 // The two sets are not interchangeable and no single factor converts between
 // them: the ratio came out 0.71 on one channel and 1.35 on the other. That is
@@ -50,7 +49,7 @@ module control_subsystem (
     input [15:0] control_config,
 
     // --- PWM switches, unsynchronised (SW[1:0]) ---
-    // Bit 0 is converter 1 (supercapacitor, d_1), bit 1 converter 2 (battery,
+    // Bit 0 is converter 1 (battery, d_1), bit 1 converter 2 (supercapacitor,
     // d_2). They arrive raw and are synchronised to the loop domain below.
     input [ 1:0] pwm_enable,
 
@@ -95,8 +94,7 @@ module control_subsystem (
     // on control_config[8]/[9], and with the adaptive law on it also decides
     // where the gains go, so it cannot be reconstructed from outside.
     //
-    // Numbered by the board: s_1 belongs to converter 1 and is called w_s2
-    // inside this file. See the header on the crossed numbering.
+    // Numbered by hardware tag: s_1 is battery, s_2 is supercapacitor.
     output signed [31:0] s_1_live,
     output signed [31:0] s_2_live
 );
@@ -106,12 +104,12 @@ module control_subsystem (
   wire signed [31:0] Isc_ref_input_pi;
   wire signed [31:0] I_bat_ref_pi;
   wire signed [31:0] Ibat_ref_input_pi;
-  wire signed [20:0] w_D_feedback1_pi;
-  wire signed [20:0] w_D_feedback2_pi;
-  wire signed [20:0] w_D_feedback1;
-  wire signed [20:0] w_D_feedback2;
-  wire signed [11:0] w_D_feedforward1;
-  wire signed [11:0] w_D_feedforward2;
+  wire signed [20:0] feedback_sc_pi;
+  wire signed [20:0] feedback_bat_pi;
+  wire signed [20:0] feedback_sc;
+  wire signed [20:0] feedback_bat;
+  wire signed [11:0] feedforward_sc;
+  wire signed [11:0] feedforward_bat;
 
   //----------- Controller selection -----------
   //
@@ -150,10 +148,9 @@ module control_subsystem (
     end
   end
 
-  // One per converter, numbered by the board: 1 drives d_1 (supercapacitor),
-  // 2 drives d_2 (battery).
-  wire stage_1_on = pwm_en_sync[0];
-  wire stage_2_on = pwm_en_sync[1];
+  // Switches follow hardware tags: SW[0] battery, SW[1] supercapacitor.
+  wire stage_bat_on = pwm_en_sync[0];
+  wire stage_sc_on = pwm_en_sync[1];
 
   //----------- Reference selection -----------
 
@@ -169,10 +166,10 @@ module control_subsystem (
   // PI controllers
   //====================================================================
 
-  // Bus voltage loop: generates the current reference for converter 1.
+  // Bus voltage loop: generates the current reference for converter 2.
   pi_gs_voltage PI_V_BUS_INST (
       .clk               (clk),
-      .reset_n           (control_config[1] & ~stc_en & stage_1_on),
+      .reset_n           (control_config[1] & ~stc_en & stage_sc_on),
       .gain_scheduling_en(control_config[7]),
       .v_bus_ref         (v_bus_ref),
       .v_bus             (v_bus),
@@ -180,47 +177,47 @@ module control_subsystem (
       .control_action    (I_sc_ref_pi)
   );
 
-  // Converter 1 current loop.
+  // Converter 2 current loop.
   pi_current PI_I_SC_INST (
       .clk(clk),
-      .reset_n(reset_n & ~stc_en & stage_1_on),
+      .reset_n(reset_n & ~stc_en & stage_sc_on),
       .integral_action_en(1'b1),
       .current_ref(Isc_ref_input_pi),
       .current(i_sc),
-      .control_action(w_D_feedback1_pi)
+      .control_action(feedback_sc_pi)
   );
 
-  // Supercapacitor voltage loop: generates the current reference for converter 2.
+  // Supercapacitor voltage loop: generates the current reference for converter 1.
   pi_voltage PI_V_SC_INST (
       .clk           (clk),
-      .reset_n       (control_config[2] & ~stc_en & stage_2_on),
+      .reset_n       (control_config[2] & ~stc_en & stage_bat_on),
       .v_sc_ref      (v_sc_ref),
       .v_sc          (v_sc),
       .control_action(I_bat_ref_pi)
   );
 
-  // Converter 2 current loop.
+  // Converter 1 current loop.
   pi_current PI_I_BAT_INST (
       .clk(clk),
-      .reset_n(reset_n & ~stc_en & stage_2_on),
+      .reset_n(reset_n & ~stc_en & stage_bat_on),
       .integral_action_en(1'b1),
       .current_ref(Ibat_ref_input_pi),
       .current(i_bat),
-      .control_action(w_D_feedback2_pi)
+      .control_action(feedback_bat_pi)
   );
 
   //====================================================================
   // Super-twisting controllers
   //====================================================================
 
-  wire signed [31:0] w_s1;
-  wire signed [31:0] w_s2;
-  wire signed [31:0] w_s1_cross;
-  wire signed [31:0] w_s2_cross;
-  wire signed [31:0] w_s1_curr;
-  wire signed [31:0] w_s2_curr;
-  wire signed [20:0] w_D_feedback1_stc;
-  wire signed [20:0] w_D_feedback2_stc;
+  wire signed [31:0] s_bat_selected;
+  wire signed [31:0] s_sc_selected;
+  wire signed [31:0] s_bat_cross;
+  wire signed [31:0] s_sc_cross;
+  wire signed [31:0] s_bat_current;
+  wire signed [31:0] s_sc_current;
+  wire signed [20:0] feedback_sc_stc;
+  wire signed [20:0] feedback_bat_stc;
   wire               stc_reset;
 
   // Reset when the system is in reset or the STC is not selected. The PWM
@@ -248,7 +245,7 @@ module control_subsystem (
       .i_bat_ref(i_bat_ref),
       .v_sc_ref(v_sc_ref),
       .v_sc(v_sc),
-      .s_bat(w_s1_cross)
+      .s_bat(s_bat_cross)
   );
 
   s_sc SURFACE_SC_CROSS_INST (
@@ -256,28 +253,28 @@ module control_subsystem (
       .v_bus_ref(v_bus_ref),
       .i_sc_ref(i_sc_ref),
       .i_sc(i_sc),
-      .s_sc(w_s2_cross)
+      .s_sc(s_sc_cross)
   );
 
   s_current SURFACE_BAT_CURR_INST (
       .i    (i_bat),
       .i_ref(i_bat_ref),
-      .s    (w_s1_curr)
+      .s    (s_bat_current)
   );
 
   s_current SURFACE_SC_CURR_INST (
       .i    (i_sc),
       .i_ref(i_sc_ref),
-      .s    (w_s2_curr)
+      .s    (s_sc_current)
   );
 
-  assign w_s1 = (control_config[9]) ? w_s1_cross : w_s1_curr;
-  assign w_s2 = (control_config[8]) ? w_s2_cross : w_s2_curr;
+  assign s_bat_selected = (control_config[9]) ? s_bat_cross : s_bat_current;
+  assign s_sc_selected = (control_config[8]) ? s_sc_cross : s_sc_current;
 
   //----------------------------------------------------------------
   // Adaptive gain law
   //----------------------------------------------------------------
-  // control_config[4] for converter 1 and [5] for 2. With the bit at zero the
+  // control_config[4] for supercapacitor and [5] for battery. At zero the
   // law is held in reset and the gains come from registers 0x20-0x23; with it
   // set, the law takes over and always starts from lambda_0 rather than from
   // wherever it was left.
@@ -306,8 +303,8 @@ module control_subsystem (
       .ZETA      (32'sd20          )
   ) ADAPTIVE_SC_INST (
       .clk       (clk                       ),
-      .reset     (stc_reset | ~adaptive_sc_on | ~stage_1_on),
-      .s         (w_s2                      ),
+      .reset     (stc_reset | ~adaptive_sc_on | ~stage_sc_on),
+      .s         (s_sc_selected             ),
       .lambda    (lambda_ad_sc              ),
       .alpha     (alpha_ad_sc               )
   );
@@ -322,8 +319,8 @@ module control_subsystem (
       .ZETA      (32'sd10          )
   ) ADAPTIVE_BAT_INST (
       .clk       (clk                         ),
-      .reset     (stc_reset | ~adaptive_bat_on | ~stage_2_on),
-      .s         (w_s1                        ),
+      .reset     (stc_reset | ~adaptive_bat_on | ~stage_bat_on),
+      .s         (s_bat_selected              ),
       .lambda    (lambda_ad_bat               ),
       .alpha     (alpha_ad_bat                )
   );
@@ -350,20 +347,20 @@ module control_subsystem (
   // with one stage open its action enters the other's inverse as zero.
   stc STC_SC_INST (
       .clk(clk),
-      .reset(stc_reset | ~stage_1_on),
-      .s(w_s2),
+      .reset(stc_reset | ~stage_sc_on),
+      .s(s_sc_selected),
       .alpha(alpha_sc_eff),
       .lambda(lambda_sc_eff),
-      .u(w_D_feedback1_stc)
+      .u(feedback_sc_stc)
   );
 
   stc STC_BAT_INST (
       .clk(clk),
-      .reset(stc_reset | ~stage_2_on),
-      .s(w_s1),
+      .reset(stc_reset | ~stage_bat_on),
+      .s(s_bat_selected),
       .alpha(alpha_bat_eff),
       .lambda(lambda_bat_eff),
-      .u(w_D_feedback2_stc)
+      .u(feedback_bat_stc)
   );
 
   //----------------------------------------------------------------
@@ -373,8 +370,8 @@ module control_subsystem (
   // surface-derivative space (the model's w) and divided by the plant input
   // gain to get a duty cycle. Without it, the output is used directly.
   //
-  // The crossed numbering from the header applies here: w_1 takes the battery
-  // STC's output and its u_1 returns to the d_2 path.
+  // Channel 1 takes the battery STC output and returns to d_1;
+  // channel 2 takes the supercapacitor STC output and returns to d_2.
   //
   // The STC gains must match the mode. See the header.
   wire signed [20:0] w_D_dec_bat;
@@ -382,8 +379,8 @@ module control_subsystem (
   wire        [ 1:0] w_dec_clamped;
 
   decoupling DECOUPLING_INST (
-      .w_1    (w_D_feedback2_stc),  // thesis channel 1: battery
-      .w_2    (w_D_feedback1_stc),  // thesis channel 2: bus
+      .w_1    (feedback_bat_stc),  // thesis channel 1: battery
+      .w_2    (feedback_sc_stc),  // thesis channel 2: bus
       .i_bat  (i_bat            ),
       .i_sc   (i_sc             ),
       .v_bus  (v_bus            ),
@@ -392,22 +389,22 @@ module control_subsystem (
       .clamped(w_dec_clamped    )
   );
 
-  wire signed [20:0] w_D_stc1 = (control_config[10]) ? w_D_dec_sc
-                                                     : w_D_feedback1_stc;
-  wire signed [20:0] w_D_stc2 = (control_config[10]) ? w_D_dec_bat
-                                                     : w_D_feedback2_stc;
+  wire signed [20:0] feedback_sc_selected = (control_config[10]) ? w_D_dec_sc
+                                                     : feedback_sc_stc;
+  wire signed [20:0] feedback_bat_selected = (control_config[10]) ? w_D_dec_bat
+                                                     : feedback_bat_stc;
 
   // Controller select
-  assign w_D_feedback1 = (stc_en) ? w_D_stc1 : w_D_feedback1_pi;
-  assign w_D_feedback2 = (stc_en) ? w_D_stc2 : w_D_feedback2_pi;
+  assign feedback_sc = (stc_en) ? feedback_sc_selected : feedback_sc_pi;
+  assign feedback_bat = (stc_en) ? feedback_bat_selected : feedback_bat_pi;
 
   assign lambda_sc_live  = lambda_sc_eff ;
   assign alpha_sc_live   = alpha_sc_eff  ;
   assign lambda_bat_live = lambda_bat_eff;
   assign alpha_bat_live  = alpha_bat_eff ;
 
-  assign s_1_live = w_s2;  // converter 1, supercapacitor -> d_1
-  assign s_2_live = w_s1;  // converter 2, battery         -> d_2
+  assign s_1_live = s_bat_selected;  // converter 1, battery -> d_1
+  assign s_2_live = s_sc_selected;  // converter 2, supercapacitor -> d_2
 
   //====================================================================
   // Output assembly
@@ -418,28 +415,28 @@ module control_subsystem (
       .v_sc          (v_sc),
       .v_bus_ref     (v_bus_ref),
       .enable        (control_config[3]),
-      .control_action(w_D_feedforward1)
+      .control_action(feedforward_sc)
   );
-  feedforward_voltage FF_V_BUS_INST (
+  feedforward_voltage FF_V_BAT_INST (
       .v_sc          (v_bat),
       .v_bus_ref     (v_bus_ref),
       .enable        (control_config[3]),
-      .control_action(w_D_feedforward2)
+      .control_action(feedforward_bat)
   );
 
   // Sum to build the final duty cycle.
-  wire [11:0] w_d_1;
-  wire [11:0] w_d_2;
+  wire [11:0] d_sc;
+  wire [11:0] d_bat;
 
-  duty_cycle_calculator D_1_INST (
-      .duty_cycle_ff(w_D_feedforward1),
-      .duty_cycle_fb(w_D_feedback1),
-      .duty_cycle_final(w_d_1)
+  duty_cycle_calculator D_SC_INST (
+      .duty_cycle_ff(feedforward_sc),
+      .duty_cycle_fb(feedback_sc),
+      .duty_cycle_final(d_sc)
   );
-  duty_cycle_calculator D_2_INST (
-      .duty_cycle_ff(w_D_feedforward2),
-      .duty_cycle_fb(w_D_feedback2),
-      .duty_cycle_final(w_d_2)
+  duty_cycle_calculator D_BAT_INST (
+      .duty_cycle_ff(feedforward_bat),
+      .duty_cycle_fb(feedback_bat),
+      .duty_cycle_final(d_bat)
   );
 
   //----------------------------------------------------------------------
@@ -462,8 +459,8 @@ module control_subsystem (
       d_1 <= 12'b0;
       d_2 <= 12'b0;
     end else begin
-      d_1 <= w_d_1;
-      d_2 <= w_d_2;
+      d_1 <= d_bat;
+      d_2 <= d_sc;
     end
   end
 

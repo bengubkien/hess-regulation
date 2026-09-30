@@ -516,20 +516,14 @@ module tb_uart_rx_decoder ();
     check("v_bus_ref reached its target", v_bus_ref == 32'h00080000);
 
     //------------------------------------------------------------------
-    // 8. Direcciones retiradas
+    // 8. Protocol mapping version and retired capabilities
     //------------------------------------------------------------------
-    // Three identification registers used to exist and no longer do:
-    // protocol (0x70), the capabilities (0x72) and the build
-    // 0x70 was reused for the status and is tested below; the other two must
-    // be rejected like any address
-    // unknown address, and not answer something out of habit.
-    //
-    // The build register went because it was a hand-maintained number nobody
-    // kept current, and a stale number misleads more than a missing address
-    // informs.
     send_frame(OP_READ, 8'h71, 32'h00000000);
-    check("the build identifier is no longer an address",
-          resp_status == ST_BAD_ADDR);
+    check("hardware converter mapping has version 3",
+          resp_status == ST_OK && resp_value == 32'd3);
+    send_frame(OP_WRITE, 8'h71, 32'h00000002);
+    check("the mapping version is read-only",
+          resp_status == ST_READ_ONLY && resp_value == 32'd3);
 
     send_frame(OP_READ, 8'h72, 32'h00000000);
     check("the capabilities register is no longer an address",
@@ -543,24 +537,24 @@ module tb_uart_rx_decoder ();
     // rejected: in the super-twisting both are positive by
     // construction, and with the sign flipped the control pushes the wrong
     // wrong way off the sliding surface.
-    check("converter 1 lambda starts at GAIN_LAMBDA_RST", lambda_sc == LAMBDA_RST);
-    check("converter 1 alpha starts at GAIN_ALPHA_RST",  alpha_sc  == ALPHA_RST );
-    check("converter 2 lambda starts at GAIN_LAMBDA_RST", lambda_bat == LAMBDA_RST);
-    check("converter 2 alpha starts at GAIN_ALPHA_RST",  alpha_bat  == ALPHA_RST );
+    check("converter 2 lambda starts at GAIN_LAMBDA_RST", lambda_sc == LAMBDA_RST);
+    check("converter 2 alpha starts at GAIN_ALPHA_RST",  alpha_sc  == ALPHA_RST );
+    check("converter 1 lambda starts at GAIN_LAMBDA_RST", lambda_bat == LAMBDA_RST);
+    check("converter 1 alpha starts at GAIN_ALPHA_RST",  alpha_bat  == ALPHA_RST );
 
     // The four values of the decoupled set, one per register, which also
     // checks that no two addresses are wired to the same destination.
     send_frame(OP_WRITE, REG_LAMBDA_SC, 32'h0001FA4);
-    check("converter 1 lambda is accepted", resp_status == ST_OK);
+    check("converter 2 lambda is accepted", resp_status == ST_OK);
     send_frame(OP_WRITE, REG_ALPHA_SC, 32'h00278D0);
     send_frame(OP_WRITE, REG_LAMBDA_BT, 32'h0000A60);
     send_frame(OP_WRITE, REG_ALPHA_BT, 32'h00067C2);
     wait_apply;
 
-    check("converter 1 lambda reached the control", lambda_sc  == 32'h0001FA4);
-    check("converter 1 alpha reached the control",  alpha_sc   == 32'h00278D0);
-    check("converter 2 lambda reached the control", lambda_bat == 32'h0000A60);
-    check("converter 2 alpha reached the control",  alpha_bat  == 32'h00067C2);
+    check("converter 2 lambda reached the control", lambda_sc  == 32'h0001FA4);
+    check("converter 2 alpha reached the control",  alpha_sc   == 32'h00278D0);
+    check("converter 1 lambda reached the control", lambda_bat == 32'h0000A60);
+    check("converter 1 alpha reached the control",  alpha_bat  == 32'h00067C2);
 
     send_frame(OP_READ, REG_ALPHA_SC, 32'h00000000);
     check("a gain reads back", resp_value == 32'h00278D0);
@@ -594,16 +588,16 @@ module tb_uart_rx_decoder ();
     repeat (300) @(posedge clk_loop);
 
     send_frame(OP_READ, 8'h24, 32'h00000000);
-    check("converter 1 lambda in use has a register",
+    check("converter 2 lambda in use has a register",
           resp_status == ST_OK);
     check("and it carries what the loop is using", resp_value == 32'h00111111);
 
     send_frame(OP_READ, 8'h25, 32'h00000000);
-    check("converter 1 alpha in use", resp_value == 32'h00222222);
+    check("converter 2 alpha in use", resp_value == 32'h00222222);
     send_frame(OP_READ, 8'h26, 32'h00000000);
-    check("converter 2 lambda in use", resp_value == 32'h00333333);
+    check("converter 1 lambda in use", resp_value == 32'h00333333);
     send_frame(OP_READ, 8'h27, 32'h00000000);
-    check("converter 2 alpha in use", resp_value == 32'h00444444);
+    check("converter 1 alpha in use", resp_value == 32'h00444444);
 
     // The setpoint did not move: they are two different things, not two names
     // for one. 0x20 was left at 0x0001FA4 by the previous section.

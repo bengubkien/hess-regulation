@@ -13,14 +13,14 @@
 //   HEX0..HEX5      Seven-segment displays.
 //   KEY[1]          Manual reset, active low. KEY[0] is unused.
 //   LEDR[6], [7]    PWM 1 and 2 active. The rest are tied to 0.
-//   SW[0], SW[1]    PWM output enables. These stay on the board rather than
-//                   in software because they energise the power stages.
+//   SW[0], SW[1]    PWM enables: battery (1), supercapacitor (2). Board switches
+//                   energise the power stages independently of software.
 //   SW[9:7]         Display selector: converter, variable, measured/reference.
 //   SW[6:2]         Unused.
-//   ARDUINO_IO[13]  PWM1B (1-D1), converter 1 high side.
-//   ARDUINO_IO[12]  PWM1A (D1),   converter 1 low side.
-//   ARDUINO_IO[11]  PWM2B (1-D2), converter 2 high side.
-//   ARDUINO_IO[10]  PWM2A (D2),   converter 2 low side.
+//   ARDUINO_IO[13]  PWM2B, converter 2 high side.
+//   ARDUINO_IO[12]  PWM2A, converter 2 low side.
+//   ARDUINO_IO[11]  PWM1B, converter 1 high side.
+//   ARDUINO_IO[10]  PWM1A, converter 1 low side.
 //   ARDUINO_IO[1]   UART TX.
 //   ARDUINO_IO[0]   UART RX.
 //
@@ -234,10 +234,10 @@ module boost (
       .pwm_2_enable(SW[1]),
       .pwm_1_active_led(LEDR[6]),
       .pwm_2_active_led(LEDR[7]),
-      .pwm_1_low(ARDUINO_IO[12]),
-      .pwm_1_high(ARDUINO_IO[13]),
-      .pwm_2_low(ARDUINO_IO[10]),
-      .pwm_2_high(ARDUINO_IO[11])
+      .pwm_2_low(ARDUINO_IO[12]),
+      .pwm_2_high(ARDUINO_IO[13]),
+      .pwm_1_low(ARDUINO_IO[10]),
+      .pwm_1_high(ARDUINO_IO[11])
   );
 
 
@@ -304,14 +304,14 @@ module boost (
       .display_select(SW[9:7]),
       .unit_select(SW[8]),
       .decimal_point_select(SW[7]),
-      .data_0(i_sc),
-      .data_1(isc_ref_display),
-      .data_2(v_bus),
-      .data_3(v_bus_ref),
-      .data_4(i_bat),
-      .data_5(ibat_ref_display),
-      .data_6(v_sc),
-      .data_7(v_sc_ref),
+      .data_0(i_bat),
+      .data_1(ibat_ref_display),
+      .data_2(v_sc),
+      .data_3(v_sc_ref),
+      .data_4(i_sc),
+      .data_5(isc_ref_display),
+      .data_6(v_bus),
+      .data_7(v_bus_ref),
       .display_hex_0(HEX0),
       .display_hex_1(HEX1),
       .display_hex_2(HEX2),

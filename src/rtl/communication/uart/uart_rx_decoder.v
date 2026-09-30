@@ -50,11 +50,12 @@
 //   0x03       sample divider (read only)
 //   0x04       dropped rows (read only)
 //   0x10-0x13  i_sc_ref, i_bat_ref, v_sc_ref, v_bus_ref
-//   0x20-0x23  lambda and alpha, converter 1 then converter 2
+//   0x20-0x23  lambda and alpha, supercapacitor then battery
 //   0x24-0x27  the same four gains actually in use (read only)
 //   0x28-0x2F  reserved: the rest of the super-twisting gains
 //   0x30-0x3F  reserved: PI gains
 //   0x70       board status (read only)
+//   0x71       protocol mapping version (read only), 3 = battery 1 / SC 2
 //
 // 0x00 is bit-aligned one to one with control_subsystem's control_config bus,
 // so nothing has to reorder it. See README.md for the bit map. The register
@@ -104,12 +105,10 @@
 // says at the instant of the read, and a bounce is far shorter than the time
 // between two host reads.
 //
-// 0x70 is also how the host says hello. There is no identification register:
-// what the host needs on connecting is not which version is on the other side
-// but whether anything there understands these frames, and a read answering at
-// all covers that. It means the board recognised the sync byte, checked the
-// CRC and replied to the requested address, which no old bitstream does by
-// accident.
+// On connection the host checks 0x71 before using configuration or telemetry.
+// Version 3 uses the hardware tags: converter 1 battery, converter 2 SC.
+// This is a wire-contract version, changed only when its meaning changes.
+// Older bitstreams refuse this address and cannot be mistaken for this mapping.
 //
 //   clk              Control loop clock.
 //   clk_50           Main clock, the FSM's domain.
@@ -210,6 +209,8 @@ module uart_rx_decoder #(
   localparam [7:0] REG_LAM_BT_L  = 8'h26;
   localparam [7:0] REG_ALP_BT_L  = 8'h27;
   localparam [7:0] REG_STATUS    = 8'h70;
+  localparam [7:0] REG_PROTOCOL  = 8'h71;
+  localparam [31:0] PROTOCOL_VERSION = 32'd3;
 
   //------------------------------------------------------------------
   // Receive FSM states (clk_50 domain)
@@ -731,6 +732,10 @@ module uart_rx_decoder #(
                   resp_value  <= live_of(frame_addr);
                   resp_status <= ST_READ_ONLY       ;
                 end
+                REG_PROTOCOL: begin
+                  resp_value  <= PROTOCOL_VERSION;
+                  resp_status <= ST_READ_ONLY;
+                end
                 REG_STATUS: begin
                   resp_value  <= status_word ;
                   resp_status <= ST_READ_ONLY;
@@ -785,6 +790,10 @@ module uart_rx_decoder #(
                 REG_LAM_SC_L, REG_ALP_SC_L, REG_LAM_BT_L, REG_ALP_BT_L: begin
                   resp_value  <= live_of(frame_addr);
                   resp_status <= ST_OK              ;
+                end
+                REG_PROTOCOL: begin
+                  resp_value  <= PROTOCOL_VERSION;
+                  resp_status <= ST_OK;
                 end
                 REG_STATUS: begin
                   resp_value  <= status_word;

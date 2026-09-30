@@ -34,6 +34,12 @@ vlog src/rtl/control/stc/decoupling.v
 vlog src/rtl/control/feedforward/feedforward_voltage.v
 vlog src/rtl/control/duty_cycle_calculator.v
 vlog src/rtl/control/control_subsystem.v
+vlog src/rtl/utils/reset_controller.v
+vlog src/rtl/peripherals/display/seg7_decoder.v
+vlog src/rtl/peripherals/display/mux_display.v
+vlog src/rtl/peripherals/display/abs_sign_extractor.v
+vlog src/rtl/peripherals/display/display_subsystem.v
+vlog src/top/boost.v
 
 # Communication subsystem and dependencies
 vlog src/rtl/communication/crc16.v
@@ -51,9 +57,10 @@ vlog tb/phase_3/tb_processing_subsystem.v
 vlog tb/phase_3/tb_communication_subsystem.v
 vlog tb/phase_3/tb_pwm_subsystem.v
 vlog tb/phase_3/tb_telemetry_cdc.v
+vlog tb/phase_3/tb_converter_mapping.v
 
 # Run each testbench sequentially in the current vsim session
-foreach tb {tb_processing_subsystem tb_communication_subsystem tb_pwm_subsystem tb_telemetry_cdc} {
+foreach tb {tb_processing_subsystem tb_communication_subsystem tb_pwm_subsystem tb_telemetry_cdc tb_converter_mapping} {
     echo "============================================="
     echo "  Running TB: $tb"
     echo "============================================="

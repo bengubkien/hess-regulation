@@ -58,18 +58,45 @@ integration.
 `control_config` is written over UART to register 0x00. The board's switches
 only enable the PWM outputs and pick what the display shows.
 
+Converter numbers follow the hardware tags: **1 = battery, 2 = supercapacitor**.
+ADC channels retain their original identities: 1 = i_sc, 2 = v_bus, 3 = i_bat,
+4 = v_sc, 5 = v_bat. ADC channel numbers are independent of converter numbers.
+
+| Converter | Enable | Active LED | Low/high PWM pins | Duty/surface |
+|---|---|---|---|---|
+| 1, battery | SW[0] | LEDR[6] | ARDUINO_IO[10]/[11] | d_1 / s_1 |
+| 2, supercapacitor | SW[1] | LEDR[7] | ARDUINO_IO[12]/[13] | d_2 / s_2 |
+
+The physical Arduino pin assignments are unchanged. SW[9] selects the display
+group: 0 = battery current and its outer-loop v_sc; 1 = supercapacitor current
+and its outer-loop v_bus. SW[8] selects current/voltage; SW[7] measured/reference.
+
+Protocol **3** uses this converter mapping and is readable at register **0x71**
+(read only). The matching GUI checks it before enabling controls or capturing
+telemetry. Protocol 2 used SC = 1 and battery = 2; its exports retain that meaning.
+Rebuild and load the firmware together with the updated GUI.
+
 | Bit | Meaning |
 |---|---|
 | 0 | Controller: 0 = PI, 1 = super-twisting |
-| 1, 2 | Cascade enable, converter 1 and 2 (0 = current reference comes from the host) |
+| 1, 2 | Cascade enable, supercapacitor (2) and battery (1), respectively (0 = current reference comes from the host) |
 | 3 | Feedforward enable |
-| 4, 5 | Adaptive gain law, converter 1 and 2 |
+| 4, 5 | Adaptive gain law, supercapacitor (2) and battery (1), respectively |
 | 7 | Gain scheduling enable |
-| 8, 9 | Cross surface, converter 1 and 2 (0 = current-only surface) |
+| 8, 9 | Cross surface, supercapacitor (2) and battery (1), respectively (0 = current-only surface) |
 | 10 | Diffeomorphic decoupling |
 
 Super-twisting gains arrive in registers 0x20-0x23; the values actually in use
-are readable back at 0x24-0x27.
+are readable back at 0x24-0x27. Both blocks retain their semantic order:
+lambda_sc, alpha_sc, lambda_bat, alpha_bat. References and configuration bits
+also retain their original semantic addresses. Numbered telemetry gains follow
+hardware tags: lambda_1/alpha_1 are battery; lambda_2/alpha_2 are supercapacitor.
+The packing widths and selection-mask positions remain unchanged.
+
+When closing the cross-coupled loops, close the SC bus loop (converter 2) first,
+then the battery loop (converter 1). Decoupling channel 1 remains battery and
+channel 2 remains supercapacitor; plant parameters and gain sets stay with their
+physical stages.
 
 **Gains are not interchangeable between modes.** With decoupling on, use the
 published values divided by the per-channel `2^W_SHIFT` (see `decoupling.v`).

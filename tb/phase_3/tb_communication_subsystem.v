@@ -468,7 +468,7 @@ module tb_communication_subsystem ();
     // It crosses on its own toggle, separate from the references', so it is
     // worth watching it arrive over the whole path and not just in the
     // decodificador.
-    check("converter 1 lambda starts at 0.01", lambda_sc == 32'h00000029);
+    check("converter 2 lambda starts at 0.01", lambda_sc == 32'h00000029);
 
     pc_send_frame(OP_WRITE, REG_LAMBDA_SC, 32'h0001FA4);
     pc_get_response;
@@ -553,7 +553,35 @@ module tb_communication_subsystem ();
     check("the noise did not start telemetry", pc_rx_dv == 1'b0);
 
     //------------------------------------------------------------------
-    // 9. Telemetry: a single signal
+    // 9. Numbered gain telemetry follows hardware tags, not register order.
+    //------------------------------------------------------------------
+    lam_sc_live = 32'h11112222;
+    alp_sc_live = 32'h33334444;
+    lam_bt_live = 32'h55556666;
+    alp_bt_live = 32'h77778888;
+    pc_send_frame(OP_READ, 8'h71, 32'd0);
+    pc_get_response;
+    check_response("wire mapping version is 3", OP_READ, ST_OK, 8'h71, 32'd3);
+    pc_send_frame(OP_WRITE, REG_TELEM_SEL, 32'h000000D8);
+    pc_find_response;
+    pc_send_frame(OP_WRITE, REG_STREAM, 32'd1);
+    pc_find_response;
+    pc_wait_key(8'h08); // alpha_1, lambda_1: four words
+    for (k = 2; k < 10; k = k + 1) pc_get_byte(got[k]);
+    check("telemetry gain 1 is battery alpha then lambda",
+          {got[2],got[3],got[4],got[5],got[6],got[7],got[8],got[9]} ==
+          64'h7777888855556666);
+    for (k = 0; k < 10; k = k + 1) pc_get_byte(got[k]);
+    check("telemetry gain 2 is SC alpha then lambda",
+          got[0] == 8'hFF && got[1] == 8'h18 &&
+          {got[2],got[3],got[4],got[5],got[6],got[7],got[8],got[9]} ==
+          64'h3333444411112222);
+    pc_send_frame(OP_WRITE, REG_STREAM, 32'd0);
+    pc_find_response;
+    repeat (200) @(posedge clk_loop);
+
+    //------------------------------------------------------------------
+    // 9a. Telemetry: a single signal
     //------------------------------------------------------------------
     // Two writes: what is wanted (0x02) and start (0x01). The order matters,
     // since a running telemetry rejects the selection, and it is the one used

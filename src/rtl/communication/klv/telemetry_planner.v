@@ -24,8 +24,8 @@
 //
 //   index  signal     words  source
 //   -----  --------   -----  -----------------------------------------
-//     0    s_1          2    converter 1 (SC) surface, En20
-//     1    s_2          2    converter 2 (LFP) surface, En20
+//     0    s_1          2    converter 1 (battery) surface, En20
+//     1    s_2          2    converter 2 (SC) surface, En20
 //     2    i_sc         1    raw ADC count, channel 1
 //     3    alpha_1      2    STC 1 gain in use, En12
 //     4    lambda_1     2    STC 1 gain in use, En12

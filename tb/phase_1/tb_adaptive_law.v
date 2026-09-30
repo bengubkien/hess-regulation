@@ -28,8 +28,8 @@ module tb_adaptive_law;
   //--------------------------------------------------------------------
   // From the simulation model (chart_45 and chart_37), divided by the
   // the channel's 2^W_SHIFT, and multiplied by Ts for the integrator step.
-  // Converter 1 = supercapacitor  = thesis channel 2, W_SHIFT = 13.
-  // Converter 2 = battery         = thesis channel 1, W_SHIFT = 18.
+  // Converter 2 = supercapacitor  = thesis channel 2, W_SHIFT = 13.
+  // Converter 1 = battery         = thesis channel 1, W_SHIFT = 18.
   localparam signed [47:0] SC_L0   = 48'sd2123366400;
   localparam signed [47:0] SC_LMIN = 48'sd849346560 ;
   localparam signed [47:0] SC_LMAX = 48'sd67947724800;
@@ -167,7 +167,7 @@ module tb_adaptive_law;
     // 5. The tube is where it says it is
     //------------------------------------------------------------------
     // The two channels have very different tubes, 0.0025 and 0.1. At s = 0.01
-    // converter 1 is outside and converter 2 inside, so their gains
+    // converter 2 is outside and converter 1 inside, so their gains
     // they must move in opposite directions. That is what distinguishes each
     // channel using its own epsilon from both sharing one.
     hold(0.01, 200, "between the two tubes");

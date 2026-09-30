@@ -19,12 +19,12 @@
 // -----
 // The thesis constants are in model units while the control here works with
 // the decoupling's normalised action, so lambda_rtl = lambda_model /
-// 2^W_SHIFT, with W_SHIFT differing per channel (13 for converter 1, 18 for
-// converter 2; see decoupling.v). That is why the gains come in as parameters
+// 2^W_SHIFT, with W_SHIFT differing per channel (13 for converter 2, 18 for
+// converter 1; see decoupling.v). That is why the gains come in as parameters
 // and no thesis number is written in this file.
 //
 // The accumulator is En30 rather than En12 like the output. It has to be: the
-// smallest step of all is converter 2's gamma, worth 0.000004 of an En12 LSB,
+// smallest step of all is converter 1's gamma, worth 0.000004 of an En12 LSB,
 // which would truncate to zero. In En30 it is 16 and accumulates properly.
 //
 //   clk     Control loop clock, 250 kHz.
@@ -38,7 +38,7 @@
 `timescale 1ns / 1ps
 
 module adaptive_law #(
-    // Defaults: converter 1 (supercapacitor), thesis channel 2, W_SHIFT = 13.
+    // Defaults: converter 2 (supercapacitor), thesis channel 2, W_SHIFT = 13.
     // See control_subsystem.v.
     parameter signed [47:0] LAMBDA_0   = 48'sd2123366400,   // 16200 / 2^13, En30
     parameter signed [47:0] LAMBDA_MIN = 48'sd849346560,    //  6480 / 2^13, En30
