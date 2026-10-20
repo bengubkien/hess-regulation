@@ -33,6 +33,10 @@ incremental_db/
 *.sld
 *.qdf
 
+# The release image for the internal flash, which the bench GUI flashes. Kept
+# after *.pof above because the last matching rule wins.
+!/boost.pof
+
 # The Qsys system is regenerated from adc_qsys.qsys, but the generated
 # sources are kept: regeneration needs a matching Quartus version.
 !/ip/adc/adc_qsys/**
