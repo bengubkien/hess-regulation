@@ -1,8 +1,8 @@
-# Doxyfile for boost-fw (MAX 10 dual-boost HESS FPGA firmware)
+# Doxyfile for hess-regulation (MAX 10 dual-boost HESS FPGA firmware)
 # Generate HTML docs from the repository root:
 #   doxygen Doxyfile
 
-PROJECT_NAME           = "boost-fw"
+PROJECT_NAME           = "hess-regulation"
 PROJECT_BRIEF          = "Dual-Boost Hybrid Energy Storage FPGA Firmware (DE10-Lite / MAX 10)"
 OUTPUT_DIRECTORY       = docs
 CREATE_SUBDIRS         = NO
@@ -38,6 +38,7 @@ HTML_OUTPUT            = html
 GENERATE_LATEX         = NO
 GENERATE_TREEVIEW      = YES
 SEARCHENGINE           = YES
+HAVE_DOT               = NO
 
 # Warnings
 QUIET                  = NO

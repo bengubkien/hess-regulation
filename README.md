@@ -1,9 +1,9 @@
-# boost-fw
+# hess-regulation
 
 FPGA firmware for a dual-boost hybrid energy storage system (HESS): a battery
 converter and a supercapacitor converter sharing a common DC bus on a Terasic
 DE10-Lite (`MAX 10 10M50DAF484C7G`). The companion host application lives in
-`hess-gui`.
+[hess-gui](https://github.com/bengubkien/hess-gui).
 
 Each converter supports two runtime-selectable control laws — a cascaded PI
 controller and a super-twisting sliding-mode controller (STC) — configured over
@@ -148,3 +148,8 @@ doxygen Doxyfile
   `pwm_subsystem` synchronizes release locally, whereas the `250 kHz` loop
   domain sees `reset_n` directly and has a recovery/removal window once per
   power-up or manual reset.
+
+## Credits and License
+
+Developed for the hybrid energy storage system test bench at GECEP, UNLP.
+Released under the MIT License (see `LICENSE`).

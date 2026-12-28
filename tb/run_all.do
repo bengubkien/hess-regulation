@@ -2,7 +2,7 @@
 # Run from the project root: do tb/run_all.do
 
 echo "============================================================"
-echo "  BOOST-FW — Full Testbench Suite (Phases 1-3)"
+echo "  HESS-REGULATION — Full Testbench Suite (Phases 1-3)"
 echo "============================================================"
 
 # Phase 1 — Leaf Modules
