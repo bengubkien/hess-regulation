@@ -1,15 +1,16 @@
-// Decodes one hex digit to a seven-segment pattern.
-//
-// A lookup table for 0-9 plus a few characters for A-F ('A', 'U' for V, '-'
-// for a minus sign). Output is active low, for common-anode displays.
-//
-// Not combinational: an internal counter only decodes every 125000 clocks,
-// about 400 Hz at 50 MHz. That keeps switching activity down at the cost of
-// latency on the output.
-//
-//   clk         Clock.
-//   hex_digit   Digit to decode, 0x0 to 0xF.
-//   seg7_digit  Segment pattern, active low.
+/**
+ * @file seg7_decoder.v
+ * @brief Rate-limited hex/character to seven-segment decoder (common anode).
+ * @ingroup peripherals
+ *
+ * Decodes `0-9`, `A` ('A'), `B` ('U' for V), `E` (blank), and `F` ('-') into
+ * active-low segments, refreshing once every 125,000 clocks (2 Hz / 0.5 s on
+ * the 250 kHz `loop_clk`) for readable human updates.
+ *
+ * @param clk         Clock (`loop_clk`, 250 kHz).
+ * @param hex_digit   4-bit character code (`0x0..0xF`).
+ * @param seg7_digit  7-bit active-low segment pattern.
+ */
 
 module seg7_decoder (
     clk,
@@ -62,7 +63,7 @@ module seg7_decoder (
         4'hc: seg7_digit = 7'b1000110;
         4'hd: seg7_digit = 7'b0100001;
         4'he: seg7_digit = 7'b1111111;  // blank
-        4'hf: seg7_digit = 7'b0111111;  // Signo menos. seg7_digit = 7'b0001110;
+        4'hf: seg7_digit = 7'b0111111;  // minus sign
         4'h0: seg7_digit = 7'b1000000;
       endcase
     end

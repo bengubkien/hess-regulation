@@ -1,21 +1,25 @@
-// PWM for both converters.
-//
-// Holds one pwm_generator per converter, each producing the complementary
-// low-side and high-side signals with dead time, and routes them to the output
-// pins. A disabled converter has its outputs forced low.
-//
-//   duty_clk           Clock the duty cycles arrive on.
-//   reset_n            Active low.
-//   pwm_clk            PWM counter clock.
-//   duty_cycle_1, _2   Duty cycles, ufix12.
-//   pwm_1_enable, _2   Output enables, from the board switches.
-//   pwm_*_active_led   Lit while that converter is switching.
-//   pwm_*_low, _high   Low-side and high-side gate signals.
+/**
+ * @file pwm_subsystem.v
+ * @brief Dual-converter complementary PWM subsystem with bundled CDC transfer.
+ * @ingroup peripherals
+ *
+ * Transfers `duty_cycle_1` and `duty_cycle_2` coherently from `duty_clk`
+ * (`250 kHz`) into `pwm_clk` (`81.94 MHz`) via a toggle handshake, synchronises
+ * `reset_n` locally, and drives two `pwm_generator` instances.
+ *
+ * @param duty_clk          Control clock the duty words arrive on (250 kHz).
+ * @param reset_n           Active-low system reset (synchronised locally).
+ * @param pwm_clk           PWM counter clock (81.94 MHz).
+ * @param duty_cycle_1, _2  12-bit duty commands (1 = battery, 2 = SC).
+ * @param pwm_1_enable, _2  Hardware switch enables (`SW[0]`, `SW[1]`).
+ * @param pwm_*_active_led  Active-stage LED outputs (`LEDR[6]`, `LEDR[7]`).
+ * @param pwm_*_low, _high  Complementary low/high-side gate outputs.
+ */
 
 `timescale 1ns / 1ps
 
 module pwm_subsystem (
-    // --- Entradas ---
+    // Inputs
     input        duty_clk,
     input        reset_n,
     input        pwm_clk,
@@ -24,7 +28,7 @@ module pwm_subsystem (
     input        pwm_1_enable,
     input        pwm_2_enable,
 
-    // --- Salidas ---
+    // Outputs
     output pwm_1_active_led,
     output pwm_2_active_led,
     output pwm_1_low,

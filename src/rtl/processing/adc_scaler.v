@@ -1,14 +1,16 @@
-// Turns a raw ADC count into engineering units with an affine calibration:
-//
-//   scaled = GAIN * adc_raw + OFFSET
-//
-// Both in sfix32_En20, so GAIN/2^20 is volts (or amps) per count and
-// OFFSET/2^20 is the value at count zero. GAIN is signed: the current channels
-// have a negative slope because the sensor is inverted.
-//
-//   GAIN, OFFSET  Calibration line, sfix32_En20.
-//   adc_raw       Raw ADC count, ufix12.
-//   scaled        Physical quantity, sfix32_En20.
+/**
+ * @file adc_scaler.v
+ * @brief Affine calibration scaler from raw 12-bit ADC count to fixed point.
+ * @ingroup processing
+ *
+ * Computes `scaled = GAIN * adc_raw + OFFSET` in `sfix32_En20`. `GAIN` is
+ * signed to support inverted current sensors (negative slope).
+ *
+ * @param GAIN     Calibration slope per count, `sfix32_En20`.
+ * @param OFFSET   Zero-count intercept, `sfix32_En20`.
+ * @param adc_raw  Unsigned 12-bit ADC count.
+ * @param scaled   Physical quantity, `sfix32_En20`.
+ */
 
 `timescale 1 ns / 1 ns
 

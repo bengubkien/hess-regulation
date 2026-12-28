@@ -1,14 +1,16 @@
-// Final duty cycle: D = D_feedback + D_feedforward.
-//
-// The two inputs have different fixed-point formats, so they are brought to a
-// common one before the sum. The result is then scaled and saturated to a safe
-// maximum, which keeps the power stage away from 100 % duty.
-//
-// Combinational. Originally generated from Simulink.
-//
-//   duty_cycle_ff     Feedforward component, ufix12_En12.
-//   duty_cycle_fb     Feedback component from the controller, sfix21_En20.
-//   duty_cycle_final  Final duty, 0-4095, ufix12.
+/**
+ * @file duty_cycle_calculator.v
+ * @brief Combines feedforward and feedback duty components with 90% clamp.
+ * @ingroup control
+ *
+ * Aligns `duty_cycle_ff` (`ufix12_En12`) and `duty_cycle_fb` (`sfix21_En20`),
+ * sums `D = D_ff + D_fb`, scales to 12 bits, and saturates to `[0, 90%]` to
+ * protect the boost power stage. Combinational (originally from Simulink).
+ *
+ * @param duty_cycle_ff     Feedforward duty component, `ufix12_En12`.
+ * @param duty_cycle_fb     Feedback duty component, `sfix21_En20`.
+ * @param duty_cycle_final  Clamped final duty command, `ufix12` (0..3686).
+ */
 
 `timescale 1 ns / 1 ns
 

@@ -1,21 +1,15 @@
-// Fixed-point square root, 32-bit, combinational.
-//
-// Non-restoring square root. HDL Coder output with the pipeline registers
-// removed by hand, so regenerating from the model undoes that.
-//
-// It used to be 28 stages advancing one per control loop cycle. At 250 kHz
-// that is 112 us of dead time inside the loop, which leaves the super-twisting
-// with no usable gain. Removing the registers is safe because the algorithm is
-// feed-forward, each stage reading only the one before it, so without
-// registers it is a combinational graph with no feedback. The timing budget is
-// large: 4 us of period for a path that synthesises in hundreds of
-// nanoseconds.
-//
-// Doing this also let stc.v drop three 28-deep chains of 32-bit registers that
-// existed only to align lambda and the sign with this output.
-//
-//   din   Input, sfix32_En20.
-//   dout  Square root, sfix32_En20.
+/**
+ * @file sqrt.v
+ * @brief Combinational 32-bit fixed-point square root (unpipelined HDL Coder).
+ * @ingroup utils
+ *
+ * Non-restoring square root derived from HDL Coder output with the 28-stage
+ * pipeline registers removed by hand to eliminate loop dead time. Negative
+ * inputs clamp to zero.
+ *
+ * @param din   Signed input, `sfix32_En20`.
+ * @param dout  Square root, `sfix32_En20`.
+ */
 
 `timescale 1 ns / 1 ns
 

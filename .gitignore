@@ -7,7 +7,9 @@
 /*
 
 !.gitignore
+!/Doxyfile
 !/README.md
+!/assets/
 !/boost.qpf
 !/boost.qsf
 !/src/

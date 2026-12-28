@@ -1,22 +1,21 @@
-// PI voltage controller with gain scheduling.
-//
-// Same structure as pi_voltage, except Kp and Ki are not fixed: they are
-// computed from the inductor current, which stands in for the operating point.
-//
-//   gain_scheduling_en = 1  Kp and Ki come from the proportional_gain and
-//                           integral_gain submodules.
-//   gain_scheduling_en = 0  Fixed gains, tuned for one operating point.
-//
-// Fixed-point, parallel PI, with anti-windup saturation on the integrator and
-// on the output.
-//
-//   clk                 Clock.
-//   reset_n             Synchronous, active low. Clears the integrator.
-//   gain_scheduling_en  1 schedules the gains, 0 uses the fixed ones.
-//   v_bus_ref           Bus voltage reference, sfix32_En20.
-//   v_bus               Measured bus voltage, sfix32_En20.
-//   i_sc                Inductor current, the scheduling variable, sfix32_En20.
-//   control_action      Current reference for the inner loop, sfix32_En20.
+/**
+ * @file pi_gs_voltage.v
+ * @brief Outer bus-voltage PI controller with optional gain scheduling.
+ * @ingroup control
+ *
+ * Parallel fixed-point PI producing a `+-16 A` current reference for the inner
+ * loop (integrator anti-windup at `+-32 A`). When `gain_scheduling_en = 1`,
+ * `Kp` and `Ki` come from `proportional_gain` and `integral_gain` based on
+ * `i_sc`; otherwise uses fixed gains (`Kp = 1.46`, `Ki = 99`).
+ *
+ * @param clk                 Control loop clock (250 kHz).
+ * @param reset_n             Asynchronous, active low. Clears the integrator.
+ * @param gain_scheduling_en  1 uses scheduled gains, 0 uses fixed gains.
+ * @param v_bus_ref           Bus voltage reference, `sfix32_En20`.
+ * @param v_bus               Measured bus voltage, `sfix32_En20`.
+ * @param i_sc                Inductor current scheduling variable, `sfix32_En20`.
+ * @param control_action      Current reference output (`+-16 A`), `sfix32_En20`.
+ */
 
 `timescale 1 ns / 1 ns
 
@@ -63,10 +62,10 @@ module pi_gs_voltage (
   wire signed [31:0] Ki_fixed;  // fixed Ki, for the non-scheduled mode
   wire signed [24:0] Ts;  // Sampling period.
   wire signed [64:0] kp_mul;  // Kp * error, before saturation.
-  wire signed [57:0] kp_mul_sat;  // Kp * error (saturado).
+  wire signed [57:0] kp_mul_sat;  // Kp * error (saturated).
   wire signed [64:0] ki_mul;  // Ki * error.
   wire signed [89:0] ki_ts_mul;  // Ki * Ts * error, before saturation.
-  wire signed [57:0] ki_ts_mul_sat;  // Ki * Ts * error (saturado).
+  wire signed [57:0] ki_ts_mul_sat;  // Ki * Ts * error (saturated).
   wire signed [58:0] discrete_time_integrator;  // integrator adder output
   wire signed [57:0] discrete_time_integrator_sat;  // integrator output after anti-windup
   reg signed [57:0] discrete_time_integrator_reg;  // integrator register, z^-1
@@ -113,7 +112,7 @@ module pi_gs_voltage (
   assign discrete_time_integrator = discrete_time_integrator_reg + ki_ts_mul_sat;
 
   assign discrete_time_integrator_sat = ( discrete_time_integrator <= {{9{1'b0}},{1'b1},{5{1'b0}},{44{1'b0}}} || discrete_time_integrator >= {{9{1'b1}},{1'b1},{5{1'b0}},{44{1'b0}}} ) ? 
-      discrete_time_integrator[(NBF_ADD-1) + NBI_MUL -:NB_MUL] : // saturacion y truncamiento
+      discrete_time_integrator[(NBF_ADD-1) + NBI_MUL -:NB_MUL] :  // saturate and truncate
       (discrete_time_integrator[NB_ADD-1]) ? {{8{1'b1}},{1'b1},{5{1'b0}},{44{1'b0}}} : {{8{1'b0}},{1'b1},{5{1'b0}},{44{1'b0}}};
 
   // 5. Sum the proportional and integral terms.
@@ -121,7 +120,7 @@ module pi_gs_voltage (
 
   // 6. Final output saturation.
   assign control_action = (reset_n == 1'b0) ? {{NB_OUTPUT{1'b0}}} : ( pi <= {{10{1'b0}},{1'b1},{5{1'b0}},{43{1'b0}}} || pi >= {{10{1'b1}},{1'b1},{5{1'b0}},{43{1'b0}}} ) ? pi[(NBF_ADD-1) +  NBI_OUTPUT -:NB_OUTPUT] :
-    (pi[59 - 1]) ? {{8{1'b1}},{{5{1'b0}}},{19{1'b0}}} : {{7{1'b0}},{1'b1},{5{1'b0}},{19{1'b0}}};//! saturacion y truncamiento
+    (pi[59 - 1]) ? {{8{1'b1}},{{5{1'b0}}},{19{1'b0}}} : {{7{1'b0}},{1'b1},{5{1'b0}},{19{1'b0}}};  // saturate and truncate
 
   // 7. Integrator register, the z^-1 delay.
   always @(posedge clk or negedge reset_n) begin : Discrete_Time_Integrator_reg_process

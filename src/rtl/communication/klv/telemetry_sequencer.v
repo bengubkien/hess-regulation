@@ -1,50 +1,27 @@
-// Freezes the selected signals at one instant of the control loop and hands
-// them to the packer as successive KLV packets.
-//
-// Two properties, and both belong to this module:
-//
-//   1. The board sets the sampling instant. A divided counter off the 250 kHz
-//      loop clock marks the tick; the host does not request samples, it
-//      receives them. The divider comes from telemetry_planner and is
-//      published in register 0x03, so the PC rebuilds t[n] = n * div / 250000
-//      with no timestamp on the wire.
-//
-//      Host timestamps were no use: the USB adapter delivers bytes in batches
-//      and holds each one between 1 and 16 ms, so the arrival time of a batch
-//      says nothing about when its contents were measured.
-//
-//   2. The whole row freezes on the same edge. On the tick, row_c (the whole
-//      packed row, combinational over the live signals) is copied to row_q in
-//      one non-blocking assignment. What goes out afterwards is that snapshot,
-//      even if it takes half a millisecond to leave. Reading each signal as it
-//      was transmitted would have mixed instants hundreds of microseconds
-//      apart inside one row, which is exactly what ruins a transient.
-//
-// The one thing not frozen here is the ADC sampling itself: adc_channel_* live
-// in the 50 MHz domain and are read without a synchroniser.
-//
-// Dropped rows
-// ------------
-// If a tick arrives while the previous row is still going out, the new one is
-// discarded and counted in drops (register 0x04). It is not queued or delayed:
-// delaying a row would shift the host's time axis, which assumes consecutive
-// rows, and would do it without a trace.
-//
-// With the margin telemetry_planner leaves this should never happen. The
-// counter exists so that can be demonstrated rather than assumed: the host
-// reads it after an export and warns if it is not zero.
-//
-//   clk           Control loop clock, 250 kHz.
-//   reset_n       Synchronous, active low.
-//   enable        Telemetry running, register 0x01.
-//   sel           Signal mask, already in this domain.
-//   take          The packer took the offered packet.
-//   s_1 .. d_2    The thirteen signals, at their native widths.
-//   chunk_packet  Complete KLV packet, header included.
-//   chunk_len     Packet length in bytes, header included.
-//   chunk_valid   A packet is waiting to be taken.
-//   div           The divider in use, for register 0x03.
-//   drops         Rows discarded through lateness, saturating.
+/**
+ * @file telemetry_sequencer.v
+ * @brief Snapshots selected telemetry signals on one loop edge and emits chunks.
+ * @ingroup communication
+ *
+ * Paces rows on `loop_clk / div` (from `telemetry_planner`) so the host
+ * reconstructs `t[n] = n * div / 250e3` without wire timestamps. Freezes the
+ * packed row in one clock edge (`row_q <= row_c`) and hands out up to 4 KLV
+ * chunks (`take` advances). Late ticks while a row is still sending are
+ * discarded and counted in `drops` (register `0x04`). Note: raw `adc_channel_*`
+ * inputs come from `sampling_clk` (25 MHz) unsynchronised.
+ *
+ * @param clk           Control loop clock (250 kHz).
+ * @param reset_n       Synchronous, active low.
+ * @param enable        Telemetry run flag (register `0x01`).
+ * @param sel           13-bit signal mask (`loop_clk` domain).
+ * @param take          1-cycle pulse from `klv_packer` consuming a chunk.
+ * @param s_1..d_2      Thirteen telemetry inputs in canonical order.
+ * @param chunk_packet  Assembled KLV chunk including 2-byte header.
+ * @param chunk_len     Chunk length in bytes.
+ * @param chunk_valid   High while a chunk is waiting for `klv_packer`.
+ * @param div           Active sample divider from `telemetry_planner`.
+ * @param drops         Saturating dropped-row counter (register `0x04`).
+ */
 
 `timescale 1ns / 1ps
 

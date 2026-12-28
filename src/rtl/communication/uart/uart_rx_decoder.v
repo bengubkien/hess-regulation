@@ -1,138 +1,46 @@
-// Decodes the command frames arriving over UART, holds the control register
-// bank, and assembles the response packet.
-//
-// Runs in two clock domains, clk (the control loop) and clk_50.
-//
-// Command frame
-// -------------
-// Everything the host sends arrives in the same fixed nine-byte shape:
-//
-//     AA | OP | ADDR | V3 | V2 | V1 | V0 | CRC_LO | CRC_HI
-//
-//   AA     Sync byte. 0xAA (10101010) because a stuck line cannot produce it,
-//          and because it differs from telemetry's 0xFF, so a capture of the
-//          wire shows which direction each byte came from.
-//   OP     1 to write, 2 to read.
-//   ADDR   Which register. Map below.
-//   VALUE  Four bytes, big endian. Ignored on a read but sent anyway: the
-//          frame is fixed length so the FSM counts to nine and never has to
-//          interpret a length field.
-//   CRC16  CRC-16/MODBUS over the seven preceding bytes, sync included, least
-//          significant byte first. A mismatch discards the whole frame.
-//
-// Test vector, to check against the host implementation:
-//
-//     AA 01 00 00 00 00 04  ->  CRC = 0x1811  ->  on the wire: 11 18
-//
-// Response
-// --------
-// Every valid frame produces a response, which this module assembles whole,
-// its own CRC included, and hands to klv_packer on resp_packet. It is a KLV
-// packet with key 4, just above the telemetry keys:
-//
-//     FF | 4A | OP | STATUS | ADDR_H | ADDR_L | V3 V2 V1 V0 | CRC_LO CRC_HI
-//
-// STATUS says what happened, and the value is the one that ended up in the
-// register, not the one asked for. Writing one value and being told another is
-// information: it means the write was masked or rejected.
-//
-// A frame with a bad CRC produces no response, because its address is not
-// trustworthy either: you cannot say "the write to register X failed" without
-// knowing whether X is what was actually asked for. The host sees silence.
-// There is no sliding resynchronisation either; after a failed CRC the FSM
-// returns to IDLE and waits for the next sync byte.
-//
-// Register map
-// ------------
-//   0x00       control configuration word
-//   0x01       transmission mode (0 stopped, 1-7 the KLV modes)
-//   0x02       telemetry signal mask
-//   0x03       sample divider (read only)
-//   0x04       dropped rows (read only)
-//   0x10-0x13  i_sc_ref, i_bat_ref, v_sc_ref, v_bus_ref
-//   0x20-0x23  lambda and alpha, supercapacitor then battery
-//   0x24-0x27  the same four gains actually in use (read only)
-//   0x28-0x2F  reserved: the rest of the super-twisting gains
-//   0x30-0x3F  reserved: PI gains
-//   0x70       board status (read only)
-//   0x71       protocol mapping version (read only), 3 = battery 1 / SC 2
-//
-// 0x00 is bit-aligned one to one with control_subsystem's control_config bus,
-// so nothing has to reorder it. See README.md for the bit map. The register
-// holds sixteen bits rather than eight: the frame value field was always 32,
-// so widening it costs nothing on the wire and avoids having to do it later
-// with eight-bit bitstreams already in the field.
-//
-// 0x20-0x23 are the super-twisting gains in sfix32_En12, the format stc.v
-// wants. A negative gain is rejected with ST_RANGE: both are positive by
-// construction, and a flipped sign does not give worse control but control
-// that pushes the wrong way off the sliding surface. There is no upper limit;
-// a huge gain saturates the duty cycle, which shows immediately and breaks
-// nothing, and any bound chosen here would be invented.
-//
-// 0x24-0x27 are what the control actually has in use, in the same format and
-// order. Two different things, hence two address blocks: 0x20 is what was
-// asked for, 0x24 is what is happening. They agree with the adaptive law off.
-// With it on, the law drives lambda and alpha and 0x20 is stored without
-// effect, so the host needs 0x24 to plot how the gain evolves, which is the
-// only part of the law observable from outside.
-//
-// Those four cross from the loop domain to clk_50 the same way the references
-// cross the other direction: the loop copies them into shadow registers every
-// 256 cycles, about a millisecond, and toggles a bit; that bit passes through
-// two flip-flops and its edge triggers the copy on the other side.
-// Synchronising 128 bits by hand would let a word be read split between two
-// values.
-//
-// 0x70 is the board status, read only, and reflects things the host cannot
-// know otherwise because it does not decide them:
-//   bit 0      converter 1 PWM switch (SW[0])
-//   bit 1      converter 2 PWM switch (SW[1])
-//   bits 2-31  unused
-//
-// It exists for the host's interlock. Changing sliding surface, or entering
-// and leaving the decoupling, with the converters switching makes the control
-// action jump, so the host blocks those changes while a stage is enabled. To
-// block them it has to see the switches, which are physical.
-//
-// The interlock is the host's, not the board's: no write to 0x00 is rejected
-// here because of the switch state. That is deliberate. The board has to stay
-// operable from any terminal, and a firmware lockout would be one more way to
-// leave it stuck with no way out.
-//
-// The switches are asynchronous inputs, so they go through two flip-flops
-// before being read. Bounce is not filtered: the answer is what the switch
-// says at the instant of the read, and a bounce is far shorter than the time
-// between two host reads.
-//
-// On connection the host checks 0x71 before using configuration or telemetry.
-// Version 3 uses the hardware tags: converter 1 battery, converter 2 SC.
-// This is a wire-contract version, changed only when its meaning changes.
-// Older bitstreams refuse this address and cannot be mistaken for this mapping.
-//
-//   clk              Control loop clock.
-//   clk_50           Main clock, the FSM's domain.
-//   reset_n          Synchronous, active low. Tied high in the design; the
-//                    power-up state comes from each register's initial value.
-//   data_valid       One-cycle pulse from uart_rx.
-//   received_byte    Received byte, valid the cycle after that pulse.
-//   resp_ack         klv_packer took the response (clk domain).
-//   pwm_enable       PWM switches, straight from the pins. Synchronised here.
-//   telem_run        Telemetry running, register 0x01.
-//   telem_sel        Signal mask, register 0x02, clk domain.
-//   telem_drops      Rows dropped by the sequencer, loop domain.
-//   resp_packet      The complete KLV response packet.
-//   resp_req         A response is waiting (clk_50 domain).
-//   control_config   Register 0x00, synchronised to the clk domain.
-//   i_sc_ref         Supercapacitor current reference.
-//   i_bat_ref        Battery current reference.
-//   v_sc_ref         Supercapacitor voltage reference.
-//   v_bus_ref        Bus voltage reference, rate limited.
-//   lambda_sc        Register 0x20, sfix32_En12.
-//   alpha_sc         Register 0x21, sfix32_En12.
-//   lambda_bat       Register 0x22, sfix32_En12.
-//   alpha_bat        Register 0x23, sfix32_En12.
-//   *_live           The gains in use, from the loop domain.
+/**
+ * @file uart_rx_decoder.v
+ * @brief CRC-16/MODBUS command decoder, register bank, and bus-reference ramp.
+ * @ingroup communication
+ *
+ * Runs across `clk_50` (RX FSM and register shadows) and `clk` (`loop_clk`,
+ * synchronised control outputs and 1 mV/cycle `v_bus_ref` ramp).
+ *
+ * Wire format:
+ * @verbatim
+ *   Command (9 B):  AA | OP(1=W,2=R) | ADDR | V3 V2 V1 V0 | CRC_LO CRC_HI
+ *   Response (12 B): FF | 4A | OP | STATUS | 00 ADDR | V3..V0 | CRC_LO CRC_HI
+ * @endverbatim
+ * Frames with a bad CRC are silently dropped; valid frames echo the resulting
+ * register value and status (`0=OK, 1=BAD_ADDR, 2=RO, 3=BAD_OP, 4=RANGE, 5=BUSY`).
+ *
+ * Register map:
+ * - `0x00` control_config (16-bit)
+ * - `0x01` telemetry run (`0` = stopped, `1` = running; `>1` rejected)
+ * - `0x02` telemetry signal mask (13-bit; write rejected with `ST_BUSY` while running)
+ * - `0x03` sample divider (RO), `0x04` dropped rows (RO)
+ * - `0x10-0x13` `i_sc_ref`, `i_bat_ref`, `v_sc_ref`, `v_bus_ref` (`sfix32_En20`)
+ * - `0x20-0x23` STC gains `lambda_sc`, `alpha_sc`, `lambda_bat`, `alpha_bat` (`sfix32_En12`, `>=0`)
+ * - `0x24-0x27` active STC gains in use (RO, sampled from `loop_clk` every 256 cycles)
+ * - `0x70` board status (RO: `[1:0]` = synchronised `SW[1:0]`), `0x71` protocol version (RO = 3)
+ *
+ * @param GAIN_LAMBDA_RST  Power-up STC lambda (`sfix32_En12`, default 0.01).
+ * @param GAIN_ALPHA_RST   Power-up STC alpha (`sfix32_En12`, default 2.0).
+ * @param clk              Control loop clock (250 kHz).
+ * @param clk_50           50 MHz UART/FSM clock.
+ * @param reset_n          Synchronous active-low reset (tied high at top level).
+ * @param data_valid       1-cycle byte strobe from `uart_rx`.
+ * @param received_byte    Incoming byte from `uart_rx`.
+ * @param resp_ack         4-phase handshake ack from `klv_packer` (`clk` domain).
+ * @param pwm_enable       Raw stage switches (`SW[1:0]`, synchronised here).
+ * @param *_live           Active STC gains from `control_subsystem` (`clk` domain).
+ * @param telem_drops      Dropped-row count from `telemetry_sequencer`.
+ * @param telem_run, telem_sel  Telemetry enable and 13-bit mask (`clk` domain).
+ * @param resp_packet, resp_req  Assembled KLV key-4 response and handshake request.
+ * @param control_config   Synchronised 16-bit control configuration (`clk` domain).
+ * @param i_*_ref, v_*_ref References (`v_bus_ref` ramps at 1 mV/loop cycle).
+ * @param lambda_*, alpha_*  Decoded fixed STC gains (`clk` domain).
+ */
 
 `timescale 1ns / 1ps
 

@@ -1,19 +1,18 @@
-// PI controller for a current loop, the inner loop of the cascade:
-//
-//   out[n] = Kp * error[n] + Ki * sum(error[k] * Ts)
-//
-// Forces the measured current to follow its reference, which normally comes
-// from an outer voltage loop. The output is the feedback part of the duty
-// cycle, summed with the feedforward part downstream.
-//
-// Fixed-point with saturation on both the integrator and the output.
-//
-//   clk                 Clock.
-//   reset_n             Synchronous, active low. Clears the integrator.
-//   integral_action_en  1 enables the integral action.
-//   current_ref         Current reference, sfix32_En20.
-//   current             Measured current, sfix32_En20.
-//   control_action      Feedback duty component, sfix21_En20.
+/**
+ * @file pi_current.v
+ * @brief Inner-loop fixed-point parallel PI current controller.
+ * @ingroup control
+ *
+ * Computes `out[n] = Kp * err[n] + Ki * sum(err * Ts)` with anti-windup
+ * integrator saturation and output clamping (`sfix21_En20` feedback duty).
+ *
+ * @param clk                 Control loop clock (250 kHz).
+ * @param reset_n             Asynchronous, active low. Clears the integrator.
+ * @param integral_action_en  1 enables integral accumulation.
+ * @param current_ref         Current reference, `sfix32_En20`.
+ * @param current             Measured inductor current, `sfix32_En20`.
+ * @param control_action      Feedback duty component, `sfix21_En20`.
+ */
 
 `timescale 1 ns / 1 ns
 
@@ -93,7 +92,7 @@ module pi_current (
 
   // 6. Saturate and convert to the output format.
   assign control_action = (~reset_n) ? {NB_OUTPUT{1'b0}} : (~|D[NB_ADD - 1 -: NB_SAT_OUTPUT]||&D[NB_ADD - 1-: NB_SAT_OUTPUT]) ? D[(NBF_ADD-1) + 2 -:NB_OUTPUT] :
-    (D[NB_ADD-1]) ? {{1'b1},{NB_OUTPUT-1{1'b0}}} : {{1'b0},{NB_OUTPUT-1{1'b1}}};//! saturacion y truncamiento
+    (D[NB_ADD-1]) ? {{1'b1},{NB_OUTPUT-1{1'b0}}} : {{1'b0},{NB_OUTPUT-1{1'b1}}};  // saturate and truncate
 
   // 7. Integrator register, the z^-1 delay.
   always @(posedge clk or negedge reset_n) begin : Discrete_Time_Integrator_reg_process

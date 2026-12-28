@@ -1,14 +1,14 @@
-// Integral gain for gain scheduling, computed from the inductor current.
-//
-//   Ki = C1 * i^2 + C2 * |i| + C3
-//
-// The scheduling variable is the inductor current. C1, C2 and C3 were computed
-// in the Simulink model and appear here as the magic constants.
-//
-// Combinational. Originally generated from Simulink.
-//
-//   inductor_current  Scheduling variable, sfix32_En20.
-//   integral_gain  Computed gain, sfix32_En20.
+/**
+ * @file k_i.v
+ * @brief Gain-scheduled integral gain polynomial `Ki(i) = C1*i^2 + C2*|i| + C3`.
+ * @ingroup control
+ *
+ * Combinational quadratic fit (Simulink coefficients) scheduling `Ki` from
+ * inductor current for `pi_gs_voltage`.
+ *
+ * @param inductor_current  Scheduling current, `sfix32_En20`.
+ * @param integral_gain     Computed integral gain, `sfix32_En20`.
+ */
 
 `timescale 1 ns / 1 ns
 

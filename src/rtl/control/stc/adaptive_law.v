@@ -1,39 +1,27 @@
-// Adaptive law for the super-twisting gains: lambda rises outside the tube,
-// falls inside it, with a floor and a ceiling.
-//
-// Per channel, from the thesis:
-//
-//     d(lambda)/dt = omega * sign(|s| - epsilon)   if lambda >  lambda_min
-//                    gamma                         if lambda <= lambda_min
-//     alpha        = zeta * lambda
-//
-// epsilon is the detection tube: while |s| stays inside it the gain comes
-// down, which is what keeps it from being overestimated. Outside, it rises.
-//
-// Written by hand, not generated. Regenerating from HDL Coder overwrites all
-// of this, and the generated version did not adapt: it compared signed s
-// against the tube instead of |s|, so a surface far out on the negative side
-// drove the gain the wrong way, and its integrator step truncated to zero.
-//
-// Scale
-// -----
-// The thesis constants are in model units while the control here works with
-// the decoupling's normalised action, so lambda_rtl = lambda_model /
-// 2^W_SHIFT, with W_SHIFT differing per channel (13 for converter 2, 18 for
-// converter 1; see decoupling.v). That is why the gains come in as parameters
-// and no thesis number is written in this file.
-//
-// The accumulator is En30 rather than En12 like the output. It has to be: the
-// smallest step of all is converter 1's gamma, worth 0.000004 of an En12 LSB,
-// which would truncate to zero. In En30 it is 16 and accumulates properly.
-//
-//   clk     Control loop clock, 250 kHz.
-//   reset   Asynchronous, active high. Leaves lambda at lambda_0. The
-//           subsystem also uses it to hold the law still while it is off, so
-//           each start begins from the same known point.
-//   s       Sliding surface, sfix32_En20.
-//   lambda  Proportional gain, sfix32_En12.
-//   alpha   Integral gain, sfix32_En12.
+/**
+ * @file adaptive_law.v
+ * @brief Adaptive super-twisting gain law with detection tube `epsilon`.
+ * @ingroup control
+ *
+ * Integrates `d(lambda)/dt = omega * sign(|s| - epsilon)` above `lambda_min`
+ * (or `+gamma` at/below `lambda_min`), clamped to `[LAMBDA_MIN, LAMBDA_MAX]`,
+ * and sets `alpha = ZETA * lambda`. Accumulates in `En30` so sub-LSB `En12`
+ * steps (`STEP_GAMMA`) do not truncate to zero; parameters are pre-scaled by
+ * `2^-W_SHIFT` per channel (see `decoupling.v`).
+ *
+ * @param LAMBDA_0    Reset gain value (`En30`).
+ * @param LAMBDA_MIN  Lower saturation bound (`En30`).
+ * @param LAMBDA_MAX  Upper saturation bound (`En30`).
+ * @param STEP_OMEGA  `omega * Ts` increment (`En30`).
+ * @param STEP_GAMMA  `gamma * Ts` floor-recovery increment (`En30`).
+ * @param EPSILON     Sliding-surface detection tube half-width (`En20`).
+ * @param ZETA        Ratio `alpha / lambda`.
+ * @param clk         Control loop clock (250 kHz).
+ * @param reset       Asynchronous, active high; resets `lambda` to `LAMBDA_0`.
+ * @param s           Sliding surface, `sfix32_En20`.
+ * @param lambda      Proportional gain output, `sfix32_En12`.
+ * @param alpha       Integral gain output, `sfix32_En12`.
+ */
 
 `timescale 1ns / 1ps
 

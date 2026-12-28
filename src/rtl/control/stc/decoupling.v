@@ -1,69 +1,34 @@
-// Diffeomorphic decoupling: turns the super-twisting action into duty cycles.
-//
-// The STC output is not a duty cycle. It is an action living in the space of
-// the surface derivative (w in the Simulink model, nu in the thesis). Getting
-// a duty cycle out of it means dividing by the plant input gain, and that gain
-// depends on v_bus and the currents, so it cannot be folded into a constant.
-// Without this block lambda has to absorb the 1/b itself, which is why the
-// undecoupled gains are of order 1 rather than the thesis's 1.7e5.
-//
-// The equations, from the Simulink subsystem:
-//
-//     u_1 = -L_BL * w_1 / v_bus
-//
-//     u_2 = ( w_2 - u_1 * i_bat / C_bus )
-//           / ( i_sc / C_bus - k_2 * v_bus / L_SC )
-//
-// Triangular: channel 1 is solved first and its result feeds channel 2. That
-// u_1 * i_bat / C_bus term is the cross coupling the thesis points out, the
-// one that puts the battery converter's action into the bus surface dynamics.
-//
-// Scale of w
-// ----------
-// stc.v saturates its action at +/-1.0 (sfix21_En20), but the surface
-// derivative space needs values around 2.4e5. Rather than reformat the whole
-// STC datapath, that output is treated as a normalised w and scaled here:
-//
-//     w_i = w_hat_i * 2^W_SHIFT_i
-//
-// A constant scale reintroduces no operating-point dependence: what varies
-// (v_bus, i_sc, i_bat) is still genuinely divided. The consequence is that the
-// RTL gains are the thesis ones divided by 2^W_SHIFT, and the same division
-// applies to lambda_0, lambda_min and omega in the adaptive law. zeta and mu
-// are untouched, so the adaptation dynamics are preserved exactly.
-//
-// Denominator limits
-// ------------------
-// Both denominators can pass through zero, and not only at startup:
-//
-//   - v_bus starts at zero before the bus is precharged.
-//   - The channel 2 denominator vanishes at i_sc = k_2*v_bus*C_bus/L_SC, which
-//     for this plant is 13.2 A at 24 V and 26.4 A at 48 V. Those are ordinary
-//     supercapacitor currents.
-//
-// So the singularity sits inside the operating region, not at some odd edge.
-// That is a property of the published decoupling, not of this implementation:
-// the thesis assumes the input matrix is invertible over the operating region,
-// and this is where it stops being so.
-//
-// The answer here is to bound each denominator away from zero, keeping its
-// sign. The quotient near the singularity is not correct, but it is bounded,
-// and duty_cycle_calculator saturates it to 0-90 % afterwards, so nothing
-// unreasonable reaches the power stage. Marking the data invalid and freezing
-// the duty would be more correct and a good deal more logic; if the clamp
-// turns out to be a nuisance on the bench, that is the way to go.
-//
-//   V_BUS_MIN  Lower bound on |v_bus|, En20.
-//   DEN2_MIN   Lower bound on |denominator 2|, En8.
-//   W1_SHIFT   Channel 1 scale: w_1 = w_hat_1 * 2^W1_SHIFT.
-//   W2_SHIFT   Channel 2 scale.
-//
-//   w_1, w_2   STC actions, sfix21_En20, normalised to +/-1.0.
-//   i_bat      Battery current, sfix32_En20.
-//   i_sc       Supercapacitor current, sfix32_En20.
-//   v_bus      Bus voltage, sfix32_En20.
-//   u_1, u_2   Duty cycles, sfix21_En20.
-//   clamped    One bit per channel: the limit is active. Diagnostic only.
+/**
+ * @file decoupling.v
+ * @brief Diffeomorphic decoupling inverting the triangular plant input matrix.
+ * @ingroup control
+ *
+ * Combinational mapping from normalised STC actions `(w_1, w_2)` to low-side
+ * duty cycles `(u_1, u_2)`:
+ *
+ * @verbatim
+ *   w_1 --[*L_BL*2^W1]--> [/ clamp(v_bus)] --(-)--> u1_full --> [-sat] --> u_1
+ *                                                      |
+ *                                            [* i_bat/C_bus] (cross term)
+ *                                                      v
+ *   w_2 --[*2^W2]-----------------------------------> (-)
+ *                                                      |
+ *   i_sc/C_bus - (k_2/L_SC)*v_bus --> [clamp] -------> (/) --> [-sat] --> u_2
+ * @endverbatim
+ *
+ * Bounds both denominators away from zero while preserving sign and negates
+ * outputs to match `d = 1 - u_sim` (`u1_full` stays in the Simulink sign
+ * convention for the internal cross term).
+ *
+ * @param V_BUS_MIN  Lower bound on `|v_bus|`, `En20` (default 5.0 V).
+ * @param DEN2_MIN   Lower bound on `|denominator 2|`, `En8` (default 1000 V/s).
+ * @param W1_SHIFT   Channel 1 normalisation exponent (`w_1 = w_hat_1 * 2^W1`).
+ * @param W2_SHIFT   Channel 2 normalisation exponent (`w_2 = w_hat_2 * 2^W2`).
+ * @param w_1, w_2   Normalised STC outputs (`+/-1.0`), `sfix21_En20`.
+ * @param i_bat, i_sc, v_bus  Filtered measurements, `sfix32_En20`.
+ * @param u_1, u_2   Decoupled duty commands, `sfix21_En20`.
+ * @param clamped    `{den2_clamped, v_bus_clamped}` diagnostic flags.
+ */
 
 `timescale 1ns / 1ps
 

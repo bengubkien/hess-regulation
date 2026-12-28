@@ -1,25 +1,18 @@
-// CRC-16/MODBUS accumulator, one byte per clock. Used by the command frames
-// and by the response packets.
-//
-// Reflected polynomial 0xA001, starting at 0xFFFF. Modbus RTU's CRC, chosen
-// because it is tabulated everywhere, there are reference implementations to
-// check against, and the bitwise version fits in an eight-stage combinational
-// function.
-//
-// init starts a new calculation. If data_valid is high in the same cycle, that
-// byte is the first of the message, so the sync byte needs no separate cycle.
-//
-// The result is registered, so it is available the cycle after the last byte
-// is consumed. Callers must wait that cycle before reading crc.
-//
-// On the wire the two bytes go least significant first, as in Modbus. This
-// module does not do that conversion; it only produces the 16-bit value.
-//
-//   clk         Clock.
-//   init        Reset the accumulator to 0xFFFF.
-//   data_valid  Consume data_in this cycle.
-//   data_in     Byte to fold in.
-//   crc         Accumulated value, registered.
+/**
+ * @file crc16.v
+ * @brief Byte-serial CRC-16/MODBUS accumulator (poly 0xA001, init 0xFFFF).
+ * @ingroup communication
+ *
+ * Folds one byte per clock; asserting `init` and `data_valid` together starts
+ * a new frame with the first byte in a single cycle. Registered output is valid
+ * one clock after the final byte.
+ *
+ * @param clk         Clock (50 MHz).
+ * @param init        Resets accumulator to `0xFFFF`.
+ * @param data_valid  Folds `data_in` on this clock edge.
+ * @param data_in     Input byte.
+ * @param crc         Registered 16-bit CRC (transmitted LSB-first on the wire).
+ */
 
 `timescale 1ns / 1ps
 
@@ -32,7 +25,7 @@ module crc16 (
 );
 
   localparam [15:0] CRC_INIT = 16'hFFFF;
-  localparam [15:0] CRC_POLY = 16'hA001;  // 0x8005 reflejado
+  localparam [15:0] CRC_POLY = 16'hA001;  // reflected 0x8005
 
   reg [15:0] crc_r = CRC_INIT;
 

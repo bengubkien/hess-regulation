@@ -1,15 +1,15 @@
-// Sliding surface for the battery converter:
-//
-//     s_bat = (i_bat - i_bat_ref) + k_1 * (v_sc - v_sc_ref)
-//
-// Combinational, sfix32_En20 with saturating add and subtract. A difference of
-// two 32-bit numbers does not fit in 32 bits, and saturating is better than
-// wrapping, which would flip the sign of the surface exactly when the error is
-// largest.
-//
-//   i_bat, i_bat_ref  Battery current and its reference.
-//   v_sc, v_sc_ref    Supercapacitor voltage and its reference.
-//   s_bat             The surface.
+/**
+ * @file s_bat.v
+ * @brief Cross-coupled sliding surface for the battery converter.
+ * @ingroup control
+ *
+ * Computes `s_bat = (i_bat - i_bat_ref) + k_1 * (v_sc - v_sc_ref)` with
+ * saturating arithmetic to prevent sign wraparound on large errors.
+ *
+ * @param i_bat, i_bat_ref  Battery current and reference, `sfix32_En20`.
+ * @param v_sc, v_sc_ref    Supercapacitor voltage and reference, `sfix32_En20`.
+ * @param s_bat             Sliding surface output, `sfix32_En20`.
+ */
 
 `timescale 1 ns / 1 ns
 

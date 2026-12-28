@@ -1,13 +1,17 @@
-// Scales and filters the five analog channels.
-//
-// Each raw 12-bit ADC reading goes through an adc_scaler, which applies a
-// per-channel gain and offset to get amps or volts in sfix32_En20, and then
-// through an iir_filter low pass to take the high-frequency noise off.
-//
-//   clk               Filter clock, loop_clk.
-//   reset_n           Active low, for the filters.
-//   adc_ch_1..5_raw   Raw ADC counts: i_sc, v_bus, i_bat, v_sc, v_bat.
-//   *_filtered        Scaled and filtered outputs, sfix32_En20.
+/**
+ * @file processing_subsystem.v
+ * @brief Scales and low-pass filters all five analog ADC channels.
+ * @ingroup processing
+ *
+ * Converts raw 12-bit ADC counts to physical amps/volts (`sfix32_En20`) via
+ * per-channel `adc_scaler` instances, then smooths each channel with an
+ * `iir_filter` (fc = 1.5 kHz at 250 kHz).
+ *
+ * @param clk              Filter clock (`loop_clk`, 250 kHz).
+ * @param reset_n          Active-low reset for the IIR filters.
+ * @param adc_ch_1..5_raw  Raw 12-bit counts: i_sc, v_bus, i_bat, v_sc, v_bat.
+ * @param *_filtered       Scaled and filtered measurements, `sfix32_En20`.
+ */
 
 `timescale 1ns / 1ps
 
@@ -47,7 +51,7 @@ module processing_subsystem (
   //   v_sc      7.3719e-3 V/count  + 0.4516 V   2026-07-02
   //   v_bat     7.3957e-3 V/count  - 0.0823 V   2026-08-25
   //
-  // These must match interfaz-python/calibration.py, where
+  // These must match hess-gui/gui/calibration.py, where
   // COEFF = GAIN/2^20 and OFFSET_py = OFFSET/2^20.
   localparam signed [31:0] GAIN_I_SC  = -32'sd9456;
   localparam signed [31:0] OFF_I_SC   =  32'sd19994879;
@@ -86,7 +90,7 @@ module processing_subsystem (
   );
 
   //--------------------------------------------------------------------
-  // Stage 2: filtering Digital
+  // Stage 2: digital filtering
   //--------------------------------------------------------------------
 
   iir_filter FILTER_I_SC_INST (

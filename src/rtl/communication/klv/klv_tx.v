@@ -1,22 +1,22 @@
-// Sends a KLV packet one byte at a time to uart_tx.
-//
-// A pulse on start_packet_tx captures klv_packet and klv_packet_len. The FSM
-// then presents each byte on klv_tx_byte, pulses data_valid, waits for
-// uart_tx_done, and moves to the next one.
-//
-// packet_tx_done is low during the transmission and high when the whole packet
-// has gone, which is what klv_packer uses as its ready signal.
-//
-//   clk              Clock.
-//   reset_n          Synchronous, active low.
-//   start_packet_tx  One-cycle pulse to start a packet.
-//   uart_tx_active   uart_tx is busy.
-//   uart_tx_done     uart_tx finished a byte.
-//   klv_packet       The whole packet to send.
-//   klv_packet_len   Its length in bytes.
-//   data_valid       Enable pulse for uart_tx.
-//   packet_tx_done   High when idle, low while sending.
-//   klv_tx_byte      The byte currently going to uart_tx.
+/**
+ * @file klv_tx.v
+ * @brief Byte-by-byte KLV packet transmitter feeding `uart_tx`.
+ * @ingroup communication
+ *
+ * Captures `klv_packet` and `klv_packet_len` on `start_packet_tx`, then shifts
+ * out each byte to `uart_tx` while holding `packet_tx_done` low until done.
+ *
+ * @param clk              50 MHz UART clock.
+ * @param reset_n          Synchronous, active low.
+ * @param start_packet_tx  Synchronised start pulse.
+ * @param uart_tx_active   High while `uart_tx` is shifting a byte.
+ * @param uart_tx_done     1-cycle pulse from `uart_tx` per completed byte.
+ * @param klv_packet       Packet buffer (up to 12 bytes).
+ * @param klv_packet_len   Packet length in bytes.
+ * @param data_valid       1-cycle byte-transmit pulse to `uart_tx`.
+ * @param packet_tx_done   High when idle; low while transmitting.
+ * @param klv_tx_byte      Current byte presented to `uart_tx`.
+ */
 
 `timescale 1ns / 1ps
 

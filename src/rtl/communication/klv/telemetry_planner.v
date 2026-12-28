@@ -1,84 +1,31 @@
-// Turns a signal selection into a packing plan: how many packets, which words
-// each one carries, and how many loop cycles apart samples can be taken.
-//
-// Telemetry no longer has one packet per combination of signals. The host
-// sends a thirteen-bit mask (register 0x02) and the board builds the packets
-// itself. This module decides how. It touches no data, only the mask.
-//
-// It is instantiated twice on purpose:
-//
-//   - in telemetry_sequencer, loop domain, to build the packets;
-//   - in uart_rx_decoder, clk_50 domain, to answer register 0x03 (the divider)
-//     without crossing domains.
-//
-// Two instances of a combinational module cannot disagree. A hand-duplicated
-// function could, and the disagreement would be the host rebuilding its time
-// axis with a period the board is not using: silent, and fatal to the
-// measurement.
-//
-// Canonical order
-// ---------------
-// The order signals travel in on the wire. Not the order the host displays
-// them in, nor the CSV column order: it is chosen so the greedy packing does
-// not waste room.
-//
-//   index  signal     words  source
-//   -----  --------   -----  -----------------------------------------
-//     0    s_1          2    converter 1 (battery) surface, En20
-//     1    s_2          2    converter 2 (SC) surface, En20
-//     2    i_sc         1    raw ADC count, channel 1
-//     3    alpha_1      2    STC 1 gain in use, En12
-//     4    lambda_1     2    STC 1 gain in use, En12
-//     5    i_bat        1    raw ADC count, channel 3
-//     6    alpha_2      2    STC 2 gain in use, En12
-//     7    lambda_2     2    STC 2 gain in use, En12
-//     8    v_bus        1    raw ADC count, channel 2
-//     9    v_sc         1    raw ADC count, channel 4
-//    10    v_bat        1    raw ADC count, channel 5
-//    11    d_1          1    duty cycle 1, ufix12
-//    12    d_2          1    duty cycle 2, ufix12
-//
-// Two-word (32-bit) and one-word (16-bit) signals alternate. With the five ADC
-// channels grouped at the front, the greedy packing left one-word holes in
-// three consecutive packets and the full selection needed five; interleaved
-// they fit in four, the arithmetic minimum (19 words / 5 per packet). Checked
-// by enumerating all 8191 selections: none exceeds four packets. See
-// tb_telemetry_planner.
-//
-// A value is never split across two packets, which is what lets the host drop
-// an incomplete row without keeping half a number.
-//
-// Sample divider
-// --------------
-// The board sets the sampling instant, not the PC. The divider comes from here
-// and is published in register 0x03; the host rebuilds t[n] = n * div / 250k.
-//
-// The budget is the wire: 921600 baud, 8N1, ten bits per byte, about 92600
-// bytes/s. A byte takes ~10.9 us, and roughly one loop cycle is lost between
-// packets while the packer notices the transmitter is free. So a row costs
-//
-//     units = 2*words + 2*packets + 1*packets
-//             \______/  \________/  \________/
-//               data     headers      gaps
-//
-// and the divider is 31/8 = 3.875 loop cycles per unit, the 250 kHz period
-// divided by 65 % of the wire bandwidth. That 35 % margin is what keeps the
-// sequencer's dropped-row count at zero: without it, one row's packet would
-// still be going out when the next row's tick arrives, and the host's time
-// axis, which assumes consecutive rows, would drift unnoticed.
-//
-// The floor of 16 is prudence rather than the wire: a single-signal selection
-// would give 20, and there is no reason to sample faster than that.
-//
-//   sel          Selected signal mask.
-//   n_words      16-bit words in a row, 0-19.
-//   n_chunks     Packets a row occupies, 0-4.
-//   n_bytes      Bytes on the wire per row, headers included.
-//   chunk_first  Four 5-bit fields: first word of each packet.
-//   chunk_words  Four 3-bit fields: words in each packet.
-//   word_pos     Thirteen 5-bit fields: where each signal falls in the row.
-//   wide         Which signals take two words. Constant.
-//   div          Loop clock divider for the sampling period.
+/**
+ * @file telemetry_planner.v
+ * @brief Combinational KLV packet layout and sample-divider planner.
+ * @ingroup communication
+ *
+ * Maps the 13-bit selection mask (register `0x02`) to packet boundaries (max 4
+ * chunks of up to 5 words, never splitting a 32-bit signal) and the board's
+ * sampling divider (`div = max(16, (31 * units) >> 3)`, 35% UART headroom at
+ * 921600 baud). Instantiated identically in `telemetry_sequencer` (`loop_clk`)
+ * and `uart_rx_decoder` (`clk_50`, register `0x03`) so both always agree.
+ *
+ * Canonical interleaved signal order (`sel[0..12]`):
+ * @verbatim
+ *   0:s_1(2w) 1:s_2(2w) 2:i_sc(1w) 3:alpha_1(2w) 4:lambda_1(2w) 5:i_bat(1w)
+ *   6:alpha_2(2w) 7:lambda_2(2w) 8:v_bus(1w) 9:v_sc(1w) 10:v_bat(1w)
+ *   11:d_1(1w) 12:d_2(1w)
+ * @endverbatim
+ *
+ * @param sel          13-bit telemetry signal selection mask.
+ * @param n_words      Total 16-bit words per row (0..19).
+ * @param n_chunks     KLV packets per row (0..4).
+ * @param n_bytes      Total wire bytes per row including headers.
+ * @param chunk_first  Four 5-bit starting word indices per chunk.
+ * @param chunk_words  Four 3-bit word counts per chunk.
+ * @param word_pos     Thirteen 5-bit starting word offsets per signal.
+ * @param wide         Constant mask marking 2-word (32-bit) signals.
+ * @param div          250 kHz loop-clock divider for register `0x03`.
+ */
 
 `timescale 1ns / 1ps
 

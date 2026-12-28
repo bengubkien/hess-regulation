@@ -1,28 +1,17 @@
-// Signed fixed-point division, combinational and saturating:
-// quot = num / den in sfix(WIDTH, FRAC).
-//
-// Needed by the decoupling, which divides the super-twisting action by the
-// plant input gain. That gain depends on v_bus and the currents, so it cannot
-// be folded into a constant and has to be divided out every loop cycle.
-//
-// Combinational for the same reason as sqrt.v: the loop runs at 250 kHz, and
-// there are 4 us of budget for a path that synthesises in hundreds of
-// nanoseconds. Pipelining it would put dead time back into the loop.
-//
-// Algorithm: restoring division, one quotient bit per stage. The dividend is
-// shifted left FRAC places first, which is what leaves the result in the same
-// format as the operands.
-//
-// Does NOT guard against a zero denominator: den = 0 saturates the quotient,
-// which is bounded but meaningless. Bounding the denominator is the caller's
-// job, since only there is it known what minimum is physically sensible. See
-// decoupling.v.
-//
-//   WIDTH  Operand and result width.
-//   FRAC   Fractional bits. quot keeps the same format.
-//   num    Numerator, signed.
-//   den    Denominator, signed.
-//   quot   Saturated quotient, signed.
+/**
+ * @file divider.v
+ * @brief Combinational restoring signed fixed-point divider with saturation.
+ * @ingroup utils
+ *
+ * Computes `quot = num / den` in `sfix(WIDTH, FRAC)` using one restoring stage
+ * per quotient bit. Does NOT guard against `den = 0` (caller bounds `den`).
+ *
+ * @param WIDTH  Operand and quotient width (default 32).
+ * @param FRAC   Fractional bits (default 20).
+ * @param num    Signed numerator.
+ * @param den    Signed denominator (non-zero).
+ * @param quot   Saturated signed quotient.
+ */
 
 `timescale 1ns / 1ps
 

@@ -1,14 +1,16 @@
-// Scales a fixed-point signal and splits out its magnitude and sign, for the
-// display.
-//
-// 1. Autorange: the input is multiplied by a gain chosen each clock. At or
-//    above 100.0 (sfix32_En16) the gain is 10, below it 100. This keeps the
-//    value in a range the four digits can show.
-// 2. Magnitude: the absolute value of the scaled signal; its integer part
-//    (the top 16 bits) goes to data_abs.
-// 3. Sign: data_sign is 1 when the value is positive or zero, 0 when negative.
-//
-// Synchronous, because the gain selection is registered.
+/**
+ * @file abs_sign_extractor.v
+ * @brief Autorange scaler, magnitude, and sign extractor for the display.
+ * @ingroup peripherals
+ *
+ * Chooses registered scaling each clock (`*10` at/above `32'h0064_0000`, `*100`
+ * below), then extracts the top 16 magnitude bits and sign bit.
+ *
+ * @param clk          Clock (`loop_clk`, 250 kHz).
+ * @param data_signed  Input value, `sfix32_En20`.
+ * @param data_abs     Scaled magnitude, `ufix16_En4` (integer part in `[15:4]`).
+ * @param data_sign    1 when scaled value >= 0, 0 when negative.
+ */
 
 `timescale 1 ns / 1 ns
 
@@ -31,7 +33,7 @@ module abs_sign_extractor (
   // Scaling
   reg  signed [15:0] disp_gain  = 16'sb0000_0000_0000_0000; // selected display gain
   wire signed [47:0] scale_out_temp;  // gain * input
-  wire signed [31:0] scale_out;  // Resultado escalado, truncado a 32 bits.
+  wire signed [31:0] scale_out;  // Scaled result, truncated to 32 bits.
 
   // Magnitude
   wire signed [32:0] Abs_y;  // |scaled signal|

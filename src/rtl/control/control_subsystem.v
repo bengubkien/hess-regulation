@@ -1,44 +1,33 @@
-// Control subsystem: both converter loops, and the duty cycles they produce.
-//
-// Each converter has an outer voltage loop feeding a current reference to an
-// inner current loop, plus a feedforward term. control_config[0] picks whether
-// the duty comes from the PI chain or from the super-twisting controller; both
-// are always elaborated. See README.md for the full control_config map.
-//
-// Hardware tags and thesis channels share the same numbering:
-//
-//   thesis channel 1 = s_bat -> converter 1 (battery)        -> d_1
-//   thesis channel 2 = s_sc  -> converter 2 (supercapacitor) -> d_2
-//
-// Super-twisting gains (sfix32_En12)
-// ----------------------------------
-// The gains arrive on the lambda_* and alpha_* ports from registers 0x20-0x23,
-// so they can be tuned without recompiling. What follows is where each set
-// came from, which the register cannot record on its own.
-//
-// Without decoupling, on the pure-current surface: alpha sets how long z takes
-// to reach the equilibrium duty, 0.5/(alpha*Ts). lambda carries the transient
-// and also carries ADC noise into the duty, so steady-state error is roughly
-// proportional to it.
-//
-// Power-up defaults are alpha = 2, lambda = 0.01, set in uart_rx_decoder.v
-// and measured on the bench.
-//
-// WITH decoupling (control_config[10]) a different set is needed: the
-// published values divided by the 2^W_SHIFT of decoupling.v.
-//
-//   channel 1, battery = converter 1 : lambda 32'h0000A60  alpha 32'h00067C2
-//   channel 2, bus/SC  = converter 2 : lambda 32'h0001FA4  alpha 32'h00278D0
-//
-// The two sets are not interchangeable and no single factor converts between
-// them: the ratio came out 0.71 on one channel and 1.35 on the other. That is
-// why bit 10 cannot bring its own gains and they have to be written.
-//
-// Two caveats. The decoupled set was validated before the stc.v integrator fix,
-// when alpha did nothing, so that bench measured lambda and the decoupling and
-// not the pair; re-run it before trusting those numbers. And the undecoupled
-// set applies to the pure-current surface only, since the cross surfaces
-// change the scale of s and therefore the effective gain.
+/**
+ * @file control_subsystem.v
+ * @brief Dual-converter control subsystem (runtime-selectable PI and STC).
+ * @ingroup control
+ *
+ * Elaborates both the cascaded PI loops and the super-twisting sliding-mode
+ * controllers (with optional adaptive gains, cross surfaces, diffeomorphic
+ * decoupling, and voltage feedforward); `control_config` selects the active
+ * path at runtime (see README.md for the bit map).
+ *
+ * Channel mapping: converter 1 = battery (`d_1`, `s_bat`), converter 2 =
+ * supercapacitor (`d_2`, `s_sc`).
+ *
+ * STC gains (`sfix32_En12`, registers `0x20-0x23`):
+ * - Undecoupled defaults: `lambda = 0.01`, `alpha = 2.0`.
+ * - Decoupled (`control_config[10]`): scale model gains by `2^-W_SHIFT`
+ *   (bat: `0x0000A60`/`0x00067C2`; SC: `0x0001FA4`/`0x00278D0`). The two sets
+ *   are not interchangeable across modes or surfaces.
+ *
+ * @param clk              Control loop clock (250 kHz).
+ * @param reset_n          Active-low system reset.
+ * @param control_config   16-bit runtime mode word (register `0x00`).
+ * @param pwm_enable       Raw stage switches (`SW[1:0]`, synchronised locally).
+ * @param lambda_*, alpha_*  Fixed STC gains from UART, `sfix32_En12`.
+ * @param i_*, v_*         Filtered measurements, `sfix32_En20`.
+ * @param *_ref            Host references, `sfix32_En20`.
+ * @param d_1, d_2         Registered 12-bit duty outputs (1 = bat, 2 = SC).
+ * @param *_ref_display    Effective inner-loop current references for display.
+ * @param *_live           Active STC gains (`0x24-0x27`) and surfaces (`s_1`/`s_2`).
+ */
 
 `timescale 1ns / 1ps
 

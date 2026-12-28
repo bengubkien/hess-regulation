@@ -1,13 +1,15 @@
-// Sliding surface for the supercapacitor converter:
-//
-//     s_sc = (v_bus - v_bus_ref) + k_2 * (i_sc - i_sc_ref)
-//
-// Combinational, sfix32_En20. Note k_2 = 0.05, so the current error is the
-// secondary term here, the other way round from s_bat.
-//
-//   v_bus, v_bus_ref  Bus voltage and its reference.
-//   i_sc, i_sc_ref    Supercapacitor current and its reference.
-//   s_sc              The surface.
+/**
+ * @file s_sc.v
+ * @brief Cross-coupled sliding surface for the supercapacitor converter.
+ * @ingroup control
+ *
+ * Computes `s_sc = (v_bus - v_bus_ref) + k_2 * (i_sc - i_sc_ref)` with
+ * `k_2 = 0.05` and saturating arithmetic.
+ *
+ * @param v_bus, v_bus_ref  Bus voltage and reference, `sfix32_En20`.
+ * @param i_sc, i_sc_ref    Supercapacitor current and reference, `sfix32_En20`.
+ * @param s_sc              Sliding surface output, `sfix32_En20`.
+ */
 
 `timescale 1 ns / 1 ns
 

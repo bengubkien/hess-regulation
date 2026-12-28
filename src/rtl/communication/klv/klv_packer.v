@@ -1,74 +1,29 @@
-// Decides which KLV packet goes out over the UART: the register bank's
-// response, or the next chunk of a telemetry row.
-//
-// Triggered by pack_trigger, which is klv_tx's "transmitter free" signal. As
-// long as there is something to send the loop feeds itself and telemetry flows
-// without anyone asking for it byte by byte.
-//
-// Packet layout:
-//   byte 0     fixed header, 0xFF
-//   byte 1     [7:4] key, [3:0] length of the value field in bytes
-//   byte 2..N  value
-//
-// The length field is 4 bits and the internal path is 96 bits, so a packet
-// cannot exceed twelve bytes: two of header and ten of data.
-//
-// Keys
-// ----
-//   0-3   the chunks of a telemetry row, in order: packet k carries key k.
-//         The key *is* the chunk number, so the first packet of each row
-//         carries key 0 and the host resynchronises on it. The host knows
-//         which signals and widths are inside from the mask it sent, which is
-//         why the value carries no identifiers, sample number, timestamp or
-//         CRC: raw data and nothing else.
-//
-//         Four is enough. With telemetry_planner's canonical order, none of
-//         the 8191 possible selections needs a fifth packet.
-//
-//   4     the register bank response. Carries its own CRC because it is also
-//         control information.
-//
-//   5-15  free.
-//
-// There are two packet sources and the response has priority:
-//
-//   1. resp_req: the decoder finished a command frame and left a response in
-//      resp_packet with its CRC already computed. This module does not
-//      interpret it, it copies it and acknowledges with resp_ack. A four-phase
-//      handshake, so a response is sent exactly once even if the trigger
-//      repeats.
-//
-//   2. chunk_valid: the sequencer has a row chunk waiting. It is taken with
-//      chunk_take, a one-cycle pulse telling it to move to the next.
-//
-// That priority is the right way round: telemetry repeats thousands of times a
-// second and losing a packet costs nothing, while a response happens once and
-// the host is waiting on a deadline.
-//
-// Priority does not mean it goes first. command_case is read one cycle later
-// than it is written, so one or two telemetry packets can fit between the
-// request crossing domains and the response going out.
-//
-// What is guaranteed is that a response never splits a telemetry packet: this
-// module only chooses what to build, and only once the transmitter is free.
-// klv_tx also copies the packet and its length into its own registers when it
-// starts, so even a mid-flight change of chunk_packet cannot corrupt what is
-// already going out.
-//
-//   clk             Control loop clock.
-//   reset_n         Synchronous, active low.
-//   telem_run       Telemetry enabled, register 0x01.
-//   pack_trigger    Transmitter free: a packet may be built.
-//   resp_req        A response is ready (clk_50 domain).
-//   resp_packet     The whole response, CRC included.
-//   resp_ack        The response was taken (clk domain).
-//   chunk_packet    The row chunk offered by the sequencer.
-//   chunk_len       Its total length in bytes.
-//   chunk_valid     A chunk is waiting.
-//   chunk_take      One-cycle pulse: the chunk was taken.
-//   klv_packet      The assembled packet.
-//   klv_packet_len  Its total length in bytes.
-//   send_trigger    Pulse to start the transmission in klv_tx.
+/**
+ * @file klv_packer.v
+ * @brief Arbitrates outbound KLV packets between register responses and telemetry.
+ * @ingroup communication
+ *
+ * Packet layout: `0xFF | {key[3:0], len[3:0]} | value[0..len-1]` (max 12 bytes).
+ * Keys `0..3` carry telemetry row chunks; key `4` carries CRC-protected
+ * register responses. When `pack_trigger` indicates `klv_tx` is free, pending
+ * `resp_req` (4-phase handshake via `resp_ack`) takes priority over
+ * `chunk_valid` without ever splitting an in-flight telemetry packet.
+ *
+ * @param clk             Control loop clock (250 kHz).
+ * @param reset_n         Synchronous, active low.
+ * @param telem_run       Telemetry enabled (register `0x01`).
+ * @param pack_trigger    High when `klv_tx` is idle and ready for a packet.
+ * @param resp_req        Response pending (`clk_50` domain, synchronised here).
+ * @param resp_packet     Pre-built 12-byte response packet (with CRC).
+ * @param resp_ack        4-phase handshake acknowledgement (`clk` domain).
+ * @param chunk_packet    Next telemetry chunk from `telemetry_sequencer`.
+ * @param chunk_len       Total telemetry chunk length in bytes.
+ * @param chunk_valid     High when a telemetry chunk is ready.
+ * @param chunk_take      1-cycle pulse consuming the offered chunk.
+ * @param klv_packet      Published packet payload for `klv_tx`.
+ * @param klv_packet_len  Published packet length in bytes.
+ * @param send_trigger    Start pulse to `klv_tx` (synchronised in wrapper).
+ */
 
 `timescale 1ns / 1ps
 

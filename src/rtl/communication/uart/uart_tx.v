@@ -1,18 +1,19 @@
-// Parameterisable UART transmitter, 8-N-1.
-//
-// A pulse on data_valid starts sending byte_to_send. tx_active stays high for
-// the duration, and tx_done pulses for one clock when the byte has gone.
-//
-// From Nandland.
-//
-//   CLKS_PER_BIT  Clock cycles per UART bit: f(clk) / baud rate. At 50 MHz and
-//                 115200 baud that is 434.
-//   clk           Clock.
-//   data_valid    One-cycle pulse to start a transmission.
-//   byte_to_send  The byte to send.
-//   tx_active     High while the transmitter is busy.
-//   serial_data   The serial output line. Idles high.
-//   tx_done       One-cycle pulse when the byte has been sent.
+/**
+ * @file uart_tx.v
+ * @brief Parameterisable 8-N-1 UART transmitter.
+ * @ingroup communication
+ *
+ * Adapted from Nandland. Latches `byte_to_send` on `data_valid`, holds
+ * `tx_active` high while shifting start/8 data/stop bits, and pulses `tx_done`.
+ *
+ * @param CLKS_PER_BIT  `f(clk) / baud` (54 for 921600 baud at 50 MHz).
+ * @param clk           50 MHz UART clock.
+ * @param data_valid    1-cycle start strobe.
+ * @param byte_to_send  Byte to transmit.
+ * @param tx_active     High while transmitting.
+ * @param serial_data   Serial TX output (idles high).
+ * @param tx_done       1-cycle pulse upon stop-bit completion.
+ */
 
 `timescale 1ns / 1ps
 

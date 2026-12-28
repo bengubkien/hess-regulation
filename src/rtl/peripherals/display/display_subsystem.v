@@ -1,20 +1,19 @@
-// Drives the six seven-segment displays.
-//
-// Picks one of eight input signals, formats it and shows it as a number:
-//
-//   1. mux_display selects the signal, chosen by display_select.
-//   2. abs_sign_extractor scales it and splits magnitude from sign.
-//   3. The magnitude is split into BCD digits.
-//   4. Each digit, plus the sign and unit characters, goes through its own
-//      seg7_decoder.
-//   5. Decimal point positions follow the autorange gain.
-//
-//   clk                   Clock.
-//   display_select        Which signal to show.
-//   unit_select           Unit character, A or V.
-//   decimal_point_select  Controls one of the decimal points.
-//   data_0..7             The eight input signals.
-//   display_hex_0..5      Segment patterns for the six displays.
+/**
+ * @file display_subsystem.v
+ * @brief Drives the six DE10-Lite seven-segment displays (sign, 4 digits, unit).
+ * @ingroup peripherals
+ *
+ * Selects one of eight signals via `mux_display`, autoscales via
+ * `abs_sign_extractor`, splits the magnitude into four BCD digits, and drives
+ * six `seg7_decoder` instances with autorange decimal points.
+ *
+ * @param clk                   Clock (`loop_clk`, 250 kHz).
+ * @param display_select        3-bit signal selector (`SW[9:7]`).
+ * @param unit_select           0 = 'A', 1 = 'U' (volts).
+ * @param decimal_point_select  Drives `HEX0[7]` DP (active high input).
+ * @param data_0..7             Eight signed inputs, `sfix32_En20`.
+ * @param display_hex_0..5      Active-low segment + DP patterns.
+ */
 
 `timescale 1ns / 1ps
 
@@ -36,7 +35,7 @@ module display_subsystem (
     input signed [31:0] data_6,
     input signed [31:0] data_7,
 
-    // Salidas a displays
+    // Display outputs
     output [7:0] display_hex_0,
     output [7:0] display_hex_1,
     output [7:0] display_hex_2,

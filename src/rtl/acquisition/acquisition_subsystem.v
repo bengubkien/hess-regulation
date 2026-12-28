@@ -1,20 +1,17 @@
-// Wrapper around the Qsys modular ADC IP.
-//
-// Two pieces of logic:
-//
-//   1. A command sequencer that continuously requests conversions on channels
-//      1 to 5.
-//   2. A demultiplexer that takes the responses, which all arrive on one data
-//      bus, and stores each channel's value in its own register.
-//
-// The rest of the design just reads the latest value of each channel.
-//
-// Note: the demux runs off a local counter rather than the channel field of
-// the response, and that counter has no reset. See README.md.
-//
-//   clk               50 MHz.
-//   reset_n           Active low.
-//   adc_channel_1..5  Latest raw count for each channel.
+/**
+ * @file acquisition_subsystem.v
+ * @brief Wrapper around the Qsys modular ADC IP (5-channel round-robin).
+ * @ingroup acquisition
+ *
+ * Continuously requests conversions on channels 1 to 5 and demultiplexes
+ * responses into dedicated output registers. Note: currently demuxes off an
+ * unreset local counter rather than `w_adc_rsp_channel` (see README.md).
+ *
+ * @param clk               50 MHz system clock.
+ * @param reset_n           Active-low reset (forwarded to `adc_qsys`).
+ * @param sampling_clk      25 MHz ADC control clock from `adc_qsys`.
+ * @param adc_channel_1..5  Latest 12-bit raw ADC count per channel.
+ */
 
 module acquisition_subsystem (
     input         clk,

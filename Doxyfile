@@ -1,0 +1,47 @@
+# Doxyfile for boost-fw (MAX 10 dual-boost HESS FPGA firmware)
+# Generate HTML docs from the repository root:
+#   doxygen Doxyfile
+
+PROJECT_NAME           = "boost-fw"
+PROJECT_BRIEF          = "Dual-Boost Hybrid Energy Storage FPGA Firmware (DE10-Lite / MAX 10)"
+OUTPUT_DIRECTORY       = docs
+CREATE_SUBDIRS         = NO
+OPTIMIZE_OUTPUT_FOR_C  = YES
+MARKDOWN_SUPPORT       = YES
+USE_MDFILE_AS_MAINPAGE = README.md
+
+# Input sources (RTL + README; excludes vendor IP, Quartus db, and testbenches)
+INPUT                  = README.md src
+IMAGE_PATH             = . assets
+FILE_PATTERNS          = *.v *.md
+RECURSIVE              = YES
+EXCLUDE_PATTERNS       = */ip/* */db/* */work/*
+
+# Map Verilog files through the lightweight C-prototype filter for clean module/port docs
+EXTENSION_MAPPING      = v=C
+FILTER_PATTERNS        = *.v="python scripts/doxy_verilog.py"
+FILTER_SOURCE_FILES    = NO
+
+# Extraction & presentation
+EXTRACT_ALL            = YES
+EXTRACT_STATIC         = NO
+HIDE_UNDOC_MEMBERS     = NO
+SORT_MEMBER_DOCS       = NO
+FULL_PATH_NAMES        = YES
+STRIP_FROM_PATH        = .
+JAVADOC_AUTOBRIEF      = NO
+QT_AUTOBRIEF           = NO
+
+# Outputs
+GENERATE_HTML          = YES
+HTML_OUTPUT            = html
+GENERATE_LATEX         = NO
+GENERATE_TREEVIEW      = YES
+SEARCHENGINE           = YES
+
+# Warnings
+QUIET                  = NO
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = NO
+WARN_IF_DOC_ERROR      = YES
+WARN_NO_PARAMDOC       = NO

@@ -1,18 +1,15 @@
-// Pure current sliding surface, s = i - i_ref, with no cross coupling.
-//
-// This is what each converter starts on: the loop follows a current reference
-// and nothing else. s_bat and s_sc add a term from the other state variable.
-//
-// It exists as its own module rather than as a zeroed term in the other two
-// because zeroing does not work for s_sc: there the current is the secondary
-// term and enters multiplied by k_2 = 0.05, so dropping the voltage term would
-// leave a surface twenty times smaller and an effective loop gain to match.
-// The pure current version needs k_2 = 1, which is a different expression.
-//
-// Combinational, sfix32_En20 with saturating subtract.
-//
-//   i, i_ref  Measured current and its reference.
-//   s         The surface.
+/**
+ * @file s_current.v
+ * @brief Pure-current sliding surface `s = i - i_ref` (saturating).
+ * @ingroup control
+ *
+ * Startup/commissioning surface without cross-coupling (`k_2 = 1`, unlike
+ * `s_sc` where current enters scaled by `k_2 = 0.05`).
+ *
+ * @param i      Measured current, `sfix32_En20`.
+ * @param i_ref  Current reference, `sfix32_En20`.
+ * @param s      Sliding surface output, `sfix32_En20`.
+ */
 
 `timescale 1 ns / 1 ns
 

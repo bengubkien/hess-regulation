@@ -1,14 +1,14 @@
-// Proportional gain for gain scheduling, computed from the inductor current.
-//
-//   Kp = C1 * i^2 + C2 * |i| + C3
-//
-// The scheduling variable is the inductor current. C1, C2 and C3 were computed
-// in the Simulink model and appear here as the magic constants.
-//
-// Combinational. Originally generated from Simulink.
-//
-//   inductor_current  Scheduling variable, sfix32_En20.
-//   proportional_gain  Computed gain, sfix32_En20.
+/**
+ * @file k_p.v
+ * @brief Gain-scheduled proportional gain polynomial `Kp(i) = C1*i^2 + C2*|i| + C3`.
+ * @ingroup control
+ *
+ * Combinational quadratic fit (Simulink coefficients) scheduling `Kp` from
+ * inductor current for `pi_gs_voltage`.
+ *
+ * @param inductor_current   Scheduling current, `sfix32_En20`.
+ * @param proportional_gain  Computed proportional gain, `sfix32_En20`.
+ */
 
 `timescale 1 ns / 1 ns
 

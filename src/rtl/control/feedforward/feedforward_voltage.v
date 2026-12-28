@@ -1,16 +1,16 @@
-// Feedforward component of the duty cycle, from the input and output voltages.
-//
-// For a boost converter the ideal ratio is V_out / V_in = 1 / (1 - D), so:
-//
-//   D_feedforward = 1 - (v_sc / v_bus_ref)
-//
-// Combinational, using a fixed-point division. Guards against division by zero
-// and saturates the result. With enable low the output is zero.
-//
-//   v_sc            Converter input voltage, sfix32_En20.
-//   v_bus_ref       Output voltage reference, sfix32_En20.
-//   enable          1 enables the feedforward, 0 forces the output to zero.
-//   control_action  Feedforward duty component, ufix12_En12.
+/**
+ * @file feedforward_voltage.v
+ * @brief Boost converter voltage feedforward `D_ff = 1 - v_sc / v_bus_ref`.
+ * @ingroup control
+ *
+ * Combinational fixed-point division with division-by-zero guard and output
+ * enable (`enable = 0` forces `control_action = 0`).
+ *
+ * @param v_sc            Converter input voltage, `sfix32_En20`.
+ * @param v_bus_ref       Bus voltage reference, `sfix32_En20`.
+ * @param enable          1 enables feedforward; 0 forces zero.
+ * @param control_action  Feedforward duty component, `ufix12_En12`.
+ */
 
 `timescale 1 ns / 1 ns
 
@@ -36,7 +36,7 @@ module feedforward_voltage (
   reg signed  [32:0] Divide2_div_temp;  // Division temporary
 
   // Output
-  wire        [11:0] Data_Type_Conversion2_out1;  // Resultado final ajustado a 12 bits
+  wire        [11:0] Data_Type_Conversion2_out1;  // Final 12-bit duty output
 
 
   //------------------------------------------------------------------

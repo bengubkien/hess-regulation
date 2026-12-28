@@ -1,18 +1,22 @@
-// First-order IIR low-pass filter:
-//
-//   y[n] = b0 * x[n] + a1 * y[n-1]
-//
-//      ---> X ----------b0---------> + -----Z1-----> Y
-//                                    ^         |
-//                                    +---a1----+
-//
-// Fixed-point throughout. The NB_* and NBF_* parameters set the widths and the
-// binary point positions. The sum saturates rather than wrapping.
-//
-//   clk              Clock.
-//   reset            Synchronous, active high.
-//   signal           Input sample, sfix32_En20.
-//   filtered_signal  Output sample, sfix32_En20.
+/**
+ * @file iir_filter.v
+ * @brief First-order IIR low-pass filter (`y[n] = b0*x[n] + a1*y[n-1]`).
+ * @ingroup processing
+ *
+ * Fixed-point first-order filter (fc = 1.5 kHz @ 250 kHz) with saturating
+ * accumulation (`NB_*` / `NBF_*` parameters set widths and binary points):
+ *
+ * @verbatim
+ *   ---> X ----------b0---------> (+) -----Z1-----> Y
+ *                                  ^         |
+ *                                  +---a1----+
+ * @endverbatim
+ *
+ * @param clk              Sample clock (`loop_clk`, 250 kHz).
+ * @param reset            Asynchronous, active high.
+ * @param signal           Input sample, `sfix32_En20`.
+ * @param filtered_signal  Filtered output, `sfix32_En20`.
+ */
 
 `timescale 1 ns / 1 ns
 

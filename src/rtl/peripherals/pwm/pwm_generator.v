@@ -1,7 +1,19 @@
-// Complementary PWM, 4096 ticks per period, one full tick of dead time.
-// duty_cycle must be a coherent word in pwm_clk's domain (see pwm_subsystem).
-// The command is held for the entire period; gate outputs are flip-flops so
-// comparator/counter carry glitches cannot reach the external drivers.
+/**
+ * @file pwm_generator.v
+ * @brief Single-channel 12-bit complementary PWM with 1-tick dead time.
+ * @ingroup peripherals
+ *
+ * Runs a 4096-tick period (~20 kHz at 81.94 MHz) and latches `duty_cycle` once
+ * per period at `phase == 0`. Gate outputs are registered to prevent glitches,
+ * disabling asynchronously on `pwm_en = 0` and re-enabling after 2 sync ticks.
+ *
+ * @param pwm_clk     PWM counter clock (81.94 MHz).
+ * @param pwm_en      Output enable (async off, 2-FF sync on).
+ * @param duty_cycle  Coherent 12-bit duty command in `pwm_clk` domain.
+ * @param pwm_active  Pass-through enable indicator.
+ * @param pwm_low     Low-side gate drive (registered).
+ * @param pwm_high    High-side complementary gate drive (registered).
+ */
 `timescale 1ns/1ps
 module pwm_generator (
     input pwm_clk,

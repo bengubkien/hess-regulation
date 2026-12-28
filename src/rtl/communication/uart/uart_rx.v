@@ -1,20 +1,17 @@
-// Parameterisable UART receiver, 8-N-1.
-//
-// Reception starts on a falling edge of serial_data. Two things make it
-// robust: the input goes through a two-flip-flop synchroniser, and each bit is
-// sampled at the centre of its period rather than at an edge.
-//
-// When a full byte has arrived it appears on received_byte with a one-cycle
-// pulse on data_valid.
-//
-// From Nandland.
-//
-//   CLKS_PER_BIT   Clock cycles per UART bit: f(clk) / baud rate. At 50 MHz
-//                  and 115200 baud that is 434.
-//   clk            Clock.
-//   serial_data    The serial input line. Idles high.
-//   data_valid     One-cycle pulse when a new byte is ready.
-//   received_byte  The received byte, valid during that pulse.
+/**
+ * @file uart_rx.v
+ * @brief Parameterisable 8-N-1 UART receiver (2-FF input sync, mid-bit sample).
+ * @ingroup communication
+ *
+ * Adapted from Nandland. Detects the falling start edge, samples each bit at
+ * the centre of `CLKS_PER_BIT`, and pulses `data_valid` for one clock cycle.
+ *
+ * @param CLKS_PER_BIT   `f(clk) / baud` (54 for 921600 baud at 50 MHz).
+ * @param clk            50 MHz UART clock.
+ * @param serial_data    Serial RX input (idles high).
+ * @param data_valid     1-cycle pulse when a byte has been received.
+ * @param received_byte  Received byte (valid with `data_valid`).
+ */
 
 `timescale 1ns / 1ps
 

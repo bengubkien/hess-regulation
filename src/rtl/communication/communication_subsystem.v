@@ -1,41 +1,27 @@
-// The whole communication chain: UART in and out, plus KLV framing.
-//
-//   1. uart_rx receives bytes on uart_rx_pin.
-//   2. uart_rx_decoder checks the nine-byte command frames, applies the writes
-//      to the control register bank and prepares the response.
-//   3. telemetry_sequencer freezes the selected signals and hands out packets;
-//      klv_packer chooses between those and the register response.
-//   4. klv_tx serialises the packet and uart_tx sends it on uart_tx_pin.
-//
-// The two directions are not symmetric, and do not need to be:
-//
-//   PC -> board   Fixed nine-byte frame with a sync byte and CRC-16/MODBUS.
-//                 These are commands: a corrupt one changes the state of a
-//                 live converter, so it is checked before being applied.
-//
-//   board -> PC   KLV packets. Telemetry is thousands of samples a second and
-//                 a corrupt one is a spike on a plot, which the host's range
-//                 and continuity checks catch. The exception is key 4, the
-//                 register response, which carries its own CRC because it is
-//                 also control information.
-//
-//   clk             50 MHz, for the UART logic.
-//   loop_clk        Control loop clock, for decoding and packing.
-//   enable          Subsystem enable. Tied to 1 at the top level, since
-//                   communication is the only way the control is configured.
-//                   The port is kept so a testbench can reset the subsystem.
-//   uart_rx_pin     Serial in, from ARDUINO_IO[0].
-//   uart_tx_pin     Serial out, to ARDUINO_IO[1].
-//
-//   adc_channel_1..5  Raw ADC data to send.
-//   s_1_live, s_2_live  Sliding surfaces, sfix32_En20.
-//   d_1, d_2        Duty cycles, ufix12.
-//   pwm_enable      PWM switches (SW[1:0]). Only published in status register
-//                   0x70 so the host can see which stages are switching.
-//
-//   i_sc_ref..v_bus_ref  References decoded from UART.
-//   lambda_sc..alpha_bat Super-twisting gains, registers 0x20-0x23, sfix32_En12.
-//   control_config       Control configuration word decoded from UART.
+/**
+ * @file communication_subsystem.v
+ * @brief Full UART + KLV command and telemetry communication chain.
+ * @ingroup communication
+ *
+ * Host -> board uses 9-byte CRC-16/MODBUS command frames (`uart_rx` ->
+ * `uart_rx_decoder`). Board -> host sends KLV packets (`telemetry_sequencer`
+ * -> `klv_packer` -> `klv_tx` -> `uart_tx`), prioritising CRC-protected
+ * register responses (key 4) over telemetry row chunks (keys 0..3).
+ *
+ * @param clk                  50 MHz UART and FSM clock.
+ * @param loop_clk             250 kHz control loop clock (sequencer/packer).
+ * @param enable               Active-high enable (tied to 1 at top level).
+ * @param uart_rx_pin          UART RX (`ARDUINO_IO[0]`).
+ * @param uart_tx_pin          UART TX (`ARDUINO_IO[1]`).
+ * @param adc_channel_1..5     Raw 12-bit ADC samples for telemetry.
+ * @param s_1_live, s_2_live   Active sliding surfaces, `sfix32_En20`.
+ * @param d_1, d_2             Registered 12-bit duty outputs.
+ * @param pwm_enable           Raw stage switches (`SW[1:0]`) for status `0x70`.
+ * @param i_*_ref, v_*_ref     Decoded control references, `sfix32_En20`.
+ * @param *_live               Active STC gains (`0x24-0x27`), `sfix32_En12`.
+ * @param lambda_*, alpha_*    Decoded fixed STC gains (`0x20-0x23`), `sfix32_En12`.
+ * @param control_config       Decoded 16-bit control mode register (`0x00`).
+ */
 
 `timescale 1ns / 1ps
 
@@ -246,7 +232,7 @@ module communication_subsystem (
       .klv_tx_byte(wr_data)
   );
 
-  // Transmisor UART
+  // UART transmitter
   uart_tx #(
       .CLKS_PER_BIT(54)
   ) UART_TX_INST (

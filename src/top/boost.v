@@ -1,31 +1,46 @@
-// Top level for the two boost converters of the hybrid storage system.
-//
-// Samples five analog channels, scales and filters them, runs the selected
-// control law, and drives the complementary PWM for both power stages. The
-// host link is UART with KLV framing: it carries telemetry out, and
-// references, gains and configuration in.
-//
-// Two clock domains, both from the PLL: 50 MHz for the ADC and UART, and a
-// 250 kHz control loop.
-//
-// Board pins
-//   MAX10_CLK1_50   50 MHz crystal input.
-//   HEX0..HEX5      Seven-segment displays.
-//   KEY[1]          Manual reset, active low. KEY[0] is unused.
-//   LEDR[6], [7]    PWM 1 and 2 active. The rest are tied to 0.
-//   SW[0], SW[1]    PWM enables: battery (1), supercapacitor (2). Board switches
-//                   energise the power stages independently of software.
-//   SW[9:7]         Display selector: converter, variable, measured/reference.
-//   SW[6:2]         Unused.
-//   ARDUINO_IO[13]  PWM2B, converter 2 high side.
-//   ARDUINO_IO[12]  PWM2A, converter 2 low side.
-//   ARDUINO_IO[11]  PWM1B, converter 1 high side.
-//   ARDUINO_IO[10]  PWM1A, converter 1 low side.
-//   ARDUINO_IO[1]   UART TX.
-//   ARDUINO_IO[0]   UART RX.
-//
-// Everything else about the control is written over UART. See README.md for
-// the control_config bit map.
+/**
+ * @defgroup top Top-Level
+ * @brief DE10-Lite top-level pinout, clocks, and subsystem wiring.
+ *
+ * @defgroup acquisition Acquisition
+ * @brief Modular ADC command sequencer and response demultiplexer.
+ *
+ * @defgroup processing Signal Processing
+ * @brief Affine ADC calibration scaling and first-order IIR filtering.
+ *
+ * @defgroup control Control
+ * @brief Cascaded PI, super-twisting sliding mode, feedforward, and decoupling.
+ *
+ * @defgroup communication Communication
+ * @brief UART framing, CRC-16/MODBUS register bank, and KLV telemetry.
+ *
+ * @defgroup peripherals Peripherals
+ * @brief Complementary PWM drivers and seven-segment display pipeline.
+ *
+ * @defgroup utils Utilities
+ * @brief Power-on reset controller and fixed-point arithmetic utilities.
+ */
+
+/**
+ * @file boost.v
+ * @brief Top-level module for the dual-boost hybrid energy storage firmware.
+ * @ingroup top
+ *
+ * Connects acquisition, scaling/filtering, runtime-selectable PI/STC control,
+ * complementary PWM, UART/KLV telemetry, and seven-segment display on a
+ * Terasic DE10-Lite (MAX 10).
+ *
+ * Clocks: 50 MHz crystal (`MAX10_CLK1_50`) for UART and reset; `clk_generator`
+ * PLL for 81.94 MHz `pwm_clk` and 250 kHz `loop_clk`; internal 25 MHz / 10 MHz
+ * ADC PLL inside `adc_qsys`.
+ *
+ * @param MAX10_CLK1_50  50 MHz crystal clock input.
+ * @param HEX0..HEX5     Seven-segment displays (active low, bit 7 = DP).
+ * @param KEY            Push buttons (`KEY[1]` = manual reset, active low).
+ * @param LEDR           Board LEDs (`LEDR[6]` = PWM 1 active, `LEDR[7]` = PWM 2).
+ * @param SW             Switches (`SW[1:0]` = PWM enables, `SW[9:7]` = display).
+ * @param ARDUINO_IO     `[13:10]` = PWM2H/2L/1H/1L, `[1]` = UART TX, `[0]` = RX.
+ */
 
 module boost (
 

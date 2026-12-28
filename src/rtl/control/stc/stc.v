@@ -1,19 +1,19 @@
-// Super-twisting controller, a second-order sliding mode law:
-//
-//   u      = -lambda * |s|^0.5 * sign(s) + z
-//   dz/dt  = -alpha * sign(s)
-//
-// Originally HDL Coder output. The pipeline and the integrator step have both
-// been reworked by hand, so regenerating from the model undoes them. The
-// square root is combinational (see sqrt.v), which is why nothing here holds
-// state except the integrator the algorithm asks for.
-//
-//   clk     System clock.
-//   reset   Asynchronous, active high.
-//   s       Sliding surface, sfix32_En20.
-//   alpha   Integral gain, sfix32_En12.
-//   lambda  Proportional gain, sfix32_En12.
-//   u       Control action, sfix21_En20.
+/**
+ * @file stc.v
+ * @brief Second-order super-twisting sliding-mode controller (STC).
+ * @ingroup control
+ *
+ * Implements `u = -lambda * |s|^0.5 * sign(s) + z`, `dz/dt = -alpha * sign(s)`
+ * with an `En32` integrator clamped to `+/-2.0`, combinational `Sqrt`, and
+ * output saturated to `+/-1.0`.
+ *
+ * @param clk     Control loop clock (250 kHz).
+ * @param reset   Asynchronous, active high. Clears the integrator `z`.
+ * @param s       Sliding surface, `sfix32_En20`.
+ * @param alpha   Integral gain, `sfix32_En12`.
+ * @param lambda  Proportional gain, `sfix32_En12`.
+ * @param u       Control action (`+/-1.0`), `sfix21_En20`.
+ */
 
 `timescale 1 ns / 1 ns
 

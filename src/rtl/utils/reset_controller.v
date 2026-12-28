@@ -1,29 +1,19 @@
-// Power-on and manual reset, in two parts.
-//
-// Two reset signals are needed, not one. reset_n cannot reset the PLL: holding
-// it low long enough for the 250 kHz loop domain to sample it would mean the
-// loop domain has no clock during that whole time. So:
-//
-//   pll_reset  short, PLL only. Released immediately so the PLL starts locking.
-//   reset_n    held low for HOLD_CYCLES of the 50 MHz clock, which is long
-//              past PLL lock. By the time it releases, the loop clock has been
-//              running for a while and the reset has been sampled many times.
-//
-// The counter runs on MAX10_CLK1_50, straight from the crystal. It is the only
-// clock guaranteed to run while the PLL locks.
-//
-// Not done: the release is not synchronised per domain. It comes off a 50 MHz
-// edge, so the loop domain sees it asynchronously and its async-reset
-// registers have one recovery/removal window per power-up. A release
-// synchroniser per domain is the next step.
-//
-// No debounce. A bouncing button restarts the counter several times, which
-// lengthens the reset rather than shortening it, so it is harmless.
-//
-//   clk          MAX10_CLK1_50, straight from the crystal.
-//   manual_reset KEY[1], active low.
-//   pll_reset    Active HIGH, short, for clk_generator only.
-//   reset_n      Active LOW, long, for everything else.
+/**
+ * @file reset_controller.v
+ * @brief Two-stage power-on and manual reset sequencer on the crystal clock.
+ * @ingroup utils
+ *
+ * Releases `pll_reset` after `2**PLL_BITS` cycles so the PLL locks first,
+ * while holding `reset_n` low for `2**HOLD_BITS` cycles (1.31 ms = 327 loop
+ * cycles at 50 MHz) so every synchronous reset sees it.
+ *
+ * @param HOLD_BITS     Log2 of system reset length in 50 MHz cycles (default 16).
+ * @param PLL_BITS      Log2 of PLL reset length in 50 MHz cycles (default 4).
+ * @param clk           50 MHz crystal clock (`MAX10_CLK1_50`).
+ * @param manual_reset  Active-low push button (`KEY[1]`; falling-edge triggered).
+ * @param pll_reset     Short active-high reset for `clk_generator` only.
+ * @param reset_n       Long active-low system reset.
+ */
 
 module reset_controller #(
     // System reset length: 2**HOLD_BITS cycles of 50 MHz. 16 bits is 65536

@@ -1,13 +1,16 @@
-// Synchronous 8-to-1 multiplexer for 32-bit buses.
-//
-// select 3'b000 picks data_1 through to 3'b111 for data_8. Registered, so the
-// output follows one clock later. That is deliberate: it keeps select glitches
-// off the display path.
-//
-//   clk            Clock.
-//   select         Which input to pass.
-//   data_1..8      Data inputs.
-//   data_selected  Selected output.
+/**
+ * @file mux_display.v
+ * @brief Registered 8-to-1 multiplexer for 32-bit display signals.
+ * @ingroup peripherals
+ *
+ * Maps `select = 3'b000..3'b111` to `data_1..data_8` with 1-cycle registration
+ * to keep switch glitches off the display datapath.
+ *
+ * @param clk            Clock (`loop_clk`).
+ * @param select         3-bit channel selector.
+ * @param data_1..8      32-bit signed inputs.
+ * @param data_selected  Registered selected output.
+ */
 
 `timescale 1ns / 1ps
 

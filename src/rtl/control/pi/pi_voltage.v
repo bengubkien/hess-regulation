@@ -1,16 +1,17 @@
-// PI controller for a voltage loop:
-//
-//   out[n] = Kp * error[n] + Ki * sum(error[k] * Ts)
-//
-// Parallel form. The output is the current reference for the inner loop.
-// Fixed-point, with anti-windup saturation on the integrator and on the
-// output. The NB_* and NBF_* parameters set the formats.
-//
-//   clk             Clock.
-//   reset_n         Asynchronous, active low. Clears the integrator.
-//   v_sc_ref        Voltage reference, sfix32_En20.
-//   v_sc            Measured voltage, sfix32_En20.
-//   control_action  Current reference for the inner loop, sfix32_En20.
+/**
+ * @file pi_voltage.v
+ * @brief Outer supercapacitor voltage PI controller.
+ * @ingroup control
+ *
+ * Parallel fixed-point PI (`Kp = 0.5`, `Ki*Ts = 3/2^24`) with integrator and
+ * output saturation (`NB_*` / `NBF_*` parameters set widths and binary points).
+ *
+ * @param clk             Control loop clock (250 kHz).
+ * @param reset_n         Asynchronous, active low. Clears the integrator.
+ * @param v_sc_ref        Supercapacitor voltage reference, `sfix32_En20`.
+ * @param v_sc            Measured supercapacitor voltage, `sfix32_En20`.
+ * @param control_action  Current reference for the inner loop, `sfix32_En20`.
+ */
 
 `timescale 1 ns / 1 ns
 
